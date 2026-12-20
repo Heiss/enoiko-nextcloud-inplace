@@ -1,0 +1,77 @@
+{
+  "captures": [
+    {
+      "body": null,
+      "request": "DELETE /remote.php/dav/files/{user}/compat-trash/gone.txt",
+      "status": 204,
+      "step": 4
+    },
+    {
+      "body": {
+        "/remote.php/dav/trashbin/bob/trash/": {
+          "{DAV:}getcontentlength": {
+            "status": 404,
+            "value": ""
+          },
+          "{DAV:}resourcetype": {
+            "status": 200,
+            "value": {
+              "children": [
+                [
+                  "{DAV:}collection",
+                  "\"\""
+                ]
+              ]
+            }
+          },
+          "{http://nextcloud.org/ns}trashbin-deletion-time": {
+            "status": 404,
+            "value": ""
+          },
+          "{http://nextcloud.org/ns}trashbin-filename": {
+            "status": 404,
+            "value": ""
+          },
+          "{http://nextcloud.org/ns}trashbin-original-location": {
+            "status": 404,
+            "value": ""
+          },
+          "{http://owncloud.org/ns}fileid": {
+            "status": 404,
+            "value": ""
+          }
+        },
+        "/remote.php/dav/trashbin/bob/trash/gone.txt.d<deleted-at>": {
+          "{DAV:}getcontentlength": {
+            "status": 200,
+            "value": "3"
+          },
+          "{DAV:}resourcetype": {
+            "status": 200,
+            "value": ""
+          },
+          "{http://nextcloud.org/ns}trashbin-deletion-time": {
+            "status": 200,
+            "value": "<volatile>"
+          },
+          "{http://nextcloud.org/ns}trashbin-filename": {
+            "status": 200,
+            "value": "gone.txt"
+          },
+          "{http://nextcloud.org/ns}trashbin-original-location": {
+            "status": 200,
+            "value": "compat-trash/gone.txt"
+          },
+          "{http://owncloud.org/ns}fileid": {
+            "status": 200,
+            "value": "<volatile>"
+          }
+        }
+      },
+      "request": "PROPFIND /remote.php/dav/trashbin/{user}/trash",
+      "status": 207,
+      "step": 5
+    }
+  ],
+  "scenario": "Delete, list and restore through the trashbin endpoint"
+}

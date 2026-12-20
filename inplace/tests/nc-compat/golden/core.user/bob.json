@@ -1,0 +1,84 @@
+{
+  "captures": [
+    {
+      "body": {
+        "exact": {
+          "ocs.data.display-name": "bob",
+          "ocs.data.id": "bob",
+          "ocs.meta.statuscode": 200
+        },
+        "shape": {
+          "ocs": {
+            "data": {
+              "additional_mail": [],
+              "additional_mailScope": [],
+              "address": "<str>",
+              "addressScope": "<str>",
+              "avatarScope": "<str>",
+              "backend": "<str>",
+              "backendCapabilities": {
+                "setDisplayName": "<bool>",
+                "setPassword": "<bool>"
+              },
+              "biography": "<str>",
+              "biographyScope": "<str>",
+              "bluesky": "<str>",
+              "blueskyScope": "<str>",
+              "display-name": "<str>",
+              "displayname": "<str>",
+              "displaynameScope": "<str>",
+              "email": "<str>",
+              "emailScope": "<str>",
+              "enabled": "<bool>",
+              "fediverse": "<str>",
+              "fediverseScope": "<str>",
+              "firstLoginTimestamp": "<int>",
+              "groups": [],
+              "headline": "<str>",
+              "headlineScope": "<str>",
+              "id": "<volatile:str>",
+              "language": "<str>",
+              "lastLogin": "<volatile:int>",
+              "lastLoginTimestamp": "<int>",
+              "locale": "<str>",
+              "manager": "<str>",
+              "notify_email": "<NoneType>",
+              "organisation": "<str>",
+              "organisationScope": "<str>",
+              "phone": "<str>",
+              "phoneScope": "<str>",
+              "profile_enabled": "<str>",
+              "profile_enabledScope": "<str>",
+              "pronouns": "<str>",
+              "pronounsScope": "<str>",
+              "quota": {
+                "free": "<volatile:int>",
+                "quota": "<volatile:int>",
+                "relative": "<volatile:int>",
+                "total": "<volatile:int>",
+                "used": "<volatile:int>"
+              },
+              "role": "<str>",
+              "roleScope": "<str>",
+              "subadmin": [],
+              "timezone": "<str>",
+              "twitter": "<str>",
+              "twitterScope": "<str>",
+              "website": "<str>",
+              "websiteScope": "<str>"
+            },
+            "meta": {
+              "message": "<str>",
+              "status": "<str>",
+              "statuscode": "<int>"
+            }
+          }
+        }
+      },
+      "request": "GET /ocs/v2.php/cloud/user?format=json",
+      "status": 200,
+      "step": 0
+    }
+  ],
+  "scenario": "OCS current user — the uid clients build DAV paths from"
+}

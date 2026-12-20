@@ -1,0 +1,23 @@
+{
+  "captures": [
+    {
+      "body": null,
+      "headers": {
+        "ETag": "<present>"
+      },
+      "request": "PUT /remote.php/dav/addressbooks/users/{user}/contacts/nc-compat-contact-1.vcf",
+      "status": 201,
+      "step": 1
+    },
+    {
+      "body": null,
+      "headers": {
+        "Content-Type": "text/vcard"
+      },
+      "request": "GET /remote.php/dav/addressbooks/users/{user}/contacts/nc-compat-contact-1.vcf",
+      "status": 200,
+      "step": 2
+    }
+  ],
+  "scenario": "PUT a vCard into the default address book and read it back"
+}

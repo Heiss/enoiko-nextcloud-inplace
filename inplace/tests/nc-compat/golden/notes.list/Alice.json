@@ -1,0 +1,13 @@
+{
+  "captures": [
+    {
+      "body": {
+        "shape": []
+      },
+      "request": "GET /index.php/apps/notes/api/v1/notes",
+      "status": 200,
+      "step": 0
+    }
+  ],
+  "scenario": "Notes app API v1: list notes (Notes for Android / iOS)"
+}

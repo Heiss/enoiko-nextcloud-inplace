@@ -1,0 +1,19 @@
+{
+  "captures": [
+    {
+      "body": {
+        "shape": {
+          "login": "<str>",
+          "poll": {
+            "endpoint": "<str>",
+            "token": "<volatile:str>"
+          }
+        }
+      },
+      "request": "POST /index.php/login/v2",
+      "status": 200,
+      "step": 0
+    }
+  ],
+  "scenario": "Login flow v2 start (desktop + Android account setup)"
+}

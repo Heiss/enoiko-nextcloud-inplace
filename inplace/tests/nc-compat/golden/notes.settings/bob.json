@@ -1,0 +1,23 @@
+{
+  "captures": [
+    {
+      "body": {
+        "exact": {
+          "fileSuffix": ".md",
+          "notesPath": "Notes"
+        },
+        "shape": {
+          "fileSuffix": "<str>",
+          "loadRecentOnStartUp": "<bool>",
+          "noteMode": "<str>",
+          "notesPath": "<str>",
+          "showHidden": "<bool>"
+        }
+      },
+      "request": "GET /index.php/apps/notes/api/v1/settings",
+      "status": 200,
+      "step": 0
+    }
+  ],
+  "scenario": "Notes app API v1: settings (notes folder, file suffix)"
+}

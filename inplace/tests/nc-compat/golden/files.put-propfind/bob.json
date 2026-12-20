@@ -1,0 +1,431 @@
+{
+  "captures": [
+    {
+      "body": null,
+      "headers": {
+        "ETag": "<present>",
+        "OC-ETag": "<present>",
+        "OC-FileId": "<present>",
+        "X-OC-MTime": "accepted"
+      },
+      "request": "PUT /remote.php/dav/files/{user}/compat-files/hello.txt",
+      "status": 201,
+      "step": 2
+    },
+    {
+      "body": {
+        "/remote.php/dav/files/bob/compat-files/": {
+          "{DAV:}getcontentlength": {
+            "status": 404,
+            "value": ""
+          },
+          "{DAV:}getetag": {
+            "status": 200,
+            "value": "<volatile>"
+          },
+          "{DAV:}getlastmodified": {
+            "status": 200,
+            "value": "<volatile>"
+          },
+          "{DAV:}resourcetype": {
+            "status": 200,
+            "value": {
+              "children": [
+                [
+                  "{DAV:}collection",
+                  "\"\""
+                ]
+              ]
+            }
+          },
+          "{http://nextcloud.org/ns}has-preview": {
+            "status": 200,
+            "value": "false"
+          },
+          "{http://nextcloud.org/ns}is-encrypted": {
+            "status": 404,
+            "value": ""
+          },
+          "{http://nextcloud.org/ns}is-mount-root": {
+            "status": 200,
+            "value": "false"
+          },
+          "{http://nextcloud.org/ns}lock": {
+            "status": 404,
+            "value": ""
+          },
+          "{http://nextcloud.org/ns}lock-owner": {
+            "status": 404,
+            "value": ""
+          },
+          "{http://nextcloud.org/ns}lock-owner-type": {
+            "status": 404,
+            "value": ""
+          },
+          "{http://owncloud.org/ns}checksums": {
+            "status": 404,
+            "value": ""
+          },
+          "{http://owncloud.org/ns}dDC": {
+            "status": 404,
+            "value": ""
+          },
+          "{http://owncloud.org/ns}data-fingerprint": {
+            "status": 200,
+            "value": ""
+          },
+          "{http://owncloud.org/ns}downloadURL": {
+            "status": 404,
+            "value": ""
+          },
+          "{http://owncloud.org/ns}fileid": {
+            "status": 200,
+            "value": "<volatile>"
+          },
+          "{http://owncloud.org/ns}id": {
+            "status": 200,
+            "value": "<volatile>"
+          },
+          "{http://owncloud.org/ns}permissions": {
+            "status": 200,
+            "value": "RGDNVCK"
+          },
+          "{http://owncloud.org/ns}share-types": {
+            "status": 200,
+            "value": ""
+          },
+          "{http://owncloud.org/ns}size": {
+            "status": 200,
+            "value": "<volatile>"
+          }
+        },
+        "/remote.php/dav/files/bob/compat-files/hello.txt": {
+          "{DAV:}getcontentlength": {
+            "status": 200,
+            "value": "13"
+          },
+          "{DAV:}getetag": {
+            "status": 200,
+            "value": "<volatile>"
+          },
+          "{DAV:}getlastmodified": {
+            "status": 200,
+            "value": "<volatile>"
+          },
+          "{DAV:}resourcetype": {
+            "status": 200,
+            "value": ""
+          },
+          "{http://nextcloud.org/ns}has-preview": {
+            "status": 200,
+            "value": "true"
+          },
+          "{http://nextcloud.org/ns}is-encrypted": {
+            "status": 404,
+            "value": ""
+          },
+          "{http://nextcloud.org/ns}is-mount-root": {
+            "status": 200,
+            "value": "false"
+          },
+          "{http://nextcloud.org/ns}lock": {
+            "status": 200,
+            "value": ""
+          },
+          "{http://nextcloud.org/ns}lock-owner": {
+            "status": 404,
+            "value": ""
+          },
+          "{http://nextcloud.org/ns}lock-owner-type": {
+            "status": 404,
+            "value": ""
+          },
+          "{http://owncloud.org/ns}checksums": {
+            "status": 404,
+            "value": ""
+          },
+          "{http://owncloud.org/ns}dDC": {
+            "status": 404,
+            "value": ""
+          },
+          "{http://owncloud.org/ns}data-fingerprint": {
+            "status": 200,
+            "value": ""
+          },
+          "{http://owncloud.org/ns}downloadURL": {
+            "status": 200,
+            "value": ""
+          },
+          "{http://owncloud.org/ns}fileid": {
+            "status": 200,
+            "value": "<volatile>"
+          },
+          "{http://owncloud.org/ns}id": {
+            "status": 200,
+            "value": "<volatile>"
+          },
+          "{http://owncloud.org/ns}permissions": {
+            "status": 200,
+            "value": "RGDNVW"
+          },
+          "{http://owncloud.org/ns}share-types": {
+            "status": 200,
+            "value": ""
+          },
+          "{http://owncloud.org/ns}size": {
+            "status": 200,
+            "value": "13"
+          }
+        }
+      },
+      "request": "PROPFIND /remote.php/dav/files/{user}/compat-files/",
+      "status": 207,
+      "step": 3
+    },
+    {
+      "body": {
+        "/remote.php/dav/files/bob/compat-files/": {
+          "{DAV:}creationdate": {
+            "status": 200,
+            "value": "<volatile>"
+          },
+          "{DAV:}displayname": {
+            "status": 200,
+            "value": "compat-files"
+          },
+          "{DAV:}getcontentlength": {
+            "status": 404,
+            "value": ""
+          },
+          "{DAV:}getcontenttype": {
+            "status": 404,
+            "value": ""
+          },
+          "{DAV:}getetag": {
+            "status": 200,
+            "value": "<volatile>"
+          },
+          "{DAV:}getlastmodified": {
+            "status": 200,
+            "value": "<volatile>"
+          },
+          "{DAV:}quota-available-bytes": {
+            "status": 200,
+            "value": "<volatile>"
+          },
+          "{DAV:}quota-used-bytes": {
+            "status": 200,
+            "value": "<volatile>"
+          },
+          "{DAV:}resourcetype": {
+            "status": 200,
+            "value": {
+              "children": [
+                [
+                  "{DAV:}collection",
+                  "\"\""
+                ]
+              ]
+            }
+          },
+          "{http://nextcloud.org/ns}creation_time": {
+            "status": 200,
+            "value": "<volatile>"
+          },
+          "{http://nextcloud.org/ns}has-preview": {
+            "status": 200,
+            "value": "false"
+          },
+          "{http://nextcloud.org/ns}hidden": {
+            "status": 200,
+            "value": "false"
+          },
+          "{http://nextcloud.org/ns}is-encrypted": {
+            "status": 404,
+            "value": ""
+          },
+          "{http://nextcloud.org/ns}mount-type": {
+            "status": 200,
+            "value": ""
+          },
+          "{http://nextcloud.org/ns}note": {
+            "status": 404,
+            "value": ""
+          },
+          "{http://nextcloud.org/ns}rich-workspace": {
+            "status": 200,
+            "value": ""
+          },
+          "{http://nextcloud.org/ns}sharees": {
+            "status": 200,
+            "value": ""
+          },
+          "{http://nextcloud.org/ns}upload_time": {
+            "status": 404,
+            "value": ""
+          },
+          "{http://owncloud.org/ns}comments-unread": {
+            "status": 200,
+            "value": "0"
+          },
+          "{http://owncloud.org/ns}favorite": {
+            "status": 200,
+            "value": "0"
+          },
+          "{http://owncloud.org/ns}fileid": {
+            "status": 200,
+            "value": "<volatile>"
+          },
+          "{http://owncloud.org/ns}id": {
+            "status": 200,
+            "value": "<volatile>"
+          },
+          "{http://owncloud.org/ns}owner-display-name": {
+            "status": 200,
+            "value": "bob"
+          },
+          "{http://owncloud.org/ns}owner-id": {
+            "status": 200,
+            "value": "bob"
+          },
+          "{http://owncloud.org/ns}permissions": {
+            "status": 200,
+            "value": "RGDNVCK"
+          },
+          "{http://owncloud.org/ns}share-types": {
+            "status": 200,
+            "value": ""
+          },
+          "{http://owncloud.org/ns}size": {
+            "status": 200,
+            "value": "<volatile>"
+          }
+        },
+        "/remote.php/dav/files/bob/compat-files/hello.txt": {
+          "{DAV:}creationdate": {
+            "status": 200,
+            "value": "<volatile>"
+          },
+          "{DAV:}displayname": {
+            "status": 200,
+            "value": "hello.txt"
+          },
+          "{DAV:}getcontentlength": {
+            "status": 200,
+            "value": "13"
+          },
+          "{DAV:}getcontenttype": {
+            "status": 200,
+            "value": "text/plain"
+          },
+          "{DAV:}getetag": {
+            "status": 200,
+            "value": "<volatile>"
+          },
+          "{DAV:}getlastmodified": {
+            "status": 200,
+            "value": "<volatile>"
+          },
+          "{DAV:}quota-available-bytes": {
+            "status": 404,
+            "value": ""
+          },
+          "{DAV:}quota-used-bytes": {
+            "status": 404,
+            "value": ""
+          },
+          "{DAV:}resourcetype": {
+            "status": 200,
+            "value": ""
+          },
+          "{http://nextcloud.org/ns}creation_time": {
+            "status": 200,
+            "value": "<volatile>"
+          },
+          "{http://nextcloud.org/ns}has-preview": {
+            "status": 200,
+            "value": "true"
+          },
+          "{http://nextcloud.org/ns}hidden": {
+            "status": 200,
+            "value": "false"
+          },
+          "{http://nextcloud.org/ns}is-encrypted": {
+            "status": 404,
+            "value": ""
+          },
+          "{http://nextcloud.org/ns}mount-type": {
+            "status": 200,
+            "value": ""
+          },
+          "{http://nextcloud.org/ns}note": {
+            "status": 404,
+            "value": ""
+          },
+          "{http://nextcloud.org/ns}rich-workspace": {
+            "status": 404,
+            "value": ""
+          },
+          "{http://nextcloud.org/ns}sharees": {
+            "status": 200,
+            "value": ""
+          },
+          "{http://nextcloud.org/ns}upload_time": {
+            "status": 200,
+            "value": "<volatile>"
+          },
+          "{http://owncloud.org/ns}comments-unread": {
+            "status": 200,
+            "value": "0"
+          },
+          "{http://owncloud.org/ns}favorite": {
+            "status": 200,
+            "value": "0"
+          },
+          "{http://owncloud.org/ns}fileid": {
+            "status": 200,
+            "value": "<volatile>"
+          },
+          "{http://owncloud.org/ns}id": {
+            "status": 200,
+            "value": "<volatile>"
+          },
+          "{http://owncloud.org/ns}owner-display-name": {
+            "status": 200,
+            "value": "bob"
+          },
+          "{http://owncloud.org/ns}owner-id": {
+            "status": 200,
+            "value": "bob"
+          },
+          "{http://owncloud.org/ns}permissions": {
+            "status": 200,
+            "value": "RGDNVW"
+          },
+          "{http://owncloud.org/ns}share-types": {
+            "status": 200,
+            "value": ""
+          },
+          "{http://owncloud.org/ns}size": {
+            "status": 200,
+            "value": "13"
+          }
+        }
+      },
+      "request": "PROPFIND /remote.php/dav/files/{user}/compat-files/",
+      "status": 207,
+      "step": 4
+    },
+    {
+      "body": null,
+      "headers": {
+        "Content-Type": "text/plain",
+        "OC-ETag": "<present>"
+      },
+      "request": "GET /remote.php/dav/files/{user}/compat-files/hello.txt",
+      "status": 200,
+      "step": 5
+    }
+  ],
+  "scenario": "Upload, then list as desktop and Android clients"
+}

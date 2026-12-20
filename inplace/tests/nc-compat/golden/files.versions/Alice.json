@@ -1,0 +1,55 @@
+{
+  "captures": [
+    {
+      "body": {
+        "/remote.php/dav/versions/Alice/versions/<fileid>/": {
+          "{DAV:}getcontentlength": {
+            "status": 404,
+            "value": ""
+          },
+          "{DAV:}getcontenttype": {
+            "status": 404,
+            "value": ""
+          },
+          "{DAV:}getlastmodified": {
+            "status": 404,
+            "value": ""
+          },
+          "{DAV:}resourcetype": {
+            "status": 200,
+            "value": {
+              "children": [
+                [
+                  "{DAV:}collection",
+                  "\"\""
+                ]
+              ]
+            }
+          }
+        },
+        "/remote.php/dav/versions/Alice/versions/<fileid>/<version>": {
+          "{DAV:}getcontentlength": {
+            "status": 200,
+            "value": "3"
+          },
+          "{DAV:}getcontenttype": {
+            "status": 200,
+            "value": "text/plain"
+          },
+          "{DAV:}getlastmodified": {
+            "status": 200,
+            "value": "<volatile>"
+          },
+          "{DAV:}resourcetype": {
+            "status": 200,
+            "value": ""
+          }
+        }
+      },
+      "request": "PROPFIND /remote.php/dav/versions/{user}/versions/{fileid_num}",
+      "status": 207,
+      "step": 4
+    }
+  ],
+  "scenario": "List versions of a file (files_versions)"
+}

@@ -1,0 +1,31 @@
+{
+  "captures": [
+    {
+      "body": null,
+      "headers": {
+        "ETag": "<present>"
+      },
+      "request": "PUT /remote.php/dav/calendars/{user}/personal/nc-compat-event-1.ics",
+      "status": 201,
+      "step": 1
+    },
+    {
+      "body": {
+        "/remote.php/dav/calendars/bob/personal/nc-compat-event-1.ics": {
+          "{DAV:}getetag": {
+            "status": 200,
+            "value": "<volatile>"
+          },
+          "{urn:ietf:params:xml:ns:caldav}calendar-data": {
+            "status": 200,
+            "value": "BEGIN:VCALENDAR\nVERSION:2.0\nPRODID:-//nc-compat//EN\nBEGIN:VEVENT\nUID:nc-compat-event-1\nDTSTAMP:20260101T000000Z\nDTSTART:20260105T100000Z\nDTEND:20260105T110000Z\nSUMMARY:compat event\nEND:VEVENT\nEND:VCALENDAR"
+          }
+        }
+      },
+      "request": "REPORT /remote.php/dav/calendars/{user}/personal/",
+      "status": 207,
+      "step": 2
+    }
+  ],
+  "scenario": "PUT an event into the default calendar, then calendar-query"
+}

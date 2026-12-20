@@ -1,0 +1,15 @@
+{
+  "00.init": "pass",
+  "01.begin": "pass",
+  "02.copy_init": "pass",
+  "03.copy_simple": "pass",
+  "04.copy_overwrite": "pass",
+  "05.copy_nodestcoll": "pass",
+  "06.copy_cleanup": "pass",
+  "07.copy_coll": "pass",
+  "08.copy_shallow": "pass",
+  "09.move": "pass",
+  "10.move_coll": "pass",
+  "11.move_cleanup": "pass",
+  "12.finish": "pass"
+}

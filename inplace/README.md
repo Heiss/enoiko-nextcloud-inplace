@@ -1,0 +1,22 @@
+# Enoiko as an in-place Nextcloud replacement
+
+This directory is the layer this fork adds on top of
+[Enoiko](https://github.com/Enoiko/enoiko): everything needed so that a
+Nextcloud server can be swapped for Enoiko with no change on any client.
+
+| Path | What |
+|---|---|
+| [`docs/`](docs/index.md) | Decisions, roadmap and playbooks — an [OKF v0.3](https://okf.md/spec/) bundle |
+| [`tests/nc-compat/`](tests/nc-compat/README.md) | Does Enoiko answer like Nextcloud 35.0.4? Differential + litmus suite |
+| [`tools/upstream.sh`](tools/upstream.sh) | Merge Enoiko upstream (rerere), check the seams |
+| [`justfile`](justfile) | `just inplace <recipe>` |
+| [`AGENTS.md`](AGENTS.md) | Rules for coding agents working on the layer |
+
+Start with the [roadmap](docs/progress/roadmap.md) and the
+[compatibility baseline](docs/progress/compat-baseline.md).
+
+```sh
+just inplace upstream-setup   # once per clone
+just inplace nc-compat        # compare Enoiko with Nextcloud 35.0.4
+just inplace upstream-sync    # bring in an upstream update
+```

@@ -1,0 +1,94 @@
+{
+  "captures": [
+    {
+      "body": {
+        "/remote.php/dav/": {
+          "{DAV:}current-user-principal": {
+            "status": 200,
+            "value": {
+              "children": [
+                [
+                  "{DAV:}href",
+                  "{\"href\": \"/remote.php/dav/principals/users/bob/\"}"
+                ]
+              ]
+            }
+          },
+          "{DAV:}principal-URL": {
+            "status": 404,
+            "value": ""
+          }
+        }
+      },
+      "request": "PROPFIND /remote.php/dav/",
+      "status": 207,
+      "step": 0
+    },
+    {
+      "body": {
+        "/remote.php/dav/principals/users/bob/": {
+          "{DAV:}displayname": {
+            "status": 200,
+            "value": "bob"
+          },
+          "{DAV:}resourcetype": {
+            "status": 200,
+            "value": {
+              "children": [
+                [
+                  "{DAV:}collection",
+                  "\"\""
+                ],
+                [
+                  "{DAV:}principal",
+                  "\"\""
+                ]
+              ]
+            }
+          },
+          "{urn:ietf:params:xml:ns:caldav}calendar-home-set": {
+            "status": 200,
+            "value": {
+              "children": [
+                [
+                  "{DAV:}href",
+                  "{\"href\": \"/remote.php/dav/calendars/bob/\"}"
+                ]
+              ]
+            }
+          },
+          "{urn:ietf:params:xml:ns:caldav}calendar-user-address-set": {
+            "status": 200,
+            "value": {
+              "children": [
+                [
+                  "{DAV:}href",
+                  "{\"href\": \"/remote.php/dav/principals/users/bob/\"}"
+                ],
+                [
+                  "{DAV:}href",
+                  "{\"href\": \"bob@example.com\"}"
+                ]
+              ]
+            }
+          },
+          "{urn:ietf:params:xml:ns:carddav}addressbook-home-set": {
+            "status": 200,
+            "value": {
+              "children": [
+                [
+                  "{DAV:}href",
+                  "{\"href\": \"/remote.php/dav/addressbooks/users/bob/\"}"
+                ]
+              ]
+            }
+          }
+        }
+      },
+      "request": "PROPFIND /remote.php/dav/principals/users/{user}/",
+      "status": 207,
+      "step": 1
+    }
+  ],
+  "scenario": "Principal and home-set discovery (iOS, macOS, DAVx5)"
+}

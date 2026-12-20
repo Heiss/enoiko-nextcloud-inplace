@@ -1,6 +1,9 @@
 default:
     @just --list
 
+# Nextcloud in-place layer (fork-only): `just inplace <recipe>`. See inplace/README.md.
+mod? inplace
+
 # Dev build. Carries `--features dev` (= plugins + dev_tools + test_utils, see
 # Cargo.toml) so the binary it produces is the one the e2e suite can reuse:
 # `playwright.coverage.config.ts` boots `target/debug/enoiko` when it is

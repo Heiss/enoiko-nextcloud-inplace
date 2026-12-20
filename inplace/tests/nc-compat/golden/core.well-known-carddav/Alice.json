@@ -1,0 +1,14 @@
+{
+  "captures": [
+    {
+      "body": null,
+      "headers": {
+        "Location": "/remote.php/dav/"
+      },
+      "request": "GET /.well-known/carddav",
+      "status": 301,
+      "step": 0
+    }
+  ],
+  "scenario": "/.well-known/carddav redirect (iOS, DAVx5)"
+}

@@ -1,0 +1,5 @@
+# Update Log
+
+## 2026-12-20
+* **Initialization**: Created the bundle under `inplace/docs/` with the five founding [decisions](decisions/), the [roadmap](progress/roadmap.md) and the [seam registry](progress/seams.md). All decisions start as `status: draft` until reviewed in the pull request that introduces them.
+* **Creation**: First work item delivered: the Nextcloud compatibility suite (`inplace/tests/nc-compat/`), with golden answers recorded from Nextcloud 35.0.4 and a measured [baseline](progress/compat-baseline.md).

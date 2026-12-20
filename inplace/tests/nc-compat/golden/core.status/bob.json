@@ -1,0 +1,29 @@
+{
+  "captures": [
+    {
+      "body": {
+        "exact": {
+          "extendedSupport": false,
+          "installed": true,
+          "maintenance": false,
+          "needsDbUpgrade": false,
+          "productname": "Nextcloud"
+        },
+        "shape": {
+          "edition": "<str>",
+          "extendedSupport": "<bool>",
+          "installed": "<volatile:bool>",
+          "maintenance": "<bool>",
+          "needsDbUpgrade": "<bool>",
+          "productname": "<str>",
+          "version": "<volatile:str>",
+          "versionstring": "<volatile:str>"
+        }
+      },
+      "request": "GET /status.php",
+      "status": 200,
+      "step": 0
+    }
+  ],
+  "scenario": "status.php as probed by every client"
+}

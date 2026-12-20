@@ -1,0 +1,39 @@
+{
+  "captures": [
+    {
+      "body": {
+        "/remote.php/dav/files/bob/compat-fav/star.txt": {
+          "{http://owncloud.org/ns}favorite": {
+            "status": 200,
+            "value": ""
+          }
+        }
+      },
+      "request": "PROPPATCH /remote.php/dav/files/{user}/compat-fav/star.txt",
+      "status": 207,
+      "step": 3
+    },
+    {
+      "body": {
+        "/remote.php/dav/files/bob/compat-fav/star.txt": {
+          "{DAV:}getetag": {
+            "status": 200,
+            "value": "<volatile>"
+          },
+          "{http://owncloud.org/ns}favorite": {
+            "status": 200,
+            "value": "1"
+          },
+          "{http://owncloud.org/ns}fileid": {
+            "status": 200,
+            "value": "<volatile>"
+          }
+        }
+      },
+      "request": "REPORT /remote.php/dav/files/{user}/compat-fav/",
+      "status": 207,
+      "step": 4
+    }
+  ],
+  "scenario": "Mark a favourite and find it by REPORT (Android, web)"
+}

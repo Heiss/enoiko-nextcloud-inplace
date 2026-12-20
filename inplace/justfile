@@ -1,0 +1,40 @@
+# Recipes of the Nextcloud in-place layer. Loaded from the root justfile as
+# the module `inplace` (`mod? inplace` — one line, the only seam there), so
+# its recipe names can never collide with upstream's:
+#
+#   just inplace nc-compat            Enoiko vs. recorded Nextcloud 35.0.4 answers
+#   just inplace nc-compat-record     re-record golden/ from the reference
+#   just inplace upstream-sync        merge Enoiko upstream (rerere)
+#   just inplace seams                list upstream files this layer touches
+#
+# Module recipes run with the module's directory as cwd.
+
+# Differential + litmus suite against the golden answers. Extra args → pytest.
+nc-compat *ARGS:
+    cargo build --features dev --bin enoiko --manifest-path ../Cargo.toml
+    bash tests/nc-compat/run.sh {{ARGS}}
+
+# Re-record golden/ from the pinned Nextcloud reference container.
+nc-compat-record *ARGS:
+    bash tests/nc-compat/run.sh record {{ARGS}}
+
+# Start the Nextcloud reference and leave it running (http://localhost:8095).
+nc-reference-up:
+    bash tests/nc-compat/nc-reference.sh up
+    bash tests/nc-compat/nc-reference.sh seed
+
+nc-reference-down:
+    bash tests/nc-compat/nc-reference.sh down
+
+# One-time per clone: upstream remote + rerere.
+upstream-setup:
+    bash tools/upstream.sh setup
+    bash tools/upstream.sh train
+
+# Merge Enoiko upstream into a sync/upstream-<date> branch.
+upstream-sync:
+    bash tools/upstream.sh sync
+
+# Upstream files this layer changes, each checked against the seam registry.
+seams:
+    bash tools/upstream.sh seams
