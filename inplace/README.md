@@ -8,7 +8,12 @@ Upstream Enoiko deliberately does not mirror Nextcloud's plugin ecosystem.
 This fork does the opposite on purpose: it is an opinionated Nextcloud —
 Enoiko's small stack and fast startup, plus the Nextcloud APIs and a chosen
 set of Nextcloud apps (notes, photos, tasks, versions, …) built into the
-source, so existing clients keep working. Not every app or idea gets in.
+source. The goal is that every official Nextcloud client — desktop sync,
+the Files, Notes and Photos apps on Android and iOS, and so on — works
+against it unchanged, making this the way to opt out of PHP without
+touching a single client. How close that is today is measured, not
+claimed: see the [compatibility baseline](docs/progress/compat-baseline.md).
+Not every app or idea gets in.
 That scope is why this stays a fork rather than being merged back:
 [decision](docs/decisions/why-a-fork.md).
 

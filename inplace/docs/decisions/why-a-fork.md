@@ -42,6 +42,12 @@ This repository is an **opinionated Nextcloud**, built on Enoiko:
 * **A wider interoperability band:** standards *and* the Nextcloud APIs
   real clients depend on, answered the way Nextcloud 35.0.4 answers them
   (see [Nextcloud 35.0.4 is the specification](nextcloud-35-is-the-spec.md)).
+* **Every official Nextcloud client as the target:** the desktop client
+  and the official Android and iOS apps (Files, Notes, Photos, …) work
+  against this server with their existing settings and logins. That makes
+  the fork the way to opt out of PHP without touching a client. It is a
+  goal tracked by the [compatibility baseline](../progress/compat-baseline.md),
+  not a claim about today.
 * **A chosen subset of the plugin ecosystem, built into the source:** the
   apps a basic but feature-rich Nextcloud runs — files with versions,
   trash and sharing, calendar, contacts and tasks, notes, photos,
