@@ -1,0 +1,18 @@
+{
+  "00.init": "pass",
+  "01.begin": "pass",
+  "02.options": "pass",
+  "03.put_get": "pass",
+  "04.put_get_utf8_segment": "pass",
+  "05.put_no_parent": "pass",
+  "06.mkcol_over_plain": "pass",
+  "07.delete": "pass",
+  "08.delete_null": "pass",
+  "09.delete_fragment": "pass",
+  "10.mkcol": "pass",
+  "11.mkcol_again": "pass",
+  "12.delete_coll": "pass",
+  "13.mkcol_no_parent": "pass",
+  "14.mkcol_with_body": "pass",
+  "15.finish": "pass"
+}

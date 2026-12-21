@@ -1,0 +1,119 @@
+# Strict xfails: where Enoiko does not answer like Nextcloud 35.0.4 yet.
+#
+# Key = scenario id from scenarios.py (or `litmus.<suite>`). `accounts`
+# defaults to all of scenarios.ACCOUNTS. `item` is the roadmap item in
+# inplace/docs/progress/roadmap.md whose PR deletes the entry.
+#
+# A gap that closes makes pytest report XPASS(strict) and fail: delete the
+# entry, run `python3 report.py`, commit both with the fix. Never widen an
+# entry to make a run green — add a new reason instead.
+#
+# Recorded 2026-12-20 against upstream Enoiko 9f321bb.
+
+["core.status"]
+reason = "productname is Enoiko, extendedSupport is null instead of false"
+item = 5
+
+["core.capabilities"]
+reason = "most app capability blocks missing (activity, notes, files_sharing details, password_policy, ...)"
+item = 5
+
+["core.user"]
+reason = "OCS user lacks most profile keys; Alice: id and display-name come back as 'alice'"
+item = 1
+
+["core.well-known-caldav"]
+reason = "redirects to /caldav/ instead of /remote.php/dav/"
+item = 2
+
+["core.well-known-carddav"]
+reason = "redirects to /carddav/ instead of /remote.php/dav/"
+item = 2
+
+["files.propfind-root"]
+reason = "nc:is-mount-root, nc:lock, oc:data-fingerprint not answered; Alice: href and owner are 'alice'"
+item = 5
+
+["files.propfind-legacy-webdav"]
+reason = "/remote.php/webdav/ answers 301 instead of serving the tree"
+item = 5
+
+["files.put-propfind"]
+reason = "nc:is-mount-root, nc:lock, oc:data-fingerprint, oc:downloadURL missing; nc:has-preview false for text; Alice: hrefs 'alice'"
+item = 5
+
+["files.move-copy"]
+reason = "COPY is 405 on /remote.php/dav/files; MOVE with Overwrite: F is 404 instead of 412"
+item = 5
+
+["files.favorites"]
+reason = "REPORT oc:filter-files returns invalid XML (ocs: prefix used without xmlns declaration)"
+item = 5
+
+["files.trashbin"]
+reason = "trash items are `<uuid>` instead of `<name>.d<timestamp>`; getcontentlength 0; Alice: hrefs 'alice'"
+item = 6
+
+["files.versions"]
+reason = "/remote.php/dav/versions/ not implemented"
+item = 6
+
+["files.chunked-v2"]
+reason = "assembled file lacks the same NC props as a plain PUT; Alice: final MOVE answers 400"
+item = 1
+
+["dav.principal-discovery"]
+reason = "/remote.php/dav/ does not answer PROPFIND for current-user-principal; principals not served there"
+item = 2
+
+["caldav.calendar-home"]
+reason = "/remote.php/dav/calendars/ not routed to the CalDAV handler"
+item = 2
+
+["caldav.event-roundtrip"]
+reason = "/remote.php/dav/calendars/ not routed to the CalDAV handler"
+item = 2
+
+["carddav.addressbook-home"]
+reason = "/remote.php/dav/addressbooks/ not routed to the CardDAV handler"
+item = 2
+
+["carddav.vcard-roundtrip"]
+reason = "/remote.php/dav/addressbooks/ not routed to the CardDAV handler"
+item = 2
+
+["notes.list"]
+reason = "Notes API (/index.php/apps/notes/api/v1) not implemented"
+item = 5
+
+["notes.settings"]
+reason = "Notes API (/index.php/apps/notes/api/v1) not implemented"
+item = 5
+
+["sharing.list"]
+reason = "OCS share API (files_sharing/api/v1/shares) not implemented"
+item = 5
+
+["sharing.public-link"]
+reason = "OCS share API (files_sharing/api/v1/shares) not implemented"
+item = 5
+
+["notifications.list"]
+reason = "notifications v2 answers 403 to an app password"
+item = 5
+
+["litmus.basic"]
+reason = "mkcol_over_plain and mkcol_with_body fail (Nextcloud passes)"
+item = 5
+
+["litmus.copymove"]
+reason = "COPY not supported on /remote.php/dav/files"
+item = 5
+
+["litmus.props"]
+reason = "propget after PROPPATCH fails in 3 tests (dead properties not stored)"
+item = 5
+
+["litmus.locks"]
+reason = "precondition step skipped, so the lock suite does not run"
+item = 5

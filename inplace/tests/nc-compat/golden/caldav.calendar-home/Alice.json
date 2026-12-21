@@ -1,0 +1,526 @@
+{
+  "captures": [
+    {
+      "body": {
+        "/remote.php/dav/calendars/Alice/": {
+          "{DAV:}current-user-privilege-set": {
+            "status": 200,
+            "value": {
+              "children": [
+                [
+                  "{DAV:}privilege",
+                  "{\"children\": [[\"{DAV:}bind\", \"\\\"\\\"\"]]}"
+                ],
+                [
+                  "{DAV:}privilege",
+                  "{\"children\": [[\"{DAV:}read\", \"\\\"\\\"\"]]}"
+                ],
+                [
+                  "{DAV:}privilege",
+                  "{\"children\": [[\"{DAV:}read-acl\", \"\\\"\\\"\"]]}"
+                ],
+                [
+                  "{DAV:}privilege",
+                  "{\"children\": [[\"{DAV:}read-current-user-privilege-set\", \"\\\"\\\"\"]]}"
+                ],
+                [
+                  "{DAV:}privilege",
+                  "{\"children\": [[\"{DAV:}unbind\", \"\\\"\\\"\"]]}"
+                ],
+                [
+                  "{DAV:}privilege",
+                  "{\"children\": [[\"{DAV:}unlock\", \"\\\"\\\"\"]]}"
+                ],
+                [
+                  "{DAV:}privilege",
+                  "{\"children\": [[\"{DAV:}write\", \"\\\"\\\"\"]]}"
+                ],
+                [
+                  "{DAV:}privilege",
+                  "{\"children\": [[\"{DAV:}write-acl\", \"\\\"\\\"\"]]}"
+                ],
+                [
+                  "{DAV:}privilege",
+                  "{\"children\": [[\"{DAV:}write-content\", \"\\\"\\\"\"]]}"
+                ],
+                [
+                  "{DAV:}privilege",
+                  "{\"children\": [[\"{DAV:}write-properties\", \"\\\"\\\"\"]]}"
+                ]
+              ]
+            }
+          },
+          "{DAV:}displayname": {
+            "status": 404,
+            "value": ""
+          },
+          "{DAV:}resourcetype": {
+            "status": 200,
+            "value": {
+              "children": [
+                [
+                  "{DAV:}collection",
+                  "\"\""
+                ]
+              ]
+            }
+          },
+          "{DAV:}sync-token": {
+            "status": 404,
+            "value": ""
+          },
+          "{http://apple.com/ns/ical/}calendar-color": {
+            "status": 404,
+            "value": ""
+          },
+          "{http://calendarserver.org/ns/}getctag": {
+            "status": 404,
+            "value": ""
+          },
+          "{urn:ietf:params:xml:ns:caldav}calendar-timezone": {
+            "status": 404,
+            "value": ""
+          },
+          "{urn:ietf:params:xml:ns:caldav}supported-calendar-component-set": {
+            "status": 404,
+            "value": ""
+          }
+        },
+        "/remote.php/dav/calendars/Alice/contact_birthdays/": {
+          "{DAV:}current-user-privilege-set": {
+            "status": 200,
+            "value": {
+              "children": [
+                [
+                  "{DAV:}privilege",
+                  "{\"children\": [[\"{DAV:}read\", \"\\\"\\\"\"]]}"
+                ],
+                [
+                  "{DAV:}privilege",
+                  "{\"children\": [[\"{DAV:}read-acl\", \"\\\"\\\"\"]]}"
+                ],
+                [
+                  "{DAV:}privilege",
+                  "{\"children\": [[\"{DAV:}read-current-user-privilege-set\", \"\\\"\\\"\"]]}"
+                ],
+                [
+                  "{DAV:}privilege",
+                  "{\"children\": [[\"{DAV:}write-properties\", \"\\\"\\\"\"]]}"
+                ],
+                [
+                  "{DAV:}privilege",
+                  "{\"children\": [[\"{urn:ietf:params:xml:ns:caldav}read-free-busy\", \"\\\"\\\"\"]]}"
+                ]
+              ]
+            }
+          },
+          "{DAV:}displayname": {
+            "status": 200,
+            "value": "Contact birthdays"
+          },
+          "{DAV:}resourcetype": {
+            "status": 200,
+            "value": {
+              "children": [
+                [
+                  "{DAV:}collection",
+                  "\"\""
+                ],
+                [
+                  "{urn:ietf:params:xml:ns:caldav}calendar",
+                  "\"\""
+                ]
+              ]
+            }
+          },
+          "{DAV:}sync-token": {
+            "status": 200,
+            "value": "<volatile>"
+          },
+          "{http://apple.com/ns/ical/}calendar-color": {
+            "status": 200,
+            "value": "#E9D859"
+          },
+          "{http://calendarserver.org/ns/}getctag": {
+            "status": 200,
+            "value": "<volatile>"
+          },
+          "{urn:ietf:params:xml:ns:caldav}calendar-timezone": {
+            "status": 404,
+            "value": ""
+          },
+          "{urn:ietf:params:xml:ns:caldav}supported-calendar-component-set": {
+            "status": 200,
+            "value": {
+              "children": [
+                [
+                  "{urn:ietf:params:xml:ns:caldav}comp",
+                  "\"\""
+                ]
+              ]
+            }
+          }
+        },
+        "/remote.php/dav/calendars/Alice/inbox/": {
+          "{DAV:}current-user-privilege-set": {
+            "status": 200,
+            "value": {
+              "children": [
+                [
+                  "{DAV:}privilege",
+                  "{\"children\": [[\"{DAV:}read\", \"\\\"\\\"\"]]}"
+                ],
+                [
+                  "{DAV:}privilege",
+                  "{\"children\": [[\"{DAV:}read-acl\", \"\\\"\\\"\"]]}"
+                ],
+                [
+                  "{DAV:}privilege",
+                  "{\"children\": [[\"{DAV:}read-current-user-privilege-set\", \"\\\"\\\"\"]]}"
+                ],
+                [
+                  "{DAV:}privilege",
+                  "{\"children\": [[\"{DAV:}unbind\", \"\\\"\\\"\"]]}"
+                ],
+                [
+                  "{DAV:}privilege",
+                  "{\"children\": [[\"{DAV:}write-properties\", \"\\\"\\\"\"]]}"
+                ],
+                [
+                  "{DAV:}privilege",
+                  "{\"children\": [[\"{urn:ietf:params:xml:ns:caldav}schedule-deliver\", \"\\\"\\\"\"]]}"
+                ],
+                [
+                  "{DAV:}privilege",
+                  "{\"children\": [[\"{urn:ietf:params:xml:ns:caldav}schedule-deliver-invite\", \"\\\"\\\"\"]]}"
+                ],
+                [
+                  "{DAV:}privilege",
+                  "{\"children\": [[\"{urn:ietf:params:xml:ns:caldav}schedule-deliver-reply\", \"\\\"\\\"\"]]}"
+                ],
+                [
+                  "{DAV:}privilege",
+                  "{\"children\": [[\"{urn:ietf:params:xml:ns:caldav}schedule-query-freebusy\", \"\\\"\\\"\"]]}"
+                ]
+              ]
+            }
+          },
+          "{DAV:}displayname": {
+            "status": 404,
+            "value": ""
+          },
+          "{DAV:}resourcetype": {
+            "status": 200,
+            "value": {
+              "children": [
+                [
+                  "{DAV:}collection",
+                  "\"\""
+                ],
+                [
+                  "{urn:ietf:params:xml:ns:caldav}schedule-inbox",
+                  "\"\""
+                ]
+              ]
+            }
+          },
+          "{DAV:}sync-token": {
+            "status": 404,
+            "value": ""
+          },
+          "{http://apple.com/ns/ical/}calendar-color": {
+            "status": 404,
+            "value": ""
+          },
+          "{http://calendarserver.org/ns/}getctag": {
+            "status": 404,
+            "value": ""
+          },
+          "{urn:ietf:params:xml:ns:caldav}calendar-timezone": {
+            "status": 404,
+            "value": ""
+          },
+          "{urn:ietf:params:xml:ns:caldav}supported-calendar-component-set": {
+            "status": 404,
+            "value": ""
+          }
+        },
+        "/remote.php/dav/calendars/Alice/outbox/": {
+          "{DAV:}current-user-privilege-set": {
+            "status": 200,
+            "value": {
+              "children": [
+                [
+                  "{DAV:}privilege",
+                  "{\"children\": [[\"{DAV:}read\", \"\\\"\\\"\"]]}"
+                ],
+                [
+                  "{DAV:}privilege",
+                  "{\"children\": [[\"{DAV:}read-acl\", \"\\\"\\\"\"]]}"
+                ],
+                [
+                  "{DAV:}privilege",
+                  "{\"children\": [[\"{DAV:}read-current-user-privilege-set\", \"\\\"\\\"\"]]}"
+                ],
+                [
+                  "{DAV:}privilege",
+                  "{\"children\": [[\"{urn:ietf:params:xml:ns:caldav}schedule-post-vevent\", \"\\\"\\\"\"]]}"
+                ],
+                [
+                  "{DAV:}privilege",
+                  "{\"children\": [[\"{urn:ietf:params:xml:ns:caldav}schedule-send\", \"\\\"\\\"\"]]}"
+                ],
+                [
+                  "{DAV:}privilege",
+                  "{\"children\": [[\"{urn:ietf:params:xml:ns:caldav}schedule-send-freebusy\", \"\\\"\\\"\"]]}"
+                ],
+                [
+                  "{DAV:}privilege",
+                  "{\"children\": [[\"{urn:ietf:params:xml:ns:caldav}schedule-send-invite\", \"\\\"\\\"\"]]}"
+                ],
+                [
+                  "{DAV:}privilege",
+                  "{\"children\": [[\"{urn:ietf:params:xml:ns:caldav}schedule-send-reply\", \"\\\"\\\"\"]]}"
+                ]
+              ]
+            }
+          },
+          "{DAV:}displayname": {
+            "status": 404,
+            "value": ""
+          },
+          "{DAV:}resourcetype": {
+            "status": 200,
+            "value": {
+              "children": [
+                [
+                  "{DAV:}collection",
+                  "\"\""
+                ],
+                [
+                  "{urn:ietf:params:xml:ns:caldav}schedule-outbox",
+                  "\"\""
+                ]
+              ]
+            }
+          },
+          "{DAV:}sync-token": {
+            "status": 404,
+            "value": ""
+          },
+          "{http://apple.com/ns/ical/}calendar-color": {
+            "status": 404,
+            "value": ""
+          },
+          "{http://calendarserver.org/ns/}getctag": {
+            "status": 404,
+            "value": ""
+          },
+          "{urn:ietf:params:xml:ns:caldav}calendar-timezone": {
+            "status": 404,
+            "value": ""
+          },
+          "{urn:ietf:params:xml:ns:caldav}supported-calendar-component-set": {
+            "status": 404,
+            "value": ""
+          }
+        },
+        "/remote.php/dav/calendars/Alice/personal/": {
+          "{DAV:}current-user-privilege-set": {
+            "status": 200,
+            "value": {
+              "children": [
+                [
+                  "{DAV:}privilege",
+                  "{\"children\": [[\"{DAV:}bind\", \"\\\"\\\"\"]]}"
+                ],
+                [
+                  "{DAV:}privilege",
+                  "{\"children\": [[\"{DAV:}read\", \"\\\"\\\"\"]]}"
+                ],
+                [
+                  "{DAV:}privilege",
+                  "{\"children\": [[\"{DAV:}read-acl\", \"\\\"\\\"\"]]}"
+                ],
+                [
+                  "{DAV:}privilege",
+                  "{\"children\": [[\"{DAV:}read-current-user-privilege-set\", \"\\\"\\\"\"]]}"
+                ],
+                [
+                  "{DAV:}privilege",
+                  "{\"children\": [[\"{DAV:}unbind\", \"\\\"\\\"\"]]}"
+                ],
+                [
+                  "{DAV:}privilege",
+                  "{\"children\": [[\"{DAV:}unlock\", \"\\\"\\\"\"]]}"
+                ],
+                [
+                  "{DAV:}privilege",
+                  "{\"children\": [[\"{DAV:}write\", \"\\\"\\\"\"]]}"
+                ],
+                [
+                  "{DAV:}privilege",
+                  "{\"children\": [[\"{DAV:}write-acl\", \"\\\"\\\"\"]]}"
+                ],
+                [
+                  "{DAV:}privilege",
+                  "{\"children\": [[\"{DAV:}write-content\", \"\\\"\\\"\"]]}"
+                ],
+                [
+                  "{DAV:}privilege",
+                  "{\"children\": [[\"{DAV:}write-properties\", \"\\\"\\\"\"]]}"
+                ],
+                [
+                  "{DAV:}privilege",
+                  "{\"children\": [[\"{urn:ietf:params:xml:ns:caldav}read-free-busy\", \"\\\"\\\"\"]]}"
+                ]
+              ]
+            }
+          },
+          "{DAV:}displayname": {
+            "status": 200,
+            "value": "Personal"
+          },
+          "{DAV:}resourcetype": {
+            "status": 200,
+            "value": {
+              "children": [
+                [
+                  "{DAV:}collection",
+                  "\"\""
+                ],
+                [
+                  "{urn:ietf:params:xml:ns:caldav}calendar",
+                  "\"\""
+                ]
+              ]
+            }
+          },
+          "{DAV:}sync-token": {
+            "status": 200,
+            "value": "<volatile>"
+          },
+          "{http://apple.com/ns/ical/}calendar-color": {
+            "status": 200,
+            "value": "#00679e"
+          },
+          "{http://calendarserver.org/ns/}getctag": {
+            "status": 200,
+            "value": "<volatile>"
+          },
+          "{urn:ietf:params:xml:ns:caldav}calendar-timezone": {
+            "status": 404,
+            "value": ""
+          },
+          "{urn:ietf:params:xml:ns:caldav}supported-calendar-component-set": {
+            "status": 200,
+            "value": {
+              "children": [
+                [
+                  "{urn:ietf:params:xml:ns:caldav}comp",
+                  "\"\""
+                ]
+              ]
+            }
+          }
+        },
+        "/remote.php/dav/calendars/Alice/trashbin/": {
+          "{DAV:}current-user-privilege-set": {
+            "status": 200,
+            "value": {
+              "children": [
+                [
+                  "{DAV:}privilege",
+                  "{\"children\": [[\"{DAV:}all\", \"\\\"\\\"\"]]}"
+                ],
+                [
+                  "{DAV:}privilege",
+                  "{\"children\": [[\"{DAV:}bind\", \"\\\"\\\"\"]]}"
+                ],
+                [
+                  "{DAV:}privilege",
+                  "{\"children\": [[\"{DAV:}read\", \"\\\"\\\"\"]]}"
+                ],
+                [
+                  "{DAV:}privilege",
+                  "{\"children\": [[\"{DAV:}read-acl\", \"\\\"\\\"\"]]}"
+                ],
+                [
+                  "{DAV:}privilege",
+                  "{\"children\": [[\"{DAV:}read-current-user-privilege-set\", \"\\\"\\\"\"]]}"
+                ],
+                [
+                  "{DAV:}privilege",
+                  "{\"children\": [[\"{DAV:}unbind\", \"\\\"\\\"\"]]}"
+                ],
+                [
+                  "{DAV:}privilege",
+                  "{\"children\": [[\"{DAV:}unlock\", \"\\\"\\\"\"]]}"
+                ],
+                [
+                  "{DAV:}privilege",
+                  "{\"children\": [[\"{DAV:}write\", \"\\\"\\\"\"]]}"
+                ],
+                [
+                  "{DAV:}privilege",
+                  "{\"children\": [[\"{DAV:}write-acl\", \"\\\"\\\"\"]]}"
+                ],
+                [
+                  "{DAV:}privilege",
+                  "{\"children\": [[\"{DAV:}write-content\", \"\\\"\\\"\"]]}"
+                ],
+                [
+                  "{DAV:}privilege",
+                  "{\"children\": [[\"{DAV:}write-properties\", \"\\\"\\\"\"]]}"
+                ]
+              ]
+            }
+          },
+          "{DAV:}displayname": {
+            "status": 404,
+            "value": ""
+          },
+          "{DAV:}resourcetype": {
+            "status": 200,
+            "value": {
+              "children": [
+                [
+                  "{DAV:}collection",
+                  "\"\""
+                ],
+                [
+                  "{http://nextcloud.com/ns}trash-bin",
+                  "\"\""
+                ]
+              ]
+            }
+          },
+          "{DAV:}sync-token": {
+            "status": 404,
+            "value": ""
+          },
+          "{http://apple.com/ns/ical/}calendar-color": {
+            "status": 404,
+            "value": ""
+          },
+          "{http://calendarserver.org/ns/}getctag": {
+            "status": 404,
+            "value": ""
+          },
+          "{urn:ietf:params:xml:ns:caldav}calendar-timezone": {
+            "status": 404,
+            "value": ""
+          },
+          "{urn:ietf:params:xml:ns:caldav}supported-calendar-component-set": {
+            "status": 404,
+            "value": ""
+          }
+        }
+      },
+      "request": "PROPFIND /remote.php/dav/calendars/{user}/",
+      "status": 207,
+      "step": 0
+    }
+  ],
+  "scenario": "List calendars in the calendar home (DAVx5)"
+}

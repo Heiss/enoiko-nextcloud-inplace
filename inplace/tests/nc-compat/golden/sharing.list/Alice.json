@@ -1,0 +1,25 @@
+{
+  "captures": [
+    {
+      "body": {
+        "exact": {
+          "ocs.meta.statuscode": 200
+        },
+        "shape": {
+          "ocs": {
+            "data": [],
+            "meta": {
+              "message": "<str>",
+              "status": "<str>",
+              "statuscode": "<int>"
+            }
+          }
+        }
+      },
+      "request": "GET /ocs/v2.php/apps/files_sharing/api/v1/shares?format=json",
+      "status": 200,
+      "step": 0
+    }
+  ],
+  "scenario": "OCS share API: list my shares (all clients' share sheet)"
+}

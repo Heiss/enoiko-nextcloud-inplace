@@ -1,0 +1,68 @@
+{
+  "captures": [
+    {
+      "body": {
+        "exact": {
+          "ocs.data.item_type": "file",
+          "ocs.data.path": "/compat-share/s.txt",
+          "ocs.data.permissions": 17,
+          "ocs.data.share_type": 3,
+          "ocs.meta.statuscode": 200
+        },
+        "shape": {
+          "ocs": {
+            "data": {
+              "attributes": "<NoneType>",
+              "can_delete": "<bool>",
+              "can_edit": "<bool>",
+              "displayname_file_owner": "<str>",
+              "displayname_owner": "<str>",
+              "expiration": "<volatile:NoneType>",
+              "file_parent": "<volatile:int>",
+              "file_source": "<volatile:int>",
+              "file_target": "<volatile:str>",
+              "has_preview": "<bool>",
+              "hide_download": "<int>",
+              "id": "<volatile:str>",
+              "is-mount-root": "<bool>",
+              "item_mtime": "<int>",
+              "item_permissions": "<int>",
+              "item_size": "<int>",
+              "item_source": "<volatile:int>",
+              "item_type": "<str>",
+              "label": "<str>",
+              "mail_send": "<int>",
+              "mimetype": "<str>",
+              "mount-type": "<str>",
+              "note": "<str>",
+              "parent": "<volatile:NoneType>",
+              "password": "<NoneType>",
+              "path": "<str>",
+              "permissions": "<int>",
+              "send_password_by_talk": "<bool>",
+              "share_type": "<int>",
+              "share_with": "<NoneType>",
+              "share_with_displayname": "<str>",
+              "stime": "<volatile:int>",
+              "storage": "<volatile:int>",
+              "storage_id": "<volatile:str>",
+              "token": "<volatile:str>",
+              "uid_file_owner": "<str>",
+              "uid_owner": "<str>",
+              "url": "<volatile:str>"
+            },
+            "meta": {
+              "message": "<str>",
+              "status": "<str>",
+              "statuscode": "<int>"
+            }
+          }
+        }
+      },
+      "request": "POST /ocs/v2.php/apps/files_sharing/api/v1/shares?format=json",
+      "status": 200,
+      "step": 3
+    }
+  ],
+  "scenario": "OCS share API: create a public link"
+}

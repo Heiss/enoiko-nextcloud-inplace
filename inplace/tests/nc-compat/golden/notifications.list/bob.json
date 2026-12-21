@@ -1,0 +1,25 @@
+{
+  "captures": [
+    {
+      "body": {
+        "exact": {
+          "ocs.meta.statuscode": 200
+        },
+        "shape": {
+          "ocs": {
+            "data": [],
+            "meta": {
+              "message": "<str>",
+              "status": "<str>",
+              "statuscode": "<int>"
+            }
+          }
+        }
+      },
+      "request": "GET /ocs/v2.php/apps/notifications/api/v2/notifications?format=json",
+      "status": 200,
+      "step": 0
+    }
+  ],
+  "scenario": "Notifications v2 (desktop tray, Android push setup)"
+}

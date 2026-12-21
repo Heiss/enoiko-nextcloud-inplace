@@ -1,0 +1,26 @@
+---
+okf_version: "0.3"
+title: Enoiko as an in-place Nextcloud replacement
+description: Decisions, progress and playbooks of the layer that makes Enoiko a drop-in replacement for a Nextcloud server. Read it before changing anything under inplace/ or adding a seam into upstream code.
+license: MIT
+x-inplace-upstream: https://github.com/Enoiko/enoiko
+---
+
+# Decisions
+
+* [The layer sits on top of upstream Enoiko](decisions/overlay-on-upstream.md) - New work lives under inplace/ or in new files; upstream files change only at registered seams.
+* [Upstream is merged, never rebased, with rerere](decisions/upstream-merge-with-rerere.md) - How Enoiko upstream updates come in, and how resolved conflicts are reused.
+* [Nextcloud 35.0.4 is the specification](decisions/nextcloud-35-is-the-spec.md) - What "drop-in" means, and which reference instance settles a disagreement.
+* [Compatibility is tested by comparison with Nextcloud](decisions/compat-test-strategy.md) - Differential golden answers, litmus against the reference, Behat and real clients later.
+* [Decisions and progress are written in OKF v0.3](decisions/okf-for-decisions-and-progress.md) - Conventions this bundle follows: types, lifecycle, who verifies.
+
+# Progress
+
+* [Roadmap to cutover](progress/roadmap.md) - The ordered work items, each one PR, with status.
+* [Compatibility baseline](progress/compat-baseline.md) - Which Nextcloud behaviours Enoiko matches today, per scenario.
+* [Seam registry](progress/seams.md) - Every upstream file this layer changes, and why.
+
+# Playbooks
+
+* [Run the compatibility suite](playbooks/run-compat-suite.md) - Compare Enoiko with Nextcloud 35.0.4, re-record the reference.
+* [Merge an Enoiko upstream update](playbooks/upstream-sync.md) - Fetch, merge with rerere, check the seams.

@@ -1,0 +1,8 @@
+{
+  "_comment": "Test accounts seeded identically on the Nextcloud reference and on Enoiko. NOT real secrets. 'Alice' is deliberately mixed-case: Nextcloud keeps uids case-sensitive, and a client configured against Nextcloud keeps sending the uid exactly as Nextcloud spelled it.",
+  "users": [
+    { "uid": "admin", "password": "CompatAdmin1!", "email": "admin@example.com", "display_name": "admin", "admin": true },
+    { "uid": "Alice", "password": "CompatAlice1!", "email": "alice@example.com", "display_name": "Alice Uppercase", "admin": false },
+    { "uid": "bob", "password": "CompatBob1!", "email": "bob@example.com", "display_name": "bob", "admin": false }
+  ]
+}

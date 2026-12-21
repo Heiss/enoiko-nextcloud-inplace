@@ -1,0 +1,119 @@
+{
+  "captures": [
+    {
+      "body": null,
+      "request": "MKCOL /remote.php/dav/uploads/{user}/compat-transfer-1",
+      "status": 201,
+      "step": 2
+    },
+    {
+      "body": null,
+      "request": "PUT /remote.php/dav/uploads/{user}/compat-transfer-1/00001",
+      "status": 201,
+      "step": 3
+    },
+    {
+      "body": null,
+      "request": "PUT /remote.php/dav/uploads/{user}/compat-transfer-1/00002",
+      "status": 201,
+      "step": 4
+    },
+    {
+      "body": null,
+      "headers": {
+        "OC-ETag": "<present>",
+        "OC-FileId": "<present>",
+        "X-OC-MTime": "accepted"
+      },
+      "request": "MOVE /remote.php/dav/uploads/{user}/compat-transfer-1/.file",
+      "status": 201,
+      "step": 5
+    },
+    {
+      "body": {
+        "/remote.php/dav/files/bob/compat-chunk/big.bin": {
+          "{DAV:}getcontentlength": {
+            "status": 200,
+            "value": "2048"
+          },
+          "{DAV:}getetag": {
+            "status": 200,
+            "value": "<volatile>"
+          },
+          "{DAV:}getlastmodified": {
+            "status": 200,
+            "value": "<volatile>"
+          },
+          "{DAV:}resourcetype": {
+            "status": 200,
+            "value": ""
+          },
+          "{http://nextcloud.org/ns}has-preview": {
+            "status": 200,
+            "value": "false"
+          },
+          "{http://nextcloud.org/ns}is-encrypted": {
+            "status": 404,
+            "value": ""
+          },
+          "{http://nextcloud.org/ns}is-mount-root": {
+            "status": 200,
+            "value": "false"
+          },
+          "{http://nextcloud.org/ns}lock": {
+            "status": 200,
+            "value": ""
+          },
+          "{http://nextcloud.org/ns}lock-owner": {
+            "status": 404,
+            "value": ""
+          },
+          "{http://nextcloud.org/ns}lock-owner-type": {
+            "status": 404,
+            "value": ""
+          },
+          "{http://owncloud.org/ns}checksums": {
+            "status": 404,
+            "value": ""
+          },
+          "{http://owncloud.org/ns}dDC": {
+            "status": 404,
+            "value": ""
+          },
+          "{http://owncloud.org/ns}data-fingerprint": {
+            "status": 200,
+            "value": ""
+          },
+          "{http://owncloud.org/ns}downloadURL": {
+            "status": 200,
+            "value": ""
+          },
+          "{http://owncloud.org/ns}fileid": {
+            "status": 200,
+            "value": "<volatile>"
+          },
+          "{http://owncloud.org/ns}id": {
+            "status": 200,
+            "value": "<volatile>"
+          },
+          "{http://owncloud.org/ns}permissions": {
+            "status": 200,
+            "value": "RGDNVW"
+          },
+          "{http://owncloud.org/ns}share-types": {
+            "status": 200,
+            "value": ""
+          },
+          "{http://owncloud.org/ns}size": {
+            "status": 200,
+            "value": "2048"
+          }
+        }
+      },
+      "request": "PROPFIND /remote.php/dav/files/{user}/compat-chunk/big.bin",
+      "status": 207,
+      "step": 6
+    }
+  ],
+  "scenario": "Chunked upload v2 (desktop client, files > 100 MB)"
+}

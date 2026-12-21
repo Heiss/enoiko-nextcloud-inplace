@@ -1,0 +1,372 @@
+{
+  "captures": [
+    {
+      "body": {
+        "exact": {
+          "ocs.meta.statuscode": 200
+        },
+        "shape": {
+          "ocs": {
+            "data": {
+              "capabilities": {
+                "activity": {
+                  "apiv2": [
+                    "<str>"
+                  ]
+                },
+                "app_api": {
+                  "loglevel": "<int>",
+                  "version": "<volatile:str>"
+                },
+                "bruteforce": {
+                  "allow-listed": "<bool>",
+                  "delay": "<int>"
+                },
+                "calendar": {
+                  "webui": "<bool>"
+                },
+                "circles": {
+                  "circle": {
+                    "config": {
+                      "coreFlags": [
+                        "<int>"
+                      ],
+                      "systemFlags": [
+                        "<int>"
+                      ]
+                    },
+                    "constants": {
+                      "flags": {
+                        "1": "<str>",
+                        "1024": "<str>",
+                        "128": "<str>",
+                        "131072": "<str>",
+                        "16": "<str>",
+                        "16384": "<str>",
+                        "2": "<str>",
+                        "2048": "<str>",
+                        "256": "<str>",
+                        "262144": "<str>",
+                        "32": "<str>",
+                        "32768": "<str>",
+                        "4": "<str>",
+                        "4096": "<str>",
+                        "512": "<str>",
+                        "64": "<str>",
+                        "65536": "<str>",
+                        "8": "<str>",
+                        "8192": "<str>"
+                      },
+                      "source": {
+                        "core": {
+                          "1": "<str>",
+                          "10000": "<str>",
+                          "16": "<str>",
+                          "2": "<str>",
+                          "4": "<str>",
+                          "8": "<str>"
+                        },
+                        "extra": {
+                          "10001": "<str>",
+                          "10002": "<str>"
+                        }
+                      }
+                    }
+                  },
+                  "member": {
+                    "constants": {
+                      "level": {
+                        "1": "<str>",
+                        "4": "<str>",
+                        "8": "<str>",
+                        "9": "<str>"
+                      }
+                    },
+                    "type": {
+                      "0": "<str>",
+                      "1": "<str>",
+                      "10000": "<str>",
+                      "16": "<str>",
+                      "2": "<str>",
+                      "4": "<str>",
+                      "8": "<str>"
+                    }
+                  },
+                  "settings": {
+                    "allowedCircles": "<int>",
+                    "allowedUserTypes": "<int>",
+                    "frontendEnabled": "<bool>",
+                    "membersLimit": "<int>"
+                  },
+                  "status": {
+                    "globalScale": "<bool>"
+                  },
+                  "teamResourceProviders": [
+                    "<str>"
+                  ],
+                  "version": "<volatile:str>"
+                },
+                "client_integration": {
+                  "contacts": {
+                    "context-menu": [
+                      {
+                        "method": "<str>",
+                        "mimetype_filters": "<str>",
+                        "name": "<str>",
+                        "url": "<volatile:str>"
+                      }
+                    ],
+                    "version": "<volatile:float>"
+                  }
+                },
+                "core": {
+                  "can-create-app-token": "<bool>",
+                  "mod-rewrite-working": "<bool>",
+                  "pollinterval": "<int>",
+                  "reference-api": "<bool>",
+                  "reference-regex": "<str>",
+                  "user": {
+                    "language": "<str>",
+                    "locale": "<str>",
+                    "timezone": "<str>"
+                  },
+                  "webdav-root": "<str>"
+                },
+                "dav": {
+                  "absence-replacement": "<bool>",
+                  "absence-supported": "<bool>",
+                  "bulkupload": "<str>",
+                  "chunking": "<str>",
+                  "public_shares_chunking": "<bool>",
+                  "search_supports_creation_time": "<bool>",
+                  "search_supports_last_activity": "<bool>",
+                  "search_supports_upload_time": "<bool>"
+                },
+                "downloadlimit": {
+                  "default-limit": "<int>",
+                  "enabled": "<bool>"
+                },
+                "files": {
+                  "$comment": "<str>",
+                  "api-feature-lock-type": "<bool>",
+                  "bigfilechunking": "<bool>",
+                  "blacklisted_files": [
+                    "<str>"
+                  ],
+                  "chunked_upload": {
+                    "max_parallel_count": "<int>",
+                    "max_size": "<int>"
+                  },
+                  "comments": "<bool>",
+                  "delete_from_trash": "<bool>",
+                  "directEditing": {
+                    "etag": "<volatile:str>",
+                    "supportsFileId": "<bool>",
+                    "url": "<volatile:str>"
+                  },
+                  "file_conversions": [],
+                  "forbidden_filename_basenames": [],
+                  "forbidden_filename_characters": [
+                    "<str>"
+                  ],
+                  "forbidden_filename_extensions": [
+                    "<str>"
+                  ],
+                  "forbidden_filenames": [
+                    "<str>"
+                  ],
+                  "locking": "<str>",
+                  "undelete": "<bool>",
+                  "version_deletion": "<bool>",
+                  "version_labeling": "<bool>",
+                  "versioning": "<bool>",
+                  "windows_compatible_filenames": "<bool>"
+                },
+                "files_sharing": {
+                  "api_enabled": "<bool>",
+                  "default_permissions": "<int>",
+                  "exclude_reshare_from_edit": "<bool>",
+                  "federation": {
+                    "expire_date": {
+                      "enabled": "<bool>"
+                    },
+                    "expire_date_supported": {
+                      "enabled": "<bool>"
+                    },
+                    "incoming": "<bool>",
+                    "outgoing": "<bool>"
+                  },
+                  "group": {
+                    "enabled": "<bool>",
+                    "expire_date": {
+                      "enabled": "<bool>"
+                    }
+                  },
+                  "group_sharing": "<bool>",
+                  "public": {
+                    "custom_tokens": "<bool>",
+                    "enabled": "<bool>",
+                    "expire_date": {
+                      "enabled": "<bool>"
+                    },
+                    "expire_date_internal": {
+                      "enabled": "<bool>"
+                    },
+                    "expire_date_remote": {
+                      "enabled": "<bool>"
+                    },
+                    "multiple_links": "<bool>",
+                    "password": {
+                      "askForOptionalPassword": "<bool>",
+                      "enforced": "<bool>"
+                    },
+                    "send_mail": "<bool>",
+                    "upload": "<bool>",
+                    "upload_files_drop": "<bool>"
+                  },
+                  "resharing": "<bool>",
+                  "sharebymail": {
+                    "enabled": "<bool>",
+                    "expire_date": {
+                      "enabled": "<bool>",
+                      "enforced": "<bool>"
+                    },
+                    "password": {
+                      "enabled": "<bool>",
+                      "enforced": "<bool>"
+                    },
+                    "send_password_by_mail": "<bool>",
+                    "upload_files_drop": {
+                      "enabled": "<bool>"
+                    }
+                  },
+                  "sharee": {
+                    "always_show_unique": "<bool>",
+                    "minSearchStringLength": "<int>",
+                    "query_lookup_default": "<bool>"
+                  },
+                  "user": {
+                    "expire_date": {
+                      "enabled": "<bool>"
+                    },
+                    "send_mail": "<bool>"
+                  }
+                },
+                "notes": {
+                  "api_version": [
+                    "<str>"
+                  ],
+                  "notes_path": "<str>",
+                  "version": "<volatile:str>"
+                },
+                "notifications": {
+                  "admin-notifications": [
+                    "<str>"
+                  ],
+                  "ocs-endpoints": [
+                    "<str>"
+                  ],
+                  "push": [
+                    "<str>"
+                  ]
+                },
+                "password_policy": {
+                  "api": {
+                    "generate": "<str>",
+                    "validate": "<str>"
+                  },
+                  "enforceNonCommonPassword": "<bool>",
+                  "enforceNumericCharacters": "<bool>",
+                  "enforceSpecialCharacters": "<bool>",
+                  "enforceUpperLowerCase": "<bool>",
+                  "minLength": "<int>",
+                  "policies": {
+                    "account": {
+                      "enforceHaveIBeenPwned": "<bool>",
+                      "enforceNonCommonPassword": "<bool>",
+                      "enforceNumericCharacters": "<bool>",
+                      "enforceSpecialCharacters": "<bool>",
+                      "enforceUpperLowerCase": "<bool>",
+                      "minLength": "<int>"
+                    }
+                  }
+                },
+                "provisioning_api": {
+                  "AccountPropertyScopesFederatedEnabled": "<bool>",
+                  "AccountPropertyScopesPublishedEnabled": "<bool>",
+                  "AccountPropertyScopesVersion": "<int>",
+                  "version": "<volatile:str>"
+                },
+                "recommendations": {
+                  "enabled": "<bool>"
+                },
+                "systemtags": {
+                  "enabled": "<bool>"
+                },
+                "theming": {
+                  "background": "<str>",
+                  "background-default": "<bool>",
+                  "background-plain": "<bool>",
+                  "background-text": "<str>",
+                  "backgroundColor": "<volatile:str>",
+                  "cacheBuster": "<str>",
+                  "color": "<volatile:str>",
+                  "color-element": "<str>",
+                  "color-element-bright": "<str>",
+                  "color-element-dark": "<str>",
+                  "color-text": "<str>",
+                  "defaultBackgroundColor": "<str>",
+                  "defaultPrimaryColor": "<str>",
+                  "enabledThemes": [
+                    "<str>"
+                  ],
+                  "favicon": "<str>",
+                  "imprintUrl": "<str>",
+                  "inverted": "<bool>",
+                  "logo": "<str>",
+                  "logoheader": "<str>",
+                  "name": "<str>",
+                  "primaryColor": "<str>",
+                  "privacyUrl": "<str>",
+                  "productName": "<str>",
+                  "slogan": "<str>",
+                  "toastTimeout": "<int>",
+                  "toastTimeoutValues": [
+                    "<int>"
+                  ],
+                  "url": "<volatile:str>"
+                },
+                "user_status": {
+                  "enabled": "<bool>",
+                  "restore": "<bool>",
+                  "supports_busy": "<bool>",
+                  "supports_emoji": "<bool>"
+                },
+                "weather_status": {
+                  "enabled": "<bool>"
+                }
+              },
+              "version": {
+                "edition": "<str>",
+                "extendedSupport": "<bool>",
+                "major": "<int>",
+                "micro": "<int>",
+                "minor": "<int>",
+                "string": "<str>"
+              }
+            },
+            "meta": {
+              "message": "<str>",
+              "status": "<str>",
+              "statuscode": "<int>"
+            }
+          }
+        }
+      },
+      "request": "GET /ocs/v2.php/cloud/capabilities?format=json",
+      "status": 200,
+      "step": 0
+    }
+  ],
+  "scenario": "OCS capabilities (feature detection in all apps)"
+}

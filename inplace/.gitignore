@@ -1,0 +1,7 @@
+# nc-compat run state: venv, seeded credentials, server log, Enoiko storage,
+# downloaded reference apps.
+tests/nc-compat/.venv/
+tests/nc-compat/.work/
+tests/nc-compat/storage/
+tests/nc-compat/__pycache__/
+tests/nc-compat/behat/.work/

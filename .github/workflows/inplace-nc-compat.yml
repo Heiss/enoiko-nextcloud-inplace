@@ -1,0 +1,59 @@
+# The in-place layer's CI: does Enoiko still answer like Nextcloud 35.0.4?
+# A separate workflow file on purpose — upstream never has it, so it can
+# never conflict in an upstream merge (inplace/docs/progress/seams.md).
+name: inplace — Nextcloud compatibility
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# Read-only token: the jobs check out code and upload a log artifact, nothing else.
+permissions:
+  contents: read
+
+concurrency:
+  group: inplace-nc-compat-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  docs-and-seams:
+    name: OKF baseline + seam registry
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Baseline is regenerated from known_gaps.toml
+        run: python3 inplace/tests/nc-compat/report.py --check
+      - name: Every changed upstream file is a registered seam
+        run: bash inplace/tools/upstream.sh setup && bash inplace/tools/upstream.sh seams
+
+  nc-compat:
+    name: Differential vs. Nextcloud 35.0.4 + litmus
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          prefix-key: "v1-inplace-ubuntu-24.04"
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Install litmus
+        run: sudo apt-get update -q && sudo apt-get install -y litmus python3-venv
+      - name: Build enoiko
+        run: cargo build --profile ci --features plugins --bin enoiko
+      - name: Run nc-compat
+        run: bash inplace/tests/nc-compat/run.sh
+        env:
+          BUILD_TARGET: ci
+      - name: Upload server log on failure
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: nc-compat-logs
+          path: inplace/tests/nc-compat/.work/
+          include-hidden-files: true
+          retention-days: 7

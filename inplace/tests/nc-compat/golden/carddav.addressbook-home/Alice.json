@@ -1,0 +1,284 @@
+{
+  "captures": [
+    {
+      "body": {
+        "/remote.php/dav/addressbooks/users/Alice/": {
+          "{DAV:}current-user-privilege-set": {
+            "status": 200,
+            "value": {
+              "children": [
+                [
+                  "{DAV:}privilege",
+                  "{\"children\": [[\"{DAV:}all\", \"\\\"\\\"\"]]}"
+                ],
+                [
+                  "{DAV:}privilege",
+                  "{\"children\": [[\"{DAV:}bind\", \"\\\"\\\"\"]]}"
+                ],
+                [
+                  "{DAV:}privilege",
+                  "{\"children\": [[\"{DAV:}read\", \"\\\"\\\"\"]]}"
+                ],
+                [
+                  "{DAV:}privilege",
+                  "{\"children\": [[\"{DAV:}read-acl\", \"\\\"\\\"\"]]}"
+                ],
+                [
+                  "{DAV:}privilege",
+                  "{\"children\": [[\"{DAV:}read-current-user-privilege-set\", \"\\\"\\\"\"]]}"
+                ],
+                [
+                  "{DAV:}privilege",
+                  "{\"children\": [[\"{DAV:}unbind\", \"\\\"\\\"\"]]}"
+                ],
+                [
+                  "{DAV:}privilege",
+                  "{\"children\": [[\"{DAV:}unlock\", \"\\\"\\\"\"]]}"
+                ],
+                [
+                  "{DAV:}privilege",
+                  "{\"children\": [[\"{DAV:}write\", \"\\\"\\\"\"]]}"
+                ],
+                [
+                  "{DAV:}privilege",
+                  "{\"children\": [[\"{DAV:}write-acl\", \"\\\"\\\"\"]]}"
+                ],
+                [
+                  "{DAV:}privilege",
+                  "{\"children\": [[\"{DAV:}write-content\", \"\\\"\\\"\"]]}"
+                ],
+                [
+                  "{DAV:}privilege",
+                  "{\"children\": [[\"{DAV:}write-properties\", \"\\\"\\\"\"]]}"
+                ]
+              ]
+            }
+          },
+          "{DAV:}displayname": {
+            "status": 404,
+            "value": ""
+          },
+          "{DAV:}resourcetype": {
+            "status": 200,
+            "value": {
+              "children": [
+                [
+                  "{DAV:}collection",
+                  "\"\""
+                ]
+              ]
+            }
+          },
+          "{DAV:}sync-token": {
+            "status": 404,
+            "value": ""
+          },
+          "{http://calendarserver.org/ns/}getctag": {
+            "status": 404,
+            "value": ""
+          },
+          "{urn:ietf:params:xml:ns:carddav}addressbook-description": {
+            "status": 404,
+            "value": ""
+          }
+        },
+        "/remote.php/dav/addressbooks/users/Alice/contacts/": {
+          "{DAV:}current-user-privilege-set": {
+            "status": 200,
+            "value": {
+              "children": [
+                [
+                  "{DAV:}privilege",
+                  "{\"children\": [[\"{DAV:}bind\", \"\\\"\\\"\"]]}"
+                ],
+                [
+                  "{DAV:}privilege",
+                  "{\"children\": [[\"{DAV:}read\", \"\\\"\\\"\"]]}"
+                ],
+                [
+                  "{DAV:}privilege",
+                  "{\"children\": [[\"{DAV:}read-acl\", \"\\\"\\\"\"]]}"
+                ],
+                [
+                  "{DAV:}privilege",
+                  "{\"children\": [[\"{DAV:}read-current-user-privilege-set\", \"\\\"\\\"\"]]}"
+                ],
+                [
+                  "{DAV:}privilege",
+                  "{\"children\": [[\"{DAV:}unbind\", \"\\\"\\\"\"]]}"
+                ],
+                [
+                  "{DAV:}privilege",
+                  "{\"children\": [[\"{DAV:}unlock\", \"\\\"\\\"\"]]}"
+                ],
+                [
+                  "{DAV:}privilege",
+                  "{\"children\": [[\"{DAV:}write\", \"\\\"\\\"\"]]}"
+                ],
+                [
+                  "{DAV:}privilege",
+                  "{\"children\": [[\"{DAV:}write-acl\", \"\\\"\\\"\"]]}"
+                ],
+                [
+                  "{DAV:}privilege",
+                  "{\"children\": [[\"{DAV:}write-content\", \"\\\"\\\"\"]]}"
+                ],
+                [
+                  "{DAV:}privilege",
+                  "{\"children\": [[\"{DAV:}write-properties\", \"\\\"\\\"\"]]}"
+                ]
+              ]
+            }
+          },
+          "{DAV:}displayname": {
+            "status": 200,
+            "value": "Contacts"
+          },
+          "{DAV:}resourcetype": {
+            "status": 200,
+            "value": {
+              "children": [
+                [
+                  "{DAV:}collection",
+                  "\"\""
+                ],
+                [
+                  "{urn:ietf:params:xml:ns:carddav}addressbook",
+                  "\"\""
+                ]
+              ]
+            }
+          },
+          "{DAV:}sync-token": {
+            "status": 200,
+            "value": "<volatile>"
+          },
+          "{http://calendarserver.org/ns/}getctag": {
+            "status": 200,
+            "value": "<volatile>"
+          },
+          "{urn:ietf:params:xml:ns:carddav}addressbook-description": {
+            "status": 404,
+            "value": ""
+          }
+        },
+        "/remote.php/dav/addressbooks/users/Alice/z-app-generated--contactsinteraction--recent/": {
+          "{DAV:}current-user-privilege-set": {
+            "status": 200,
+            "value": {
+              "children": [
+                [
+                  "{DAV:}privilege",
+                  "{\"children\": [[\"{DAV:}read\", \"\\\"\\\"\"]]}"
+                ],
+                [
+                  "{DAV:}privilege",
+                  "{\"children\": [[\"{DAV:}read-acl\", \"\\\"\\\"\"]]}"
+                ],
+                [
+                  "{DAV:}privilege",
+                  "{\"children\": [[\"{DAV:}read-current-user-privilege-set\", \"\\\"\\\"\"]]}"
+                ],
+                [
+                  "{DAV:}privilege",
+                  "{\"children\": [[\"{DAV:}unbind\", \"\\\"\\\"\"]]}"
+                ]
+              ]
+            }
+          },
+          "{DAV:}displayname": {
+            "status": 200,
+            "value": "Recently contacted"
+          },
+          "{DAV:}resourcetype": {
+            "status": 200,
+            "value": {
+              "children": [
+                [
+                  "{DAV:}collection",
+                  "\"\""
+                ],
+                [
+                  "{urn:ietf:params:xml:ns:carddav}addressbook",
+                  "\"\""
+                ]
+              ]
+            }
+          },
+          "{DAV:}sync-token": {
+            "status": 404,
+            "value": ""
+          },
+          "{http://calendarserver.org/ns/}getctag": {
+            "status": 200,
+            "value": "<volatile>"
+          },
+          "{urn:ietf:params:xml:ns:carddav}addressbook-description": {
+            "status": 404,
+            "value": ""
+          }
+        },
+        "/remote.php/dav/addressbooks/users/Alice/z-server-generated--system/": {
+          "{DAV:}current-user-privilege-set": {
+            "status": 200,
+            "value": {
+              "children": [
+                [
+                  "{DAV:}privilege",
+                  "{\"children\": [[\"{DAV:}read\", \"\\\"\\\"\"]]}"
+                ],
+                [
+                  "{DAV:}privilege",
+                  "{\"children\": [[\"{DAV:}read-acl\", \"\\\"\\\"\"]]}"
+                ],
+                [
+                  "{DAV:}privilege",
+                  "{\"children\": [[\"{DAV:}read-current-user-privilege-set\", \"\\\"\\\"\"]]}"
+                ],
+                [
+                  "{DAV:}privilege",
+                  "{\"children\": [[\"{DAV:}write-properties\", \"\\\"\\\"\"]]}"
+                ]
+              ]
+            }
+          },
+          "{DAV:}displayname": {
+            "status": 200,
+            "value": "Accounts"
+          },
+          "{DAV:}resourcetype": {
+            "status": 200,
+            "value": {
+              "children": [
+                [
+                  "{DAV:}collection",
+                  "\"\""
+                ],
+                [
+                  "{urn:ietf:params:xml:ns:carddav}addressbook",
+                  "\"\""
+                ]
+              ]
+            }
+          },
+          "{DAV:}sync-token": {
+            "status": 200,
+            "value": "<volatile>"
+          },
+          "{http://calendarserver.org/ns/}getctag": {
+            "status": 200,
+            "value": "<volatile>"
+          },
+          "{urn:ietf:params:xml:ns:carddav}addressbook-description": {
+            "status": 200,
+            "value": "System address book which holds all accounts"
+          }
+        }
+      },
+      "request": "PROPFIND /remote.php/dav/addressbooks/users/{user}/",
+      "status": 207,
+      "step": 0
+    }
+  ],
+  "scenario": "List address books (DAVx5, iOS)"
+}
