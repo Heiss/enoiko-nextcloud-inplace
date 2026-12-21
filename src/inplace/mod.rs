@@ -5,6 +5,7 @@
 //! reach it only through the seams registered in
 //! `inplace/docs/progress/seams.md`.
 
+pub mod capabilities;
 pub mod dav;
 pub mod files;
 pub mod legacy_webdav;
@@ -14,19 +15,22 @@ pub mod notes;
 pub mod ocs_user;
 pub mod props;
 pub mod schema;
+pub mod shares;
 pub mod text_preview;
 pub mod trash;
 
 use std::sync::Arc;
 
-/// Every route the layer adds beside upstream's Nextcloud surface (one seam
+/// Every route the layer adds beside upstream's Nextcloud surface (DAV
+/// front, Notes API, OCS share API) (one seam
 /// in `interfaces/nextcloud/routes.rs`).
 pub fn routes(
     state: Arc<crate::common::di::AppState>,
 ) -> axum::Router<Arc<crate::common::di::AppState>> {
     axum::Router::new()
         .merge(dav::routes(state.clone()))
-        .merge(notes::routes(state))
+        .merge(notes::routes(state.clone()))
+        .merge(shares::routes(state))
 }
 
 /// Policy declarations for those routes (one seam in
@@ -34,11 +38,13 @@ pub fn routes(
 pub fn declare_policies(reg: &mut crate::application::services::scope_table::PolicyRegistry) {
     dav::declare_policies(reg);
     notes::declare_policies(reg);
+    shares::declare_policies(reg);
 }
 
 /// The operations of [`declare_policies`], which appear in no spec.
 pub fn non_spec_ops() -> Vec<crate::application::ports::scope_ports::Op> {
     let mut ops = dav::non_spec_ops();
     ops.extend(notes::non_spec_ops());
+    ops.extend(shares::non_spec_ops());
     ops
 }

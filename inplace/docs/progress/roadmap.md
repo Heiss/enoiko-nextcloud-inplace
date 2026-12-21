@@ -18,7 +18,7 @@ their entries is part of the item's PR.
 | 2 | Calendar and contact paths under `/remote.php/dav/` on the existing CalDAV/CardDAV handlers | done ([decision](../decisions/nc-dav-front.md)); open: PRODID, MKCALENDAR | `dav.*`, `caldav.*`, `carddav.*` |
 | 3 | Nextcloud importer: accounts, OIDC links, app passwords, files with fileid and mtime, favourites, shares, calendars, contacts; dry run and delta run; as `enoiko nextcloud …` subcommands ([decision](../decisions/importer-is-an-enoiko-subcommand.md)) | open | importer's own suite (to be designed) |
 | 4 | Trial run on a copy with an unchanged desktop client and an unchanged Android device | open | `tests/nextcloudcmd/` + manual checklist |
-| 5 | Notes API (done, [decision](../decisions/nc-notes-api.md)) and OCS Share API, then notifications and activity; display names (done, [decision](../decisions/nc-display-names.md)); provisioning API, then Nextcloud's Behat suites via `occ_shim.py` | open | `notes.*`, `sharing.*`, `notifications.*` |
+| 5 | Notes API (done, [decision](../decisions/nc-notes-api.md)) and OCS Share API (public links done, [decision](../decisions/nc-share-api.md); user shares next), then notifications and activity; display names (done, [decision](../decisions/nc-display-names.md)); provisioning API, then Nextcloud's Behat suites via `occ_shim.py` | open | `notes.*`, `sharing.*`, `notifications.*` |
 | 6 | File versions, TOTP, OAuth2 clients, system tags | open | `files.versions` + new scenarios |
 | 7 | Immich import | open | — |
 

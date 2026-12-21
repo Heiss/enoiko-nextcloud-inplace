@@ -19,6 +19,7 @@ mod collection;
 pub(crate) mod delegate;
 mod principal;
 mod uris;
+mod vcal_header;
 pub mod xml;
 
 use std::sync::Arc;

@@ -1,6 +1,11 @@
 # Update Log
 
 ## 2026-12-21
+* **Update**: Capabilities advertise the layer's Notes API (`notes.api_version` 1.3) and the OCS share API (`files_sharing.api_enabled`, public links on, the rest explicitly off), via one seam in `ocs_handler.rs`; pinned by `test_capabilities.py`. `core.capabilities` now differs only in apps the fork does not have.
+* **Creation**: Decision [Calendar objects keep the VCALENDAR header their client sent](decisions/nc-calendar-headers.md); `caldav.event-roundtrip` matches, pinned by `test_calendar_header.py`.
+* **Creation**: Decision [Fork releases are tagged v<upstream>-nc.<n>](decisions/release-tags.md), approved by the person.
+* **Creation**: Decision [The OCS share API is a front over upstream's share links](decisions/nc-share-api.md): public links over `ShareService` (`src/inplace/shares.rs`); `sharing.list` matches, pinned by `test_shares.py`. `sharing.public-link` waits on whether app passwords may write shares.
+* **Creation**: Decision [App passwords reach the caller's own notifications](decisions/nc-notifications-for-app-passwords.md), chosen by the person: the OCS notifications endpoints are scopeless; `notifications.list` matches, pinned by `test_notifications.py`. Baseline 38 of 48.
 * **Creation**: Decision [The Notes API serves notes as plain files](decisions/nc-notes-api.md): Notes API v1 (`src/inplace/notes.rs`); `notes.list` and `notes.settings` match, writes pinned by `test_notes.py`. Baseline 36 of 48. The layer's routes and policy declarations are now reached through one aggregator each (`inplace::routes`, `inplace::declare_policies`).
 * **Update**: litmus `copymove` passes on `/remote.php/dav/files/` since COPY is forwarded to native WebDAV (seen in CI; litmus is not installed in the agent sandbox).
 * **Update**: Upstream Enoiko `main` (v0.11.0 + 3) merged into the layer without conflicts. Tags cannot be pushed from the agent environment, so CI's spec drift jobs fetch upstream's release tags themselves (seam in `ci.yml`). Baseline after the merge: 32 of 48.

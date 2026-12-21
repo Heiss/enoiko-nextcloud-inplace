@@ -23,7 +23,7 @@ use crate::interfaces::middleware::auth::CurrentCaller;
 
 /// Bodies of rewritten answers (multistatus) are buffered; a calendar-query
 /// over a large calendar is the biggest one a client asks for.
-const MAX_REWRITE_BODY: usize = 256 * 1024 * 1024;
+pub const MAX_REWRITE_BODY: usize = 256 * 1024 * 1024;
 
 #[derive(Clone, Copy)]
 pub enum Upstream {

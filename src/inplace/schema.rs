@@ -73,6 +73,29 @@ const STEPS: &[(i32, &str)] = &[
             updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
          );",
     ),
+    (
+        5,
+        // What Nextcloud keeps about a public link and upstream does not
+        // (src/inplace/shares.rs). No row: empty label and note, downloads
+        // allowed. Goes with the link.
+        "CREATE TABLE inplace.nc_share_meta (
+            share_id      UUID PRIMARY KEY REFERENCES storage.shares (id) ON DELETE CASCADE,
+            label         TEXT NOT NULL DEFAULT '',
+            note          TEXT NOT NULL DEFAULT '',
+            hide_download BOOLEAN NOT NULL DEFAULT false
+         );",
+    ),
+    (
+        6,
+        // The VCALENDAR header lines a client sent with a calendar object
+        // (src/inplace/dav/vcal_header.rs). No row: upstream's header.
+        "CREATE TABLE inplace.nc_calendar_object_headers (
+            calendar_id UUID NOT NULL REFERENCES caldav.calendars (id) ON DELETE CASCADE,
+            name        TEXT NOT NULL,
+            header      TEXT NOT NULL,
+            PRIMARY KEY (calendar_id, name)
+         );",
+    ),
 ];
 
 /// Arbitrary, fixed: the advisory-lock key of the layer's migrator.
