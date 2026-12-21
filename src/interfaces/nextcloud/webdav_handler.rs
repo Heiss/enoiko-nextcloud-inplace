@@ -2213,7 +2213,12 @@ pub fn write_folder_response<W: std::io::Write>(
         }
     }
     write_text_element(xml, "oc:owner-id", owner)?;
-    write_text_element(xml, "oc:owner-display-name", owner)?;
+    // inplace seam: the account's Nextcloud display name.
+    write_text_element(
+        xml,
+        "oc:owner-display-name",
+        &crate::inplace::nc_profile::display_name_for(owner),
+    )?;
     write_text_element(xml, "nc:has-preview", "false")?;
     write_text_element(xml, "nc:is-encrypted", "0")?;
     write_text_element(xml, "nc:mount-type", "")?;
@@ -2321,7 +2326,12 @@ pub fn write_file_response<W: std::io::Write>(
         )?;
     }
     write_text_element(xml, "oc:owner-id", owner)?;
-    write_text_element(xml, "oc:owner-display-name", owner)?;
+    // inplace seam: the account's Nextcloud display name.
+    write_text_element(
+        xml,
+        "oc:owner-display-name",
+        &crate::inplace::nc_profile::display_name_for(owner),
+    )?;
 
     let is_fav = if favorite_ids.contains(&file.id) {
         "1"

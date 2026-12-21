@@ -114,8 +114,15 @@ pub fn nextcloud_routes_with_state(state: Arc<AppState>) -> Router<Arc<AppState>
         // NC clients (and some third-party libraries) still hit v1
         // first; without this route they get a 404 even though the
         // handler exists.
-        .route("/ocs/v1.php/cloud/user", get(ocs_handler::handle_user_info))
-        .route("/ocs/v2.php/cloud/user", get(ocs_handler::handle_user_info))
+        // inplace seam: Nextcloud's full `cloud/user` shape and display name.
+        .route(
+            "/ocs/v1.php/cloud/user",
+            get(crate::inplace::ocs_user::user_info),
+        )
+        .route(
+            "/ocs/v2.php/cloud/user",
+            get(crate::inplace::ocs_user::user_info),
+        )
         .route(
             "/ocs/v1.php/cloud/users/{userid}",
             get(ocs_handler::handle_user_provisioning_v1),

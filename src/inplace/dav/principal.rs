@@ -92,9 +92,11 @@ pub async fn handle_principal(req: Request) -> Response {
             (DAV, "resourcetype") => {
                 resp.found(&name, Value::Xml("<d:collection/><d:principal/>".into()))
             }
-            // Display names are not carried over yet (roadmap item 5): the
-            // uid is what Nextcloud shows for an account without one.
-            (DAV, "displayname") => resp.found(&name, Value::Text(uid.clone())),
+            // Warmed by the auth middleware; the uid when there is none.
+            (DAV, "displayname") => resp.found(
+                &name,
+                Value::Text(crate::inplace::nc_profile::display_name_for(&uid).to_string()),
+            ),
             (DAV, "principal-URL") => resp.found(&name, Value::href(&principal)),
             (CALDAV, "calendar-home-set") => {
                 resp.found(&name, Value::href(&super::calendar_home_href(&uid)))

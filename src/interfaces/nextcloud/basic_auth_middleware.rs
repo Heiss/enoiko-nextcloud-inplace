@@ -433,6 +433,8 @@ pub async fn basic_auth_middleware(
             )
             .await;
             let raw_username = crate::inplace::nc_uid::with_marker(&nc_uid, drive_marker);
+            crate::inplace::nc_profile::warm(state.db_pool.as_deref(), current_user.id, &nc_uid)
+                .await;
             request.extensions_mut().insert(Arc::clone(&current_user));
             request.extensions_mut().insert(Arc::new(
                 crate::interfaces::nextcloud::session::NcSession {

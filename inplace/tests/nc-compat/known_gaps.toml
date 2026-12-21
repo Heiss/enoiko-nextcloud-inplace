@@ -18,23 +18,9 @@ item = 5
 reason = "most app capability blocks missing (activity, notes, files_sharing details, password_policy, ...)"
 item = 5
 
-["core.user"]
-reason = "OCS user lacks most profile keys; Alice: display-name is the uid, not the display name"
-item = 5
-
-["files.put-propfind"]
-accounts = ["Alice"]
-reason = "oc:owner-display-name is the uid, not the display name"
-item = 5
-
 ["files.versions"]
 reason = "/remote.php/dav/versions/ not implemented"
 item = 6
-
-["dav.principal-discovery"]
-reason = "Alice: displayname is the uid, not the display name"
-accounts = ["Alice"]
-item = 5
 
 ["caldav.event-roundtrip"]
 reason = "calendar-data comes back with Enoiko's PRODID: upstream stores the components, not the VCALENDAR wrapper the client sent"

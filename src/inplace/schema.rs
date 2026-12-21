@@ -51,6 +51,18 @@ const STEPS: &[(i32, &str)] = &[
             UNIQUE (owner_id, uri)
          );",
     ),
+    (
+        3,
+        // The display name a migrated Nextcloud account had
+        // (src/inplace/nc_profile.rs). Enoiko has no display names; no row
+        // means the uid is shown, as Nextcloud does for an account without
+        // one.
+        "CREATE TABLE inplace.nc_profiles (
+            user_id      UUID PRIMARY KEY REFERENCES auth.users (id) ON DELETE CASCADE,
+            display_name TEXT NOT NULL,
+            updated_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+         );",
+    ),
 ];
 
 /// Arbitrary, fixed: the advisory-lock key of the layer's migrator.
