@@ -1,3 +1,7 @@
+> **This is a fork:** [Enoiko](https://github.com/Enoiko/enoiko) as an opinionated, in-place replacement for a Nextcloud server.
+> The goal: every official Nextcloud client (desktop, Android, iOS, Notes, …) keeps working unchanged, so leaving PHP behind takes no client-side step.
+> See [`inplace/`](inplace/README.md) for what it adds, [how far along it is](inplace/docs/progress/compat-baseline.md), and [why it is a fork](inplace/docs/decisions/why-a-fork.md).
+
 <p align="center">
   <img src="images/enoiko-logo.png" alt="Enoiko logo" width="360" />
 </p>
