@@ -1,6 +1,7 @@
 # Update Log
 
 ## 2026-12-21
+* **Update**: Upstream Enoiko `main` (v0.11.0 + 3) merged into the layer without conflicts, and upstream's release tags mirrored into the fork, so `git describe` finds a tag and CI's OpenAPI drift job can run. Baseline after the merge: 32 of 48.
 * **Creation**: Decision [status.php reports Nextcloud](decisions/nc-productname.md), chosen by the person; `core.status` matches.
 * **Update**: `status.php` answers `extendedSupport: false` (one-line seam, pinned by `test_status.py`); `core.status` differs only in `productname`, left to the person to decide.
 * **Creation**: Decision [Nextcloud display names live in a layer table](decisions/nc-display-names.md): display names in OCS, principal and file owner, and `cloud/user` in Nextcloud's full shape; `core.user`, `dav.principal-discovery` (Alice) and `files.put-propfind` (Alice) match, pinned by `test_display_name.py`.
