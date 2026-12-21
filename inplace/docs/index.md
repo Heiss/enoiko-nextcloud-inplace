@@ -13,6 +13,9 @@ x-inplace-upstream: https://github.com/Enoiko/enoiko
 * [Upstream is merged, never rebased, with rerere](decisions/upstream-merge-with-rerere.md) - How Enoiko upstream updates come in, and how resolved conflicts are reused.
 * [Nextcloud 35.0.4 is the specification](decisions/nextcloud-35-is-the-spec.md) - What "drop-in" means, and which reference instance settles a disagreement.
 * [Compatibility is tested by comparison with Nextcloud](decisions/compat-test-strategy.md) - Differential golden answers, litmus against the reference, Behat and real clients later.
+* [The layer ships a FROM scratch runtime image](decisions/scratch-runtime-image.md) - Why the container runs on an empty base, what it carries instead of an OS, and what it gives up.
+* [The Nextcloud importer is a subcommand of the enoiko binary](decisions/importer-is-an-enoiko-subcommand.md) - The import runs as `enoiko nextcloud …` CLI calls, not as a separate script.
+* [Photo ML runs as pure-Rust inference in the binary](decisions/photo-ml-in-rust.md) - Face recognition and semantic search run inside the static binary by default; an external ML worker is optional by config.
 * [Decisions and progress are written in OKF v0.3](decisions/okf-for-decisions-and-progress.md) - Conventions this bundle follows: types, lifecycle, who verifies.
 
 # Progress

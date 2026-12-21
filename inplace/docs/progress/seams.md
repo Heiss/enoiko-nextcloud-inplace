@@ -34,3 +34,4 @@ explains why seams are kept this small.
 | `src/interfaces/nextcloud/report_handler.rs` | `write_multistatus_start` declares `xmlns:ocs` | keep upstream's side, re-add the one attribute |
 | `.github/workflows/ci.yml` | after the two `fetch-tags: true` checkouts (spec drift jobs), a step fetches upstream's release tags, because the fork has none and `git describe` feeds the spec's version | keep upstream's side, re-add the step after each such checkout |
 | `.github/workflows/inplace-nc-compat.yml` | new file, the layer's CI | never conflicts (upstream does not have it) |
+| `.github/workflows/inplace-image.yml` | new file, builds and boots the `enoiko-nc-dropin` image | never conflicts (upstream does not have it) |

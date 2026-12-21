@@ -1,0 +1,57 @@
+# The in-place layer's FROM scratch image: builds it from upstream's
+# Dockerfile (stage `app`) plus inplace/docker/scratch.Dockerfile and boots
+# it against Postgres. A separate workflow file, so it never conflicts in an
+# upstream merge (inplace/docs/progress/seams.md).
+#
+# Path-filtered: a release build takes long, and the image only changes
+# meaning when its recipe, the toolchain stage or the dependency set does.
+name: inplace — enoiko-nc-dropin image
+
+on:
+  pull_request:
+    paths:
+      - 'inplace/docker/**'
+      - 'Dockerfile'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - '.github/workflows/inplace-image.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'inplace/docker/**'
+      - 'Dockerfile'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - '.github/workflows/inplace-image.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: inplace-image-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  scratch-image:
+    name: Build + boot enoiko-nc-dropin
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Bake
+        uses: docker/bake-action@59cb1203cd42bcefd40a1b6d73b589e48c86040e # v7.5.0
+        with:
+          source: .
+          files: inplace/docker/docker-bake.hcl
+          targets: scratch
+          load: true
+          set: |
+            *.cache-from=type=gha,scope=inplace-image
+            *.cache-to=type=gha,scope=inplace-image,mode=max
+        env:
+          GITHUB_SHA: ${{ github.sha }}
+          GITHUB_REF_NAME: ${{ github.ref_name }}
+      - name: Verify
+        run: bash inplace/docker/verify-scratch-image.sh enoiko-nc-dropin:latest
