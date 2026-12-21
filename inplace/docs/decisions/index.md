@@ -8,3 +8,4 @@
 * [Decisions and progress are written in OKF v0.3](okf-for-decisions-and-progress.md) - Conventions this bundle follows.
 * [Nextcloud uids keep their case in a layer table](case-preserving-nc-uid.md) - Mixed-case uids are stored per migrated account in inplace.nc_uids and echoed on the Nextcloud surface.
 * [Nextcloud's DAV tree is a front over upstream's CalDAV/CardDAV](nc-dav-front.md) - Discovery and collection listings rendered by the layer; object requests forwarded to upstream with hrefs mapped.
+* [Nextcloud file properties and text previews come from the layer](nc-file-props-and-text-previews.md) - Missing file props answered with the reference values; text/Markdown previews drawn with a bitmap font; OC-ETag on GET.

@@ -65,3 +65,20 @@ pub async fn handle_copy(
     }
     Ok(resp)
 }
+
+/// Mirror `ETag` into `OC-ETag` where upstream set only the former.
+///
+/// Nextcloud sends `OC-ETag` on every file GET and HEAD, and its desktop
+/// client prefers it to `ETag` (a proxy may rewrite or weaken the standard
+/// header, never the custom one). Upstream sets it on writes only. Applied
+/// to the Nextcloud surface as a response map (seam in
+/// `interfaces/nextcloud/routes.rs`), so no handler is touched.
+pub async fn oc_etag(mut resp: Response) -> Response {
+    let headers = resp.headers_mut();
+    if !headers.contains_key("oc-etag")
+        && let Some(etag) = headers.get(axum::http::header::ETAG).cloned()
+    {
+        headers.insert("oc-etag", etag);
+    }
+    resp
+}

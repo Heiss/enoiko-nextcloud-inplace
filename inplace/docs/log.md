@@ -1,6 +1,7 @@
 # Update Log
 
 ## 2026-12-21
+* **Creation**: Decision [Nextcloud file properties and text previews come from the layer](decisions/nc-file-props-and-text-previews.md): the missing file props, text/Markdown previews and `OC-ETag` on GET; `files.propfind-root`, `files.chunked-v2`, `files.move-copy` and `files.put-propfind` (bob) match, baseline 15 → 22 of 48.
 * **Update**: Two file-surface gaps closed (item 5 of the roadmap): the favourites `REPORT` is well-formed XML again (missing `xmlns:ocs`), and `COPY` on `/remote.php/dav/files/` is forwarded to the native WebDAV implementation (`src/inplace/files.rs`), so `files.favorites` matches and `files.move-copy` differs only in file properties. Two new one-line seams.
 * **Creation**: Roadmap item 2 done: Decision [Nextcloud's DAV tree is a front](decisions/nc-dav-front.md). Discovery, principals, calendar and address-book homes under `/remote.php/dav/`; baseline 2 → 13 of 48. Also fixed a suite bug: nested multistatus values compared tuples with lists and failed identical answers without a diff.
 * **Creation**: Roadmap item 1 done: Decision [Nextcloud uids keep their case](decisions/case-preserving-nc-uid.md); `Alice` now comes back as `Alice` in OCS and hrefs (`src/inplace/nc_uid.rs`, four code seams; tables via the layer's own migrator in `src/inplace/schema.rs`). The remaining `Alice`-only differences are display names (item 5).

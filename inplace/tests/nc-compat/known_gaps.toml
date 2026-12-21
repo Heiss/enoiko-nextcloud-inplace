@@ -22,20 +22,13 @@ item = 5
 reason = "OCS user lacks most profile keys; Alice: display-name is the uid, not the display name"
 item = 5
 
-["files.propfind-root"]
-reason = "nc:is-mount-root, nc:lock, oc:data-fingerprint not answered"
-item = 5
-
 ["files.propfind-legacy-webdav"]
 reason = "/remote.php/webdav/ answers 301 instead of serving the tree"
 item = 5
 
 ["files.put-propfind"]
-reason = "nc:is-mount-root, nc:lock, oc:data-fingerprint, oc:downloadURL missing; nc:has-preview false for text; Alice: owner-display-name is the uid"
-item = 5
-
-["files.move-copy"]
-reason = "statuses match since COPY is forwarded to native WebDAV; the PROPFIND afterwards lacks nc:is-mount-root, nc:lock, oc:data-fingerprint, oc:downloadURL; nc:has-preview false for text"
+accounts = ["Alice"]
+reason = "oc:owner-display-name is the uid, not the display name"
 item = 5
 
 ["files.trashbin"]
@@ -45,10 +38,6 @@ item = 6
 ["files.versions"]
 reason = "/remote.php/dav/versions/ not implemented"
 item = 6
-
-["files.chunked-v2"]
-reason = "assembled file lacks the same NC props as a plain PUT"
-item = 5
 
 ["dav.principal-discovery"]
 reason = "Alice: displayname is the uid, not the display name"
