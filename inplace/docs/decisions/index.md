@@ -11,3 +11,4 @@
 * [Nextcloud file properties and text previews come from the layer](nc-file-props-and-text-previews.md) - Missing file props answered with the reference values; text/Markdown previews drawn with a bitmap font; OC-ETag on GET.
 * [Trash items carry Nextcloud's names](nc-trash-names.md) - <name>.d<ts> hrefs, UUID on collisions and always accepted, real sizes.
 * [Nextcloud display names live in a layer table](nc-display-names.md) - inplace.nc_profiles; OCS cloud/user in full shape; principal and owner display names.
+* [status.php reports Nextcloud as the product name](nc-productname.md) - productname "Nextcloud", as the reference; chosen by the person.

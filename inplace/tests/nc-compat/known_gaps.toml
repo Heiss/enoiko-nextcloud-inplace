@@ -10,10 +10,6 @@
 #
 # Recorded 2026-12-20 against upstream Enoiko 9f321bb.
 
-["core.status"]
-reason = "productname is Enoiko (open question: report Nextcloud?)"
-item = 5
-
 ["core.capabilities"]
 reason = "most app capability blocks missing (activity, notes, files_sharing details, password_policy, ...)"
 item = 5
