@@ -16,3 +16,4 @@
 * [Nextcloud display names live in a layer table](nc-display-names.md) - inplace.nc_profiles; OCS cloud/user in full shape; principal and owner display names.
 * [status.php reports Nextcloud as the product name](nc-productname.md) - productname "Nextcloud", as the reference; chosen by the person.
 * [The Notes API serves notes as plain files](nc-notes-api.md) - Notes API v1; a note is a file in Notes/, its id the file id; writes through the Nextcloud WebDAV handler.
+* [App passwords reach the caller's own notifications](nc-notifications-for-app-passwords.md) - OCS notifications and push are scopeless, as in Nextcloud; the app-password ceiling is unchanged. Chosen by the person.

@@ -275,18 +275,18 @@ pub fn declarations() -> PolicyRegistry {
             "/ocs/v2.php/core/apppassword",
             Condition::scopeless(),
         ),
-        // The caller's own notifications.
+        // inplace seam: the caller's own notifications are SCOPELESS, so an
+        // app password reaches them as in Nextcloud
+        // (inplace/docs/decisions/nc-notifications-for-app-passwords.md).
         (
             "GET",
             "/ocs/v2.php/apps/notifications/api/v2/notifications",
-            Condition::scope(Scope::Account, Access::ReadOnly),
+            Condition::scopeless(),
         ),
-        // A POST that WRITES: registering a push subscription changes the
-        // caller's own notification settings.
         (
             "POST",
             "/ocs/v2.php/apps/notifications/api/v2/push",
-            Condition::scope(Scope::Account, Access::ReadWrite),
+            Condition::scopeless(),
         ),
         // Recommendations and search read files.
         (

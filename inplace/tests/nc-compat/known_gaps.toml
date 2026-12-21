@@ -30,10 +30,6 @@ item = 5
 reason = "OCS share API (files_sharing/api/v1/shares) not implemented"
 item = 5
 
-["notifications.list"]
-reason = "notifications v2 answers 403 to an app password"
-item = 5
-
 ["litmus.basic"]
 reason = "mkcol_over_plain and mkcol_with_body fail (Nextcloud passes)"
 item = 5
