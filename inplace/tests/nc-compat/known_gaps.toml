@@ -46,10 +46,6 @@ item = 5
 reason = "mkcol_over_plain and mkcol_with_body fail (Nextcloud passes)"
 item = 5
 
-["litmus.copymove"]
-reason = "COPY not supported on /remote.php/dav/files"
-item = 5
-
 ["litmus.props"]
 reason = "propget after PROPPATCH fails in 3 tests (dead properties not stored)"
 item = 5

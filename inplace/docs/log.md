@@ -1,6 +1,7 @@
 # Update Log
 
 ## 2026-12-21
+* **Update**: litmus `copymove` passes on `/remote.php/dav/files/` since COPY is forwarded to native WebDAV (seen in CI; litmus is not installed in the agent sandbox).
 * **Update**: Upstream Enoiko `main` (v0.11.0 + 3) merged into the layer without conflicts. Tags cannot be pushed from the agent environment, so CI's spec drift jobs fetch upstream's release tags themselves (seam in `ci.yml`). Baseline after the merge: 32 of 48.
 * **Creation**: Decision [status.php reports Nextcloud](decisions/nc-productname.md), chosen by the person; `core.status` matches.
 * **Update**: `status.php` answers `extendedSupport: false` (one-line seam, pinned by `test_status.py`); `core.status` differs only in `productname`, left to the person to decide.

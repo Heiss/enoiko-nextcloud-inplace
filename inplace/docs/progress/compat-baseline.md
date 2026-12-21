@@ -4,7 +4,7 @@ title: Compatibility baseline
 description: Which Nextcloud 35.0.4 behaviours Enoiko matches today, per scenario and account. Generated from known_gaps.toml.
 tags: [compatibility, testing]
 status: stable
-generated: { by: "process:nc-compat-report", at: "2026-12-21T09:14:37Z" }
+generated: { by: "process:nc-compat-report", at: "2026-12-21T12:15:41Z" }
 sources:
   - id: gaps
     resource: ../../tests/nc-compat/known_gaps.toml
@@ -58,7 +58,7 @@ Rule: at least as good as Nextcloud 35.0.4, which itself fails 4 of 41
 | Suite | State | Gap |
 |---|---|---|
 | `basic` | gap | mkcol_over_plain and mkcol_with_body fail (Nextcloud passes) (item 5) |
-| `copymove` | gap | COPY not supported on /remote.php/dav/files (item 5) |
+| `copymove` | ✓ |  |
 | `props` | gap | propget after PROPPATCH fails in 3 tests (dead properties not stored) (item 5) |
 | `locks` | gap | precondition step skipped, so the lock suite does not run (item 5) |
 | `http` | ✓ |  |
