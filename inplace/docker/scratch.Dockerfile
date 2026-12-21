@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1.7
-# A `FROM scratch` runtime image for the in-place layer.
+# enoiko-nc-dropin: the `FROM scratch` runtime image of the in-place layer.
 #
 # It does NOT build anything itself. The build context named `app` is
 # upstream's `Dockerfile`, stage `app` (binary at /app/release/enoiko, SPA at
@@ -40,7 +40,7 @@ RUN ["/enoiko", "--version"]
 FROM scratch
 
 ARG OXICLOUD_VERSION=""
-LABEL org.opencontainers.image.title="Enoiko (Nextcloud in-place, scratch)" \
+LABEL org.opencontainers.image.title="enoiko-nc-dropin" \
       org.opencontainers.image.description="Enoiko as a drop-in Nextcloud server, on an empty base image" \
       org.opencontainers.image.source="https://github.com/Heiss/enoiko-nextcloud-inplace" \
       org.opencontainers.image.version="${OXICLOUD_VERSION}" \

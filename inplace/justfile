@@ -6,7 +6,7 @@
 #   just inplace nc-compat-record     re-record golden/ from the reference
 #   just inplace upstream-sync        merge Enoiko upstream (rerere)
 #   just inplace seams                list upstream files this layer touches
-#   just inplace image                the FROM scratch runtime image
+#   just inplace image                build enoiko-nc-dropin (FROM scratch)
 #
 # Module recipes run with the module's directory as cwd.
 
@@ -40,6 +40,6 @@ upstream-sync:
 seams:
     bash tools/upstream.sh seams
 
-# Build the `FROM scratch` runtime image (upstream's build, our runtime stage).
+# Build enoiko-nc-dropin, the FROM scratch image (upstream build, our runtime stage).
 image *ARGS:
     cd .. && docker buildx bake -f inplace/docker/docker-bake.hcl {{ARGS}}

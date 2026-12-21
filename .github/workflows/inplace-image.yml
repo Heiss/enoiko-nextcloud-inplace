@@ -5,7 +5,7 @@
 #
 # Path-filtered: a release build takes long, and the image only changes
 # meaning when its recipe, the toolchain stage or the dependency set does.
-name: inplace — scratch image
+name: inplace — enoiko-nc-dropin image
 
 on:
   pull_request:
@@ -34,7 +34,7 @@ concurrency:
 
 jobs:
   scratch-image:
-    name: Build + boot the scratch image
+    name: Build + boot enoiko-nc-dropin
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
@@ -54,4 +54,4 @@ jobs:
           GITHUB_SHA: ${{ github.sha }}
           GITHUB_REF_NAME: ${{ github.ref_name }}
       - name: Verify
-        run: bash inplace/docker/verify-scratch-image.sh enoiko-nextcloud-inplace:scratch
+        run: bash inplace/docker/verify-scratch-image.sh enoiko-nc-dropin:latest
