@@ -337,8 +337,8 @@ pub fn declarations() -> PolicyRegistry {
         vec![Condition::scope(Scope::Files, Access::ReadOnly)],
     );
 
-    // inplace seam: the Nextcloud DAV front's own operations.
-    crate::inplace::dav::declare_policies(&mut reg);
+    // inplace seam: the layer's own operations (DAV front, Notes API).
+    crate::inplace::declare_policies(&mut reg);
 
     reg
 }
@@ -394,8 +394,8 @@ mod tests {
             Op::Rest("GET", "/ocs/v2.php/search/providers"),
             Op::Rest("GET", "/ocs/v2.php/search/providers/{provider_id}/search"),
         ];
-        // inplace seam: the Nextcloud DAV front's discovery operations.
-        ops.extend(crate::inplace::dav::non_spec_ops());
+        // inplace seam: the layer's own operations (DAV front, Notes API).
+        ops.extend(crate::inplace::non_spec_ops());
         ops
     }
 
