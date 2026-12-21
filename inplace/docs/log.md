@@ -1,6 +1,7 @@
 # Update Log
 
 ## 2026-12-21
+* **Update**: The scratch image is named `enoiko-nc-dropin` ([decision](decisions/scratch-runtime-image.md)).
 * **Creation**: Decision [photo ML in pure Rust](decisions/photo-ml-in-rust.md): in-process inference by default, external worker optional by config.
 * **Creation**: Decision [FROM scratch runtime image](decisions/scratch-runtime-image.md) with `inplace/docker/` (bake file reusing upstream's build, runtime stage, smoke test) and the `inplace-image` workflow.
 * **Creation**: Decision [the importer is an enoiko subcommand](decisions/importer-is-an-enoiko-subcommand.md); roadmap item 3 points to it.

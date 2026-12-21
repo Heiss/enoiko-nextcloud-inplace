@@ -18,4 +18,4 @@ explains why seams are kept this small.
 | `justfile` | `mod? inplace` after the `default` recipe | keep upstream's side, re-add the one line |
 | `CLAUDE.md` | `@inplace/AGENTS.md` include for agents | keep upstream's side, re-add the one line |
 | `.github/workflows/inplace-nc-compat.yml` | new file, the layer's CI | never conflicts (upstream does not have it) |
-| `.github/workflows/inplace-image.yml` | new file, builds and boots the scratch image | never conflicts (upstream does not have it) |
+| `.github/workflows/inplace-image.yml` | new file, builds and boots the `enoiko-nc-dropin` image | never conflicts (upstream does not have it) |

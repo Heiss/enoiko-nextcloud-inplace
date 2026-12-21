@@ -35,7 +35,8 @@ What the server needs at run time, checked against the code:
 
 # Decision
 
-Yes, scratch works, and the layer ships it as an **additional** image:
+Yes, scratch works, and the layer ships it as an **additional** image
+named **`enoiko-nc-dropin`** (tag `latest` from `just inplace image`):
 `inplace/docker/scratch.Dockerfile`, built by
 `inplace/docker/docker-bake.hcl` (`just inplace image`).
 

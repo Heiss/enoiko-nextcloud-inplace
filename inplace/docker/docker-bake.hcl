@@ -1,4 +1,4 @@
-# Builds the scratch image from upstream's Dockerfile without copying it.
+# Builds the enoiko-nc-dropin image (FROM scratch) from upstream's Dockerfile without copying it.
 # Run from the repository root:
 #
 #   docker buildx bake -f inplace/docker/docker-bake.hcl
@@ -8,7 +8,7 @@
 variable "OXICLOUD_VERSION" { default = "" }
 variable "GITHUB_SHA" { default = "" }
 variable "GITHUB_REF_NAME" { default = "" }
-variable "TAG" { default = "enoiko-nextcloud-inplace:scratch" }
+variable "TAG" { default = "enoiko-nc-dropin:latest" }
 
 group "default" {
   targets = ["scratch"]
