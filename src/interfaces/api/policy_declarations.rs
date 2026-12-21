@@ -62,8 +62,12 @@ pub const DAV_AREAS: [(Scope, &[&str]); 3] = [
             "/remote.php/dav/uploads",
         ],
     ),
-    (Scope::Calendar, &["/caldav"]),
-    (Scope::Contacts, &["/carddav"]),
+    // inplace seam: Nextcloud's paths to the same areas (src/inplace/dav/).
+    (Scope::Calendar, &["/caldav", "/remote.php/dav/calendars"]),
+    (
+        Scope::Contacts,
+        &["/carddav", "/remote.php/dav/addressbooks"],
+    ),
 ];
 
 /// The area a DAV path belongs to, or `None` if it is not a DAV path.
@@ -333,6 +337,9 @@ pub fn declarations() -> PolicyRegistry {
         vec![Condition::scope(Scope::Files, Access::ReadOnly)],
     );
 
+    // inplace seam: the Nextcloud DAV front's own operations.
+    crate::inplace::dav::declare_policies(&mut reg);
+
     reg
 }
 
@@ -367,7 +374,7 @@ mod tests {
     /// `openapi.json` for `all_ops()` to find. One list, used by both
     /// tests, so they cannot drift apart.
     fn non_spec_ops() -> Vec<Op> {
-        vec![
+        let mut ops = vec![
             Op::Rest("GET", "/api/wopi/editor-url"),
             Op::Rest("GET", "/remote.php/dav/avatars/{user}/{size}"),
             Op::Rest("GET", "/index.php/avatar/{user}/{size}"),
@@ -386,7 +393,10 @@ mod tests {
             ),
             Op::Rest("GET", "/ocs/v2.php/search/providers"),
             Op::Rest("GET", "/ocs/v2.php/search/providers/{provider_id}/search"),
-        ]
+        ];
+        // inplace seam: the Nextcloud DAV front's discovery operations.
+        ops.extend(crate::inplace::dav::non_spec_ops());
+        ops
     }
 
     fn all_ops() -> Vec<(String, String)> {

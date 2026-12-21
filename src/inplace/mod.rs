@@ -5,5 +5,6 @@
 //! reach it only through the seams registered in
 //! `inplace/docs/progress/seams.md`.
 
+pub mod dav;
 pub mod nc_uid;
 pub mod schema;

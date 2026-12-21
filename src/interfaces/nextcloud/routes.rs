@@ -43,9 +43,6 @@ pub fn nextcloud_routes_with_state(state: Arc<AppState>) -> Router<Arc<AppState>
         .route("/status.php", get(status_handler::handle_status))
         // NC connectivity check — app expects 204 to confirm server is reachable.
         .route("/index.php/204", get(handle_connectivity_check))
-        // Bare /remote.php/dav — NC clients probe this to confirm WebDAV is available.
-        .route("/remote.php/dav", any(handle_dav_discovery))
-        .route("/remote.php/dav/", any(handle_dav_discovery))
         .route(
             "/index.php/login/v2",
             post(login_v2_handler::handle_login_initiate),
@@ -237,9 +234,18 @@ pub fn nextcloud_routes_with_state(state: Arc<AppState>) -> Router<Arc<AppState>
             state.clone(),
             crate::interfaces::middleware::policy::policy_gate_layer,
         ))
-        .layer(middleware::from_fn_with_state(state, basic_auth_middleware));
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            basic_auth_middleware,
+        ));
+    let state_for_inplace = state;
 
-    Router::new().merge(public).merge(protected)
+    // inplace seam: `/remote.php/dav/` itself, principals, calendar and
+    // address-book homes (src/inplace/dav/), replacing the bare probe route.
+    Router::new()
+        .merge(public)
+        .merge(protected)
+        .merge(crate::inplace::dav::routes(state_for_inplace))
 }
 
 // ──────────────── Handler glue ────────────────
@@ -367,15 +373,6 @@ async fn handle_connectivity_check() -> Response {
 
 /// Bare `/remote.php/dav` — NC clients (especially Android) probe this endpoint
 /// during server discovery to confirm WebDAV is available.
-async fn handle_dav_discovery() -> Response {
-    Response::builder()
-        .status(StatusCode::OK)
-        .header("DAV", "1, 3")
-        .header("Allow", "OPTIONS, GET, HEAD, PROPFIND")
-        .body(Body::empty())
-        .unwrap()
-}
-
 /// Catch-all 404 for any `/ocs/*` or `/remote.php/*` path the NC
 /// router doesn't recognize. Exists purely to anchor the access-log
 /// target — see the comment on the routes above for the operator

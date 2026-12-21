@@ -1,0 +1,121 @@
+//! `/remote.php/dav/` and `/remote.php/dav/principals/users/<uid>/`: the
+//! discovery steps every CalDAV/CardDAV client takes first.
+
+use axum::{extract::Request, http::StatusCode, response::Response};
+
+use super::xml::{self, CALDAV, CARDDAV, DAV, Value, qn};
+use crate::application::adapters::webdav_adapter::{PropFindType, QualifiedName};
+
+/// `/remote.php/dav/`: `current-user-principal` points at the principal.
+pub async fn handle_root(req: Request) -> Response {
+    if req.method().as_str() != "PROPFIND" {
+        // The pre-existing probe answer, unchanged for every other method.
+        let mut r = super::options_response("OPTIONS, GET, HEAD, PROPFIND", "1, 3");
+        if super::is(&req, "OPTIONS") || super::is(&req, "GET") || super::is(&req, "HEAD") {
+            return r;
+        }
+        *r.status_mut() = StatusCode::METHOD_NOT_ALLOWED;
+        return r;
+    }
+    let Some(session) = super::session(&req) else {
+        return super::status(StatusCode::UNAUTHORIZED);
+    };
+    let uid = super::uid(&session).to_owned();
+    let props = match super::read_propfind(req).await {
+        Ok(p) => p,
+        Err(r) => return r,
+    };
+    let href = format!("{}/remote.php/dav/", super::base());
+    let mut resp = xml::Response::new(href);
+    let principal = super::principal_href(&uid);
+    for name in requested(
+        props,
+        &[qn(DAV, "resourcetype"), qn(DAV, "current-user-principal")],
+    ) {
+        match (name.namespace.as_str(), name.name.as_str()) {
+            (DAV, "current-user-principal") => resp.found(&name, Value::href(&principal)),
+            (DAV, "resourcetype") => resp.found(&name, Value::Xml("<d:collection/>".into())),
+            _ => resp.missing(&name),
+        }
+    }
+    super::multistatus_response(xml::multistatus(&[resp]))
+}
+
+/// `/remote.php/dav/principals/users/<uid>/`: the home sets.
+pub async fn handle_principal(req: Request) -> Response {
+    match req.method().as_str() {
+        "OPTIONS" => {
+            return super::options_response(
+                "OPTIONS, GET, HEAD, PROPFIND, REPORT",
+                "1, 3, access-control, calendar-access, addressbook",
+            );
+        }
+        "PROPFIND" => {}
+        _ => return super::status(StatusCode::METHOD_NOT_ALLOWED),
+    }
+    let Some(session) = super::session(&req) else {
+        return super::status(StatusCode::UNAUTHORIZED);
+    };
+    let url_user = req
+        .uri()
+        .path()
+        .trim_end_matches('/')
+        .rsplit('/')
+        .next()
+        .map(|s| {
+            urlencoding::decode(s)
+                .map(|c| c.into_owned())
+                .unwrap_or_default()
+        })
+        .unwrap_or_default();
+    // Other accounts' principals are not served: Enoiko's sharing works
+    // differently, and answering 404 enumerates nothing.
+    if !super::is_own(&session, &url_user) {
+        return super::status(StatusCode::NOT_FOUND);
+    }
+    let uid = super::uid(&session).to_owned();
+    let email = session.user.email.to_string();
+    let props = match super::read_propfind(req).await {
+        Ok(p) => p,
+        Err(r) => return r,
+    };
+    let principal = super::principal_href(&uid);
+    let mut resp = xml::Response::new(principal.clone());
+    let defaults = [
+        qn(DAV, "resourcetype"),
+        qn(DAV, "displayname"),
+        qn(CALDAV, "calendar-home-set"),
+        qn(CARDDAV, "addressbook-home-set"),
+    ];
+    for name in requested(props, &defaults) {
+        match (name.namespace.as_str(), name.name.as_str()) {
+            (DAV, "resourcetype") => {
+                resp.found(&name, Value::Xml("<d:collection/><d:principal/>".into()))
+            }
+            // Display names are not carried over yet (roadmap item 5): the
+            // uid is what Nextcloud shows for an account without one.
+            (DAV, "displayname") => resp.found(&name, Value::Text(uid.clone())),
+            (DAV, "principal-URL") => resp.found(&name, Value::href(&principal)),
+            (CALDAV, "calendar-home-set") => {
+                resp.found(&name, Value::href(&super::calendar_home_href(&uid)))
+            }
+            (CARDDAV, "addressbook-home-set") => {
+                resp.found(&name, Value::href(&super::addressbook_home_href(&uid)))
+            }
+            (CALDAV, "calendar-user-address-set") => {
+                let mailto = format!("mailto:{email}");
+                resp.found(&name, Value::hrefs([principal.as_str(), mailto.as_str()]))
+            }
+            _ => resp.missing(&name),
+        }
+    }
+    super::multistatus_response(xml::multistatus(&[resp]))
+}
+
+/// The props a PROPFIND asks for; `allprop` / `propname` get `defaults`.
+fn requested(props: PropFindType, defaults: &[QualifiedName]) -> Vec<QualifiedName> {
+    match props {
+        PropFindType::Prop(names) => names,
+        PropFindType::AllProp | PropFindType::PropName => defaults.to_vec(),
+    }
+}

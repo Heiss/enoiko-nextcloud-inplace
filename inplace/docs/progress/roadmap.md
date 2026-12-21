@@ -15,7 +15,7 @@ their entries is part of the item's PR.
 |---|---|---|---|
 | 0 | Compatibility suite: differential vs. Nextcloud 35.0.4, litmus on NC paths, occ shim | done | — (this is the measure) |
 | 1 | Case-preserving uids: `Alice` stays `Alice` in hrefs, OCS and logins | done ([decision](../decisions/case-preserving-nc-uid.md)); pinned by `test_uid_case.py` | every `[*]` entry listing account `Alice` |
-| 2 | Calendar and contact paths under `/remote.php/dav/` on the existing CalDAV/CardDAV handlers | open | `dav.*`, `caldav.*`, `carddav.*` |
+| 2 | Calendar and contact paths under `/remote.php/dav/` on the existing CalDAV/CardDAV handlers | done ([decision](../decisions/nc-dav-front.md)); open: PRODID, MKCALENDAR | `dav.*`, `caldav.*`, `carddav.*` |
 | 3 | Nextcloud importer: accounts, OIDC links, app passwords, files with fileid and mtime, favourites, shares, calendars, contacts; dry run and delta run | open | importer's own suite (to be designed) |
 | 4 | Trial run on a copy with an unchanged desktop client and an unchanged Android device | open | `tests/nextcloudcmd/` + manual checklist |
 | 5 | Notes API and OCS Share API, then notifications and activity; display names (OCS, `oc:owner-display-name`); provisioning API, then Nextcloud's Behat suites via `occ_shim.py` | open | `notes.*`, `sharing.*`, `notifications.*` |

@@ -85,7 +85,10 @@ def _element(el: ET.Element) -> object:
         if el.tag == DAV + "href":
             return {"href": norm_href(text)}
         return text
-    return {"children": sorted((_tag(c), json.dumps(_element(c), sort_keys=True)) for c in children)}
+    # Lists, not tuples: the golden side is read back from JSON, where a
+    # tuple becomes a list, and `[a, b] != (a, b)` would fail an otherwise
+    # identical answer without printing any diff.
+    return {"children": sorted([_tag(c), json.dumps(_element(c), sort_keys=True)] for c in children)}
 
 
 def _tag(el: ET.Element) -> str:

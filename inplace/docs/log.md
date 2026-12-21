@@ -1,6 +1,7 @@
 # Update Log
 
 ## 2026-12-21
+* **Creation**: Roadmap item 2 done: Decision [Nextcloud's DAV tree is a front](decisions/nc-dav-front.md). Discovery, principals, calendar and address-book homes under `/remote.php/dav/`; baseline 2 → 13 of 48. Also fixed a suite bug: nested multistatus values compared tuples with lists and failed identical answers without a diff.
 * **Creation**: Roadmap item 1 done: Decision [Nextcloud uids keep their case](decisions/case-preserving-nc-uid.md); `Alice` now comes back as `Alice` in OCS and hrefs (`src/inplace/nc_uid.rs`, four code seams; tables via the layer's own migrator in `src/inplace/schema.rs`). The remaining `Alice`-only differences are display names (item 5).
 * **Creation**: Decision [This is a fork](decisions/why-a-fork.md) records why the layer is not merged back upstream; the top-level `README.md` gets a two-line fork notice as a new seam.
 

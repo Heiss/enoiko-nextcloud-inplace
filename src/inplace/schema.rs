@@ -18,12 +18,13 @@ use sqlx::PgPool;
 use tokio::sync::OnceCell;
 
 /// `(version, sql)`, applied in order. Versions are plain integers.
-const STEPS: &[(i32, &str)] = &[(
-    1,
-    // The uid a migrated Nextcloud account was created with, case preserved
-    // (src/inplace/nc_uid.rs). Written by the importer; no row means the
-    // uid is the username.
-    "CREATE TABLE inplace.nc_uids (
+const STEPS: &[(i32, &str)] = &[
+    (
+        1,
+        // The uid a migrated Nextcloud account was created with, case
+        // preserved (src/inplace/nc_uid.rs). Written by the importer; no
+        // row means the uid is the username.
+        "CREATE TABLE inplace.nc_uids (
         user_id    UUID PRIMARY KEY REFERENCES auth.users (id) ON DELETE CASCADE,
         nc_uid     TEXT NOT NULL,
         created_at TIMESTAMPTZ NOT NULL DEFAULT now()
@@ -31,7 +32,26 @@ const STEPS: &[(i32, &str)] = &[(
      -- Nextcloud's login lookup is case-insensitive, so two uids differing
      -- only in case cannot both be live there either.
      CREATE UNIQUE INDEX nc_uids_lower_uid ON inplace.nc_uids (LOWER(nc_uid));",
-)];
+    ),
+    (
+        2,
+        // The URI segment Nextcloud addressed a calendar / address book by
+        // (`personal`, `contacts`, or a client's choice at MKCALENDAR).
+        // No row: the collection is addressed by its UUID (src/inplace/dav/).
+        "CREATE TABLE inplace.nc_calendars (
+            calendar_id UUID PRIMARY KEY REFERENCES caldav.calendars (id) ON DELETE CASCADE,
+            owner_id    UUID NOT NULL REFERENCES auth.users (id) ON DELETE CASCADE,
+            uri         TEXT NOT NULL,
+            UNIQUE (owner_id, uri)
+         );
+         CREATE TABLE inplace.nc_address_books (
+            address_book_id UUID PRIMARY KEY REFERENCES carddav.address_books (id) ON DELETE CASCADE,
+            owner_id        UUID NOT NULL REFERENCES auth.users (id) ON DELETE CASCADE,
+            uri             TEXT NOT NULL,
+            UNIQUE (owner_id, uri)
+         );",
+    ),
+];
 
 /// Arbitrary, fixed: the advisory-lock key of the layer's migrator.
 const LOCK_KEY: i64 = 0x696e_706c_6163_6531; // "inplace1"

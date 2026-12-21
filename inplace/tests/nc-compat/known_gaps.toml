@@ -22,14 +22,6 @@ item = 5
 reason = "OCS user lacks most profile keys; Alice: display-name is the uid, not the display name"
 item = 5
 
-["core.well-known-caldav"]
-reason = "redirects to /caldav/ instead of /remote.php/dav/"
-item = 2
-
-["core.well-known-carddav"]
-reason = "redirects to /carddav/ instead of /remote.php/dav/"
-item = 2
-
 ["files.propfind-root"]
 reason = "nc:is-mount-root, nc:lock, oc:data-fingerprint not answered"
 item = 5
@@ -63,23 +55,12 @@ reason = "assembled file lacks the same NC props as a plain PUT"
 item = 5
 
 ["dav.principal-discovery"]
-reason = "/remote.php/dav/ does not answer PROPFIND for current-user-principal; principals not served there"
-item = 2
-
-["caldav.calendar-home"]
-reason = "/remote.php/dav/calendars/ not routed to the CalDAV handler"
-item = 2
+reason = "Alice: displayname is the uid, not the display name"
+accounts = ["Alice"]
+item = 5
 
 ["caldav.event-roundtrip"]
-reason = "/remote.php/dav/calendars/ not routed to the CalDAV handler"
-item = 2
-
-["carddav.addressbook-home"]
-reason = "/remote.php/dav/addressbooks/ not routed to the CardDAV handler"
-item = 2
-
-["carddav.vcard-roundtrip"]
-reason = "/remote.php/dav/addressbooks/ not routed to the CardDAV handler"
+reason = "calendar-data comes back with Enoiko's PRODID: upstream stores the components, not the VCALENDAR wrapper the client sent"
 item = 2
 
 ["notes.list"]
