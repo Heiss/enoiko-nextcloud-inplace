@@ -118,6 +118,9 @@ until curl -sf "$BASE_URL/ready" >/dev/null 2>&1; do
     sleep 1
 done
 
+# The shim records case-preserving uids (`Alice`) the way the importer
+# would, straight into the test database.
+export NC_COMPAT_PSQL="docker compose -f $COMMON/docker-compose.test.yml exec -T postgres-test psql -U oxicloud_test -d oxicloud_test"
 python3 "$HERE/occ_shim.py" --target enoiko --base-url "$BASE_URL" seed --out "$WORK/enoiko.json"
 
 set +e

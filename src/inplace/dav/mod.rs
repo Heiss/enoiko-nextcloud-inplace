@@ -1,0 +1,225 @@
+//! The Nextcloud-shaped DAV tree outside `files/`: `/remote.php/dav/` itself,
+//! `principals/users/<uid>/`, and (roadmap item 2) the calendar and address
+//! book homes.
+//!
+//! Upstream Enoiko serves CalDAV/CardDAV under `/caldav/` and `/carddav/`
+//! with its own layout. Nextcloud clients (DAVx5, iOS/macOS accounts, the
+//! desktop client's discovery) are configured with Nextcloud's paths and
+//! discover everything from `/remote.php/dav/`, so this module answers
+//! those paths the way Nextcloud 35 does and keeps the data in upstream's
+//! services.
+//!
+//! Mounted by one seam in `interfaces/nextcloud/routes.rs`; authenticated by
+//! upstream's Basic-auth middleware, so the session, app-password scopes and
+//! the case-preserving uid (`super::nc_uid`) are the same as for `files/`.
+
+mod addressbooks;
+mod calendars;
+mod collection;
+pub(crate) mod delegate;
+mod principal;
+mod uris;
+pub mod xml;
+
+use std::sync::Arc;
+
+use axum::{
+    Router,
+    body::Body,
+    extract::{Request, State},
+    http::{HeaderValue, Method, StatusCode, header},
+    middleware::{self, Next},
+    response::{IntoResponse, Response},
+    routing::any,
+};
+
+use crate::common::di::AppState;
+use crate::interfaces::nextcloud::basic_auth_middleware::basic_auth_middleware;
+use crate::interfaces::nextcloud::session::NcSession;
+
+/// Routes of the DAV front. `state` is needed for the auth layer, exactly
+/// like `nextcloud_routes_with_state`.
+pub fn routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
+    // `/remote.php/dav` answered any method without credentials before
+    // (clients probe it to see that DAV exists). Keep that for everything
+    // but the methods that read the tree, which Nextcloud authenticates.
+    let root = Router::new()
+        .route("/remote.php/dav", any(principal::handle_root))
+        .route("/remote.php/dav/", any(principal::handle_root))
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            auth_unless_probe,
+        ));
+
+    let protected = Router::new()
+        .route(
+            "/remote.php/dav/principals/users/{user}",
+            any(principal::handle_principal),
+        )
+        .route(
+            "/remote.php/dav/principals/users/{user}/",
+            any(principal::handle_principal),
+        )
+        .route("/remote.php/dav/calendars/{user}", any(calendars::handle))
+        .route("/remote.php/dav/calendars/{user}/", any(calendars::handle))
+        .route(
+            "/remote.php/dav/calendars/{user}/{*rest}",
+            any(calendars::handle),
+        )
+        .route(
+            "/remote.php/dav/addressbooks/users/{user}",
+            any(addressbooks::handle),
+        )
+        .route(
+            "/remote.php/dav/addressbooks/users/{user}/",
+            any(addressbooks::handle),
+        )
+        .route(
+            "/remote.php/dav/addressbooks/users/{user}/{*rest}",
+            any(addressbooks::handle),
+        )
+        .route_layer(middleware::from_fn_with_state(
+            state.clone(),
+            crate::interfaces::middleware::policy::policy_gate_layer,
+        ))
+        .layer(middleware::from_fn_with_state(state, basic_auth_middleware));
+
+    Router::new().merge(root).merge(protected)
+}
+
+async fn auth_unless_probe(state: State<Arc<AppState>>, request: Request, next: Next) -> Response {
+    if matches!(request.method().as_str(), "PROPFIND" | "REPORT") {
+        match basic_auth_middleware(state, request, next).await {
+            Ok(r) => r,
+            Err(e) => e.into_response(),
+        }
+    } else {
+        next.run(request).await
+    }
+}
+
+/// The authenticated Nextcloud session, as the Basic-auth layer left it.
+fn session(req: &Request) -> Option<Arc<NcSession>> {
+    req.extensions().get::<Arc<NcSession>>().cloned()
+}
+
+/// The uid without a multi-drive marker.
+fn uid(session: &NcSession) -> &str {
+    session
+        .raw_username
+        .split_once('~')
+        .map_or(session.raw_username.as_str(), |(u, _)| u)
+}
+
+/// Whether the `{user}` path segment names the session's account. Like the
+/// `files/` check, case-insensitive (see `super::nc_uid::url_user_matches`).
+fn is_own(session: &NcSession, url_user: &str) -> bool {
+    super::nc_uid::url_user_matches(url_user, uid(session))
+}
+
+fn base() -> &'static str {
+    crate::common::config::server_base_path()
+}
+
+fn seg(s: &str) -> String {
+    urlencoding::encode(s).into_owned()
+}
+
+fn principal_href(uid: &str) -> String {
+    format!("{}/remote.php/dav/principals/users/{}/", base(), seg(uid))
+}
+
+fn calendar_home_href(uid: &str) -> String {
+    format!("{}/remote.php/dav/calendars/{}/", base(), seg(uid))
+}
+
+fn addressbook_home_href(uid: &str) -> String {
+    format!("{}/remote.php/dav/addressbooks/users/{}/", base(), seg(uid))
+}
+
+fn multistatus_response(body: String) -> Response {
+    let mut r = Response::new(Body::from(body));
+    *r.status_mut() = StatusCode::MULTI_STATUS;
+    r.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/xml; charset=utf-8"),
+    );
+    r
+}
+
+fn status(code: StatusCode) -> Response {
+    code.into_response()
+}
+
+fn options_response(allow: &'static str, dav: &'static str) -> Response {
+    let mut r = status(StatusCode::OK);
+    r.headers_mut()
+        .insert(header::ALLOW, HeaderValue::from_static(allow));
+    r.headers_mut().insert("DAV", HeaderValue::from_static(dav));
+    r
+}
+
+/// The `Depth` header: `0`, `1`, or anything else as infinity (Nextcloud
+/// refuses infinity on these collections, and so do we by treating it as 1).
+fn depth(req: &Request) -> u8 {
+    match req.headers().get("Depth").and_then(|v| v.to_str().ok()) {
+        Some("0") => 0,
+        _ => 1,
+    }
+}
+
+/// Read and parse a PROPFIND body; an empty body is `allprop`.
+async fn read_propfind(
+    req: Request,
+) -> Result<crate::application::adapters::webdav_adapter::PropFindType, Response> {
+    use crate::application::adapters::webdav_adapter::{PropFindType, WebDavAdapter};
+    let bytes = axum::body::to_bytes(req.into_body(), 1_048_576)
+        .await
+        .map_err(|_| status(StatusCode::PAYLOAD_TOO_LARGE))?;
+    if bytes.iter().all(u8::is_ascii_whitespace) {
+        return Ok(PropFindType::AllProp);
+    }
+    WebDavAdapter::parse_propfind(&bytes[..])
+        .map(|p| p.prop_find_type)
+        .map_err(|_| status(StatusCode::BAD_REQUEST))
+}
+
+/// `PROPFIND` and the methods allowed on a read-only collection.
+fn is(req: &Request, m: &str) -> bool {
+    req.method() == Method::from_bytes(m.as_bytes()).unwrap_or(Method::GET)
+}
+
+/// Policy declarations for the operations this module routes (called from
+/// `policy_declarations::declarations`, one seam line).
+///
+/// Discovery is SCOPELESS, like OCS `cloud/user`: it tells a credential
+/// where its own homes are and nothing else, and every sync client — a
+/// calendar-only one too — must be able to ask.
+pub fn declare_policies(reg: &mut crate::application::services::scope_table::PolicyRegistry) {
+    use crate::application::ports::scope_ports::{Condition, Op};
+    use crate::application::services::scope_table::Site;
+    for path in DISCOVERY_PATHS {
+        reg.declare(
+            Site::Exact(Op::Rest("PROPFIND", path)),
+            vec![Condition::scopeless()],
+        );
+    }
+}
+
+/// The routes of [`declare_policies`] — keep the two in step.
+pub const DISCOVERY_PATHS: [&str; 4] = [
+    "/remote.php/dav",
+    "/remote.php/dav/",
+    "/remote.php/dav/principals/users/{user}",
+    "/remote.php/dav/principals/users/{user}/",
+];
+
+/// The operations of [`declare_policies`], for upstream's declaration tests,
+/// which must be told about every operation that appears in no spec.
+pub fn non_spec_ops() -> Vec<crate::application::ports::scope_ports::Op> {
+    use crate::application::ports::scope_ports::Op;
+    DISCOVERY_PATHS
+        .iter()
+        .map(|p| Op::Rest("PROPFIND", p))
+        .collect()
+}

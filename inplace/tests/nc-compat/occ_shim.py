@@ -28,6 +28,7 @@ import base64
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 import urllib.error
@@ -193,9 +194,45 @@ class EnoikoOcc:
                 stored = self._login(uid, password)["user"]["full"]["user"].get("username", uid)
             else:
                 raise OccError(f"create {uid} → {status}: {body[:300]!r}")
+        if stored != uid:
+            self._record_nc_uid(uid, stored)
+        if display_name:
+            self._record_display_name(stored, display_name)
         state[uid] = {"password": password, "stored_uid": stored}
         self._save_state(state)
         return stored
+
+    def _record_nc_uid(self, uid: str, username: str):
+        """Keep the uid's case, as the Nextcloud importer does for a migrated
+        account (`inplace.nc_uids`, src/inplace/nc_uid.rs). Enoiko has no API
+        for it: the importer is its only writer, so the shim writes the row
+        through `psql` (`$NC_COMPAT_PSQL`, set by run.sh)."""
+        sql = ("INSERT INTO inplace.nc_uids (user_id, nc_uid) "
+               "SELECT id, :'uid' FROM auth.users WHERE username = :'username' "
+               "ON CONFLICT (user_id) DO UPDATE SET nc_uid = EXCLUDED.nc_uid "
+               "RETURNING user_id;")
+        self._psql(sql, f"uid {uid!r}", uid=uid, username=username)
+
+    def _record_display_name(self, username: str, display_name: str):
+        """The display name, as the importer keeps it (`inplace.nc_profiles`,
+        src/inplace/nc_profile.rs); Enoiko itself has none."""
+        sql = ("INSERT INTO inplace.nc_profiles (user_id, display_name) "
+               "SELECT id, :'display' FROM auth.users WHERE username = :'username' "
+               "ON CONFLICT (user_id) DO UPDATE SET display_name = EXCLUDED.display_name "
+               "RETURNING user_id;")
+        self._psql(sql, f"display name of {username!r}",
+                   display=display_name, username=username)
+
+    def _psql(self, sql: str, what: str, **variables):
+        cmd = os.environ.get("NC_COMPAT_PSQL")
+        if not cmd:
+            raise OccError(f"recording {what} needs NC_COMPAT_PSQL")
+        args = [*shlex.split(cmd), "-v", "ON_ERROR_STOP=1", "-qtA"]
+        for k, v in variables.items():
+            args += ["-v", f"{k}={v}"]
+        r = subprocess.run(args, input=sql, capture_output=True, text=True)
+        if r.returncode != 0 or not r.stdout.strip():
+            raise OccError(f"recording {what} → {r.returncode}: {r.stderr.strip() or 'no such user'}")
 
     def auth_token_add(self, uid, password=None) -> str:
         password = password or self._state().get(uid, {}).get("password")

@@ -201,6 +201,10 @@ jobs:
           # keeps CI and local in lockstep.
           fetch-depth: 0
           fetch-tags: true
+      # inplace seam: the fork carries no release tags of its own, so take
+      # upstream's (inplace/docs/progress/seams.md).
+      - name: Fetch upstream release tags
+        run: git fetch --tags https://github.com/Enoiko/enoiko.git
       # Rust for the AsyncAPI generator. CI builds `--features dev_tools`
       # alone; `just gen-asyncapi-schema` uses `--features dev`, the local
       # set. Same spec either way — `dev` only adds plugins and the test
@@ -304,6 +308,10 @@ jobs:
           # check false-positives.
           fetch-depth: 0
           fetch-tags: true
+      # inplace seam: the fork carries no release tags of its own, so take
+      # upstream's (inplace/docs/progress/seams.md).
+      - name: Fetch upstream release tags
+        run: git fetch --tags https://github.com/Enoiko/enoiko.git
       # Rust toolchain for `cargo run --bin generate-openapi` (writes
       # resources/gen/openapi.json).
       - uses: dtolnay/rust-toolchain@stable
@@ -948,9 +956,16 @@ jobs:
         # which is always 0. The audit would have passed every night with
         # findings in the output and nothing would ever have been reported.
         # Redirect to the file and `cat` it, so the status is cargo's own.
+        #
+        # `--color never` overrides this workflow's `CARGO_TERM_COLOR: always`
+        # for this step alone. That setting is right for the Actions log, which
+        # renders colour, but `audit.out` is pasted verbatim into a GitHub
+        # issue, where the escapes render as literal `^[[0m^[[1m^[[32m` noise —
+        # issue #66 from the first rehearsal is the evidence. It also makes
+        # `gh run view --log` readable for this step.
         run: |
           for attempt in 1 2 3; do
-            if cargo audit --file Cargo.lock > audit.out 2>&1; then
+            if cargo audit --color never --file Cargo.lock > audit.out 2>&1; then
               cat audit.out
               exit 0
             fi
@@ -968,6 +983,18 @@ jobs:
         if: failure() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
         run: |
           {
+            # A dispatch can name any branch, so an issue may come from a
+            # rehearsal rather than from main. Say so AT THE TOP and in the
+            # branch's own name: the alternative is a maintainer treating a
+            # deliberately-unmuted advisory as a live finding on main. A real
+            # nightly finding rewrites this body and the banner disappears
+            # with it, so the marker cannot go stale.
+            if [ "$GITHUB_REF_NAME" != "main" ]; then
+              echo "> [!WARNING]"
+              echo "> **Rehearsal on \`$GITHUB_REF_NAME\`, not a finding on \`main\`.**"
+              echo "> Dispatched by hand to exercise this path. Close it when done."
+              echo
+            fi
             echo "A scheduled \`cargo audit\` found something that was not there"
             echo "when CI last ran on a push. Advisories are published continuously;"
             echo "this job exists to notice them between commits."
@@ -981,11 +1008,47 @@ jobs:
             echo "and note that a stale ignore is a pre-approved exception for a"
             echo "vulnerability that may return."
             echo
-            echo "_Refreshed $(date -u '+%Y-%m-%d %H:%M UTC') by"
+            echo "_Branch \`$GITHUB_REF_NAME\` · refreshed $(date -u '+%Y-%m-%d %H:%M UTC') by"
             echo "[run ${{ github.run_id }}](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})._"
             echo "_This issue is rewritten by each nightly run, so it shows the CURRENT"
             echo "findings rather than the night it first broke._"
           } > audit-issue.md
+      - name: Close the open issue once the audit is clean
+        # The other half of the loop. Without it the robot files issues and
+        # never resolves them: the label fills with advisories that were fixed
+        # weeks ago, and within a few months nobody reads it — the same decay
+        # the duplicate-lock exists to prevent, only slower.
+        #
+        # A pass is ambiguous on purpose and closing is right either way: it
+        # means the advisory was fixed, OR that it was accepted into
+        # `.cargo/audit.toml` with a stated reason. Both are resolutions, and
+        # the second was a deliberate human act.
+        #
+        # ONLY on main. A dispatch can name any branch, and a branch whose
+        # audit happens to pass must never close an issue describing a real
+        # finding on main — the inverse of the rehearsal banner, and the more
+        # damaging direction of the two.
+        #
+        # Comment, then close: a silently closed issue is as confusing as a
+        # silently opened one, and the comment is what makes a reopen informed.
+        if: |
+          success() && github.repository == 'Enoiko/enoiko' &&
+          github.ref_name == 'main' &&
+          (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          num=$(gh issue list --repo "$GITHUB_REPOSITORY" \
+                  --label security-audit --state open --limit 1 \
+                  --json number --jq '.[0].number // empty')
+          if [ -z "$num" ]; then
+            echo "audit clean, no open issue — nothing to close"
+            exit 0
+          fi
+          gh issue comment "$num" --repo "$GITHUB_REPOSITORY" --body \
+            "\`cargo audit\` is clean as of [run ${{ github.run_id }}](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}) on \`main\`, so this is resolved — either the advisory was fixed or it was accepted into \`.cargo/audit.toml\` with a reason. Closing automatically; reopen if that reading is wrong."
+          gh issue close "$num" --repo "$GITHUB_REPOSITORY"
+          echo "::notice::audit clean — closed issue #$num"
       - name: Find an open audit issue
         # The LOCK. Without it the job files a fresh issue every night a
         # finding persists — a week to fix an advisory would leave seven
@@ -1015,7 +1078,17 @@ jobs:
         # Body REPLACED, not commented on: a daily comment is the same pile-up
         # in a different shape. The Actions run history is the record of which
         # nights failed; the issue is the record of what is wrong NOW.
-        if: failure() && steps.existing.outputs.number != ''
+        #
+        # The event and repository conditions are repeated rather than inferred
+        # from `existing` having produced a number. They are redundant TODAY —
+        # `existing` is gated, so a PR leaves the output empty and this cannot
+        # fire. But that makes this step correct only because an upstream step
+        # skips, so widening `existing` later would silently let a PR write to
+        # the tracker. Each step states its own preconditions.
+        if: |
+          failure() && github.repository == 'Enoiko/enoiko' &&
+          (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
+          steps.existing.outputs.number != ''
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -1327,6 +1400,125 @@ jobs:
           path: tests/bundled-binary/server.log
           retention-days: 7
 
+  # Both of these suites existed only in `just pre-pull-request` until now,
+  # which meant they ran when a maintainer remembered to run them. A committed
+  # fixture whose whole purpose is to be exercised on every change guards
+  # nothing if nothing exercises it.
+  #
+  # The `ubuntu-22.04` pin on the backup job exists for Orange-OpenSource's
+  # prebuilt hurl `.deb` and its libxml2 ABI, so it stays — and it is why that
+  # job has to fetch a Postgres 18 client from PGDG: 22.04 ships the 14 client,
+  # and pg_dump refuses to dump a newer server. The upgrade suite needs no hurl
+  # at run time (only `capture.sh` does, and capture is not a CI step) and no
+  # pg_dump either, since `replay.sh` LOADS a dump with `psql`, which has no
+  # such version rule.
+
+  backup-test:
+    name: Backup & restore chain
+    needs: [changes, build]
+    if: ${{ github.event_name == 'pull_request' && needs.changes.outputs.backend == 'true' }}
+    timeout-minutes: 30
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: enoiko-release
+          path: target/release/
+
+      - name: Set execute bit on pre-built binary
+        run: chmod +x target/release/enoiko
+
+      - name: Install Hurl and b3sum
+        env:
+          HURL_MAJOR: "8"
+        run: |
+          HURL_VERSION=$(curl -fsSL -H "Authorization: Bearer ${{ github.token }}" \
+            https://api.github.com/repos/Orange-OpenSource/hurl/releases \
+            | jq -r "map(select(.tag_name | startswith(\"${HURL_MAJOR}.\"))) | first | .tag_name")
+          curl -fLO "https://github.com/Orange-OpenSource/hurl/releases/download/${HURL_VERSION}/hurl_${HURL_VERSION}_amd64.deb"
+          sudo apt-get install -y "./hurl_${HURL_VERSION}_amd64.deb" b3sum
+
+      # `spawn-db.sh` runs postgres:18.2-alpine, and pg_dump REFUSES to dump a
+      # server newer than itself: "server version: 18.2; pg_dump version:
+      # 14.25 — aborting because of server version mismatch". ubuntu-22.04
+      # ships the 14 client and that pin is not removable here (it exists for
+      # hurl's prebuilt `.deb`), so the client comes from PGDG instead.
+      #
+      # On PATH via $GITHUB_PATH rather than by absolute path, because
+      # `BackupService` invokes a BARE `pg_dump` (`Command::new("pg_dump")`).
+      # Prepending the versioned directory also settles which one wins:
+      # Debian's `pg_wrapper` otherwise resolves `pg_dump` through the default
+      # cluster's version, which is not necessarily the newest installed.
+      - name: Install the Postgres 18 client
+        run: |
+          # PGDG is NOT configured on the runner. The `pgdg22.04` in the
+          # pre-installed client's version string says only that IT was built
+          # from PGDG at image-build time — the repo itself is absent, so a
+          # bare install fails with "E: Unable to locate package
+          # postgresql-client-18". `apt.postgresql.org.sh` is Postgres's own
+          # installer; it adds the key and the sources list for this release.
+          # The repo added explicitly rather than through
+          # `apt.postgresql.org.sh`: that script is official but interactive,
+          # and pulls in `postgresql-common` (and its perl dependencies) just
+          # to drop two files. Verified that `jammy-pgdg` publishes
+          # postgresql-client-18 before relying on it.
+          sudo install -d /usr/share/postgresql-common/pgdg
+          sudo curl -fsSL -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc \
+            https://www.postgresql.org/media/keys/ACCC4CF8.asc
+          echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc]" \
+            "https://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" \
+            | sudo tee /etc/apt/sources.list.d/pgdg.list
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client-18
+          echo "/usr/lib/postgresql/18/bin" >> "$GITHUB_PATH"
+          # Fail here, loudly, rather than in the middle of the chain: the
+          # whole point of this step is that pg_dump can dump an 18 server.
+          /usr/lib/postgresql/18/bin/pg_dump --version
+
+      - name: Run the backup suite
+        run: bash tests/backup/run.sh
+        env:
+          BUILD_TARGET: release
+          # Cleared deliberately. The workflow-wide DATABASE_URL names NO port
+          # (`@localhost/oxicloud_test`), and a URL with no port is port 5432 —
+          # the dev pool. Inheriting it had this suite's sibling issuing
+          # CREATE DATABASE against 5432 in CI. Empty makes the harness fall
+          # back to its own 5433 test pool, which `spawn-db.sh` brings up.
+          DATABASE_URL: ""
+
+  upgrade-test:
+    name: Upgrade safety
+    needs: [changes, build]
+    if: ${{ github.event_name == 'pull_request' && needs.changes.outputs.backend == 'true' }}
+    timeout-minutes: 45
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: enoiko-release
+          path: target/release/
+
+      - name: Set execute bit on pre-built binary
+        run: chmod +x target/release/enoiko
+
+      # b3sum for `check-fixtures.sh`, which re-hashes every committed object
+      # against the name it is filed under — the cheap, database-free check
+      # that distinguishes "damaged in git" from "broken by the code".
+      - name: Install b3sum
+        run: sudo apt-get install -y b3sum
+
+      - name: Run the upgrade-safety suite
+        run: bash tests/upgrade/run.sh
+        env:
+          BUILD_TARGET: release
+          # See the backup job: the workflow-wide DATABASE_URL resolves to the
+          # dev pool, and this suite CREATEs and DROPs databases.
+          DATABASE_URL: ""
+
   litmus:
     name: WebDAV RFC 4918 — litmus (59/59)
     needs: build
@@ -1628,6 +1820,8 @@ jobs:
       - plugins
       - api-test
       - bundled-binary-test
+      - backup-test
+      - upgrade-test
       - litmus
       - caldav-test
       - nextcloudcmd-test

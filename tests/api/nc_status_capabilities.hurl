@@ -23,7 +23,8 @@ jsonpath "$.installed"     == true
 jsonpath "$.maintenance"   == false
 jsonpath "$.version"       exists
 jsonpath "$.versionstring" exists
-jsonpath "$.productname"   == "Enoiko"
+# inplace fork: Nextcloud's product name, as the reference reports it.
+jsonpath "$.productname"   == "Nextcloud"
 
 
 # ─────────────────────────────────────────────────────────────

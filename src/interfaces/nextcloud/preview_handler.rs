@@ -199,6 +199,20 @@ pub async fn handle_preview(
             .unwrap();
     }
 
+    // inplace seam: text and Markdown previews, as Nextcloud renders them.
+    if crate::inplace::text_preview::handles(&file.mime_type) {
+        let side = thumb_size.max_dimension();
+        return match crate::inplace::text_preview::respond(&state, &file.id, user.id, side, etag)
+            .await
+        {
+            Some(resp) => resp,
+            None => Response::builder()
+                .status(StatusCode::NOT_FOUND)
+                .body(Body::from("Preview not available"))
+                .unwrap(),
+        };
+    }
+
     // Check if file is an image
     if !state
         .core

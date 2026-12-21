@@ -23,8 +23,12 @@ pub async fn handle_status(State(state): State<Arc<AppState>>) -> Response {
             "needsDbUpgrade": false,
             "version": format!("{}.{}.{}.1", major, minor, patch),
             "versionstring": version_string,
-            "productname": "Enoiko",
-            "edition": ""
+            // inplace seam: the fork reports Nextcloud's product name, as the
+            // reference does (decision nc-productname), and Nextcloud's
+            // `extendedSupport` boolean, which typed clients require.
+            "productname": "Nextcloud",
+            "edition": "",
+            "extendedSupport": false
         });
         bytes::Bytes::from(serde_json::to_vec(&v).expect("status.php body serializes"))
     });

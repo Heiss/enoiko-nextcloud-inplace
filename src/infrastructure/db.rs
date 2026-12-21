@@ -253,9 +253,13 @@ async fn create_pool_with_retries(
 /// Migration files are embedded at compile time via `sqlx::migrate!()`.
 async fn run_migrations(pool: &PgPool) -> Result<()> {
     match sqlx::migrate!().run(pool).await {
-        Ok(()) => Ok(()),
-        Err(e) => Err(DbError(format_error_chain("Migration error", &e))),
+        Ok(()) => {}
+        Err(e) => return Err(DbError(format_error_chain("Migration error", &e))),
     }
+    // inplace seam: the Nextcloud layer's own schema (src/inplace/schema.rs).
+    crate::inplace::schema::ensure(pool)
+        .await
+        .map_err(|e| DbError(format_error_chain("inplace schema error", &e)))
 }
 
 /// Format an error and every wrapped `source()` cause on a single line.

@@ -77,7 +77,11 @@ async fn handle_well_known_carddav() -> Response<Body> {
         .status(StatusCode::MOVED_PERMANENTLY)
         .header(
             header::LOCATION,
-            format!("{}/carddav/", crate::common::config::server_base_path()),
+            // inplace seam: Nextcloud's DAV root (src/inplace/dav/).
+            format!(
+                "{}/remote.php/dav/",
+                crate::common::config::server_base_path()
+            ),
         )
         .body(Body::empty())
         .unwrap()

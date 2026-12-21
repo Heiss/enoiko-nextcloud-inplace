@@ -10,7 +10,6 @@ use axum::{
 use std::sync::Arc;
 
 use crate::common::di::AppState;
-use crate::interfaces::middleware::auth::AuthUser;
 use crate::interfaces::middleware::rate_limit::{RateLimiter, rate_limit_login};
 use crate::interfaces::nextcloud::avatar_handler;
 use crate::interfaces::nextcloud::basic_auth_middleware::basic_auth_middleware;
@@ -43,9 +42,6 @@ pub fn nextcloud_routes_with_state(state: Arc<AppState>) -> Router<Arc<AppState>
         .route("/status.php", get(status_handler::handle_status))
         // NC connectivity check — app expects 204 to confirm server is reachable.
         .route("/index.php/204", get(handle_connectivity_check))
-        // Bare /remote.php/dav — NC clients probe this to confirm WebDAV is available.
-        .route("/remote.php/dav", any(handle_dav_discovery))
-        .route("/remote.php/dav/", any(handle_dav_discovery))
         .route(
             "/index.php/login/v2",
             post(login_v2_handler::handle_login_initiate),
@@ -118,8 +114,15 @@ pub fn nextcloud_routes_with_state(state: Arc<AppState>) -> Router<Arc<AppState>
         // NC clients (and some third-party libraries) still hit v1
         // first; without this route they get a 404 even though the
         // handler exists.
-        .route("/ocs/v1.php/cloud/user", get(ocs_handler::handle_user_info))
-        .route("/ocs/v2.php/cloud/user", get(ocs_handler::handle_user_info))
+        // inplace seam: Nextcloud's full `cloud/user` shape and display name.
+        .route(
+            "/ocs/v1.php/cloud/user",
+            get(crate::inplace::ocs_user::user_info),
+        )
+        .route(
+            "/ocs/v2.php/cloud/user",
+            get(crate::inplace::ocs_user::user_info),
+        )
         .route(
             "/ocs/v1.php/cloud/users/{userid}",
             get(ocs_handler::handle_user_provisioning_v1),
@@ -210,9 +213,19 @@ pub fn nextcloud_routes_with_state(state: Arc<AppState>) -> Router<Arc<AppState>
             "/remote.php/dav/trashbin/{user}",
             any(handle_dav_trashbin_root),
         )
-        .route("/remote.php/webdav/{*subpath}", any(handle_legacy_webdav))
-        .route("/remote.php/webdav/", any(handle_legacy_webdav_root))
-        .route("/remote.php/webdav", any(handle_legacy_webdav_root))
+        // inplace seam: the legacy tree is served in place, not redirected.
+        .route(
+            "/remote.php/webdav/{*subpath}",
+            any(crate::inplace::legacy_webdav::handle),
+        )
+        .route(
+            "/remote.php/webdav/",
+            any(crate::inplace::legacy_webdav::handle_root),
+        )
+        .route(
+            "/remote.php/webdav",
+            any(crate::inplace::legacy_webdav::handle_root),
+        )
         // The policy gate, so the SCOPE axis runs on the NextCloud
         // surface. `/remote.php/webdav`, `/dav/files`, `/trashbin` and
         // `/uploads` resolve to the same `Op::Dav(Files, …)` as native
@@ -237,9 +250,19 @@ pub fn nextcloud_routes_with_state(state: Arc<AppState>) -> Router<Arc<AppState>
             state.clone(),
             crate::interfaces::middleware::policy::policy_gate_layer,
         ))
-        .layer(middleware::from_fn_with_state(state, basic_auth_middleware));
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            basic_auth_middleware,
+        ));
+    let state_for_inplace = state;
 
-    Router::new().merge(public).merge(protected)
+    // inplace seam: `/remote.php/dav/` itself, principals, calendar and
+    // address-book homes (src/inplace/dav/), replacing the bare probe route;
+    // `OC-ETag` mirrored on the protected surface (src/inplace/files.rs).
+    Router::new()
+        .merge(public)
+        .merge(protected.layer(middleware::map_response(crate::inplace::files::oc_etag)))
+        .merge(crate::inplace::dav::routes(state_for_inplace))
 }
 
 // ──────────────── Handler glue ────────────────
@@ -299,41 +322,6 @@ async fn handle_dav_uploads_root(
         .map_err(|e| e.into_response())
 }
 
-/// Legacy /remote.php/webdav/* — redirect to /remote.php/dav/files/{user}/*
-async fn handle_legacy_webdav(
-    Path(subpath): Path<String>,
-    uri: axum::http::Uri,
-    user_ext: AuthUser,
-) -> Response {
-    if let Err(r) = reject_encoded_separators(&uri) {
-        return r;
-    }
-    let location = format!(
-        "{}/remote.php/dav/files/{}/{}",
-        crate::common::config::server_base_path(),
-        user_ext.username,
-        subpath
-    );
-    Response::builder()
-        .status(StatusCode::MOVED_PERMANENTLY)
-        .header("location", location)
-        .body(Body::empty())
-        .unwrap()
-}
-
-async fn handle_legacy_webdav_root(user_ext: AuthUser) -> Response {
-    let location = format!(
-        "{}/remote.php/dav/files/{}/",
-        crate::common::config::server_base_path(),
-        user_ext.username
-    );
-    Response::builder()
-        .status(StatusCode::MOVED_PERMANENTLY)
-        .header("location", location)
-        .body(Body::empty())
-        .unwrap()
-}
-
 async fn handle_dav_trashbin(
     State(state): State<Arc<AppState>>,
     Path((_url_user, subpath)): Path<(String, String)>,
@@ -367,15 +355,6 @@ async fn handle_connectivity_check() -> Response {
 
 /// Bare `/remote.php/dav` — NC clients (especially Android) probe this endpoint
 /// during server discovery to confirm WebDAV is available.
-async fn handle_dav_discovery() -> Response {
-    Response::builder()
-        .status(StatusCode::OK)
-        .header("DAV", "1, 3")
-        .header("Allow", "OPTIONS, GET, HEAD, PROPFIND")
-        .body(Body::empty())
-        .unwrap()
-}
-
 /// Catch-all 404 for any `/ocs/*` or `/remote.php/*` path the NC
 /// router doesn't recognize. Exists purely to anchor the access-log
 /// target — see the comment on the routes above for the operator

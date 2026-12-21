@@ -730,6 +730,10 @@ fn write_multistatus_start<W: std::io::Write>(xml: &mut Writer<W>) -> Result<(),
     ms.push_attribute(("xmlns:d", "DAV:"));
     ms.push_attribute(("xmlns:oc", "http://owncloud.org/ns"));
     ms.push_attribute(("xmlns:nc", "http://nextcloud.org/ns"));
+    // inplace seam: the shared file-response writer emits
+    // `ocs:share-permissions`; without this declaration the REPORT body is
+    // not well-formed XML and Android's favourites view fails to parse it.
+    ms.push_attribute(("xmlns:ocs", "http://open-collaboration-services.org/ns"));
     xml.write_event(Event::Start(ms))
         .map_err(|e| AppError::internal_error(format!("XML write error: {}", e)))?;
     Ok(())

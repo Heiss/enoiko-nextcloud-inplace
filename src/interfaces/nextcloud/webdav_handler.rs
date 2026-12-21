@@ -281,6 +281,8 @@ pub async fn handle_nc_webdav(
         "MKCOL" => handle_mkcol(state, &session, &subpath).await,
         "DELETE" => handle_delete(state, &session, &subpath).await,
         "MOVE" => handle_move(state, req, &session, &subpath).await,
+        // inplace seam: COPY forwarded to the native /webdav/ implementation.
+        "COPY" => crate::inplace::files::handle_copy(state, req, &session, &subpath).await,
         "HEAD" => handle_head(state, &session, &subpath).await,
         "PROPPATCH" => handle_proppatch(state, req, &session, &subpath).await,
         "REPORT" | "SEARCH" => {
@@ -2211,10 +2213,17 @@ pub fn write_folder_response<W: std::io::Write>(
         }
     }
     write_text_element(xml, "oc:owner-id", owner)?;
-    write_text_element(xml, "oc:owner-display-name", owner)?;
+    // inplace seam: the account's Nextcloud display name.
+    write_text_element(
+        xml,
+        "oc:owner-display-name",
+        &crate::inplace::nc_profile::display_name_for(owner),
+    )?;
     write_text_element(xml, "nc:has-preview", "false")?;
     write_text_element(xml, "nc:is-encrypted", "0")?;
     write_text_element(xml, "nc:mount-type", "")?;
+    // inplace seam: the Nextcloud props upstream leaves out.
+    crate::inplace::props::write_folder_extras(xml)?;
 
     let is_fav = if favorite_ids.contains(&folder.id) {
         "1"
@@ -2317,7 +2326,12 @@ pub fn write_file_response<W: std::io::Write>(
         )?;
     }
     write_text_element(xml, "oc:owner-id", owner)?;
-    write_text_element(xml, "oc:owner-display-name", owner)?;
+    // inplace seam: the account's Nextcloud display name.
+    write_text_element(
+        xml,
+        "oc:owner-display-name",
+        &crate::inplace::nc_profile::display_name_for(owner),
+    )?;
 
     let is_fav = if favorite_ids.contains(&file.id) {
         "1"
@@ -2333,7 +2347,7 @@ pub fn write_file_response<W: std::io::Write>(
     let has_preview = matches!(
         &*file.mime_type,
         "image/jpeg" | "image/jpg" | "image/png" | "image/gif" | "image/webp"
-    );
+    ) || crate::inplace::text_preview::handles(&file.mime_type); // inplace seam
     write_text_element(
         xml,
         "nc:has-preview",
@@ -2342,6 +2356,8 @@ pub fn write_file_response<W: std::io::Write>(
 
     write_text_element(xml, "nc:is-encrypted", "0")?;
     write_text_element(xml, "nc:mount-type", "")?;
+    // inplace seam: the Nextcloud props upstream leaves out.
+    crate::inplace::props::write_file_extras(xml)?;
     // nc:creation_time + nc:upload_time are NC-compat integer Unix
     // seconds (the NC desktop/mobile clients deserialize these as
     // numbers, not RFC 3339). Convert from the DTO's `DateTime<Utc>`.

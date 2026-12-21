@@ -169,7 +169,8 @@ impl<S: Send + Sync> FromRequestParts<S> for SharedNcSession {
             .ok_or_else(|| StatusCode::UNAUTHORIZED.into_response())?;
 
         if let Some(url_user) = extract_url_user(parts.uri.path())
-            && url_user.as_ref() != session.raw_username.as_str()
+            // inplace seam: raw_username keeps the uid's case now.
+            && !crate::inplace::nc_uid::url_user_matches(&url_user, &session.raw_username)
         {
             return Err(StatusCode::FORBIDDEN.into_response());
         }

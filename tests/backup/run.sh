@@ -16,10 +16,23 @@
 # which is why they run first: a broken guard or a damaged committed bundle
 # should be named as such, not discovered later as a restore regression.
 #
-# The rest each provision their own (`spawn-db.sh` does `down -v` first), so
-# they are independent and the order among them is for reading rather than
-# correctness. Those WIPE the test database on 5433 — nothing else may be using
-# it while they run.
+# The rest each provision their own, so they are independent and the order
+# among them is for reading rather than correctness. Two different ways,
+# because they want different things:
+#
+#   chain, chain-zip  seed their own data, so `spawn-db.sh` unconditionally —
+#                     `down -v` first. These WIPE the test database on 5433,
+#                     and nothing else may be using it while they run.
+#   playbook1         restores a committed bundle into a fresh database and
+#                     seeds nothing, so `srv_ensure_db` provisions only when
+#                     nothing is listening — it must not wipe a green database
+#                     someone kept with BACKUP_KEEP_GREEN=1.
+#
+# The independence claim was false for `playbook1` until `srv_ensure_db`
+# existed: it guarded its URL and assumed a server was already up, which held
+# only because this list puts `chain` first. `run.sh playbook1` alone — the
+# invocation the usage below advertises — died with a pool timeout on a clean
+# machine.
 # =============================================================
 set -uo pipefail
 
@@ -40,6 +53,56 @@ for s in "${SELECTED[@]}"; do
       ;;
   esac
 done
+
+# ── Dependency preflight ───────────────────────────────────────────────
+#
+# Named here, before anything runs, in the style `tests/webdav/run-litmus.sh`
+# uses for litmus and jq: a missing TOOL is the environment's problem and the
+# suite should say so in one line, not discover it in the middle of a chain.
+#
+# `backup create` shells out to pg_dump, so without a client this suite cannot
+# work at all — and the way it used to fail was "backup failed: Internal
+# Error: pg_dump exited with exit status: 1", fourteen minutes in, after
+# seeding a database and booting a server.
+#
+# Only PRESENCE is checked here. Whether the client is new enough is a
+# question about the SERVER, which is not running yet — `srv_guard_pg_dump`
+# answers that one once there is something to compare against.
+#
+# Scenarios that need no database need no client either, so this is skipped
+# when only those were asked for: `run.sh guard` must keep working on a
+# machine with nothing installed, which is most of the point of having it.
+needs_pg_dump=no
+for s in "${SELECTED[@]}"; do
+  case "$s" in
+    guard | fixtures) ;;
+    *) needs_pg_dump=yes ;;
+  esac
+done
+
+if [ "$needs_pg_dump" = yes ] && ! command -v pg_dump >/dev/null 2>&1; then
+  cat >&2 <<'EOF'
+[backup] pg_dump not found — this suite cannot run without it.
+
+  `enoiko backup create` invokes pg_dump directly, so the client is a hard
+  requirement rather than a convenience.
+
+  Install one at least as new as the test container's server
+  (tests/common/docker-compose.test.yml pins postgres:18.2):
+
+      Debian/Ubuntu   sudo apt install postgresql-client-18
+                      (on 22.04 that needs the PGDG repo — 22.04's own
+                       newest is 14, which cannot dump an 18 server)
+      macOS           brew install postgresql@18
+
+  Then make sure it is FIRST on PATH: the backup CLI calls a bare `pg_dump`,
+  and Debian's pg_wrapper resolves that through the default cluster's
+  version, not the newest installed.
+
+  Scenarios that need no database still work: tests/backup/run.sh guard fixtures
+EOF
+  exit 2
+fi
 
 run_scenario() {
   case "$1" in
