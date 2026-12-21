@@ -1,6 +1,7 @@
 # Update Log
 
 ## 2026-12-21
+* **Creation**: Decision [Calendar objects keep the VCALENDAR header their client sent](decisions/nc-calendar-headers.md); `caldav.event-roundtrip` matches, pinned by `test_calendar_header.py`.
 * **Creation**: Decision [Fork releases are tagged v<upstream>-nc.<n>](decisions/release-tags.md), approved by the person.
 * **Creation**: Decision [The OCS share API is a front over upstream's share links](decisions/nc-share-api.md): public links over `ShareService` (`src/inplace/shares.rs`); `sharing.list` matches, pinned by `test_shares.py`. `sharing.public-link` waits on whether app passwords may write shares.
 * **Creation**: Decision [App passwords reach the caller's own notifications](decisions/nc-notifications-for-app-passwords.md), chosen by the person: the OCS notifications endpoints are scopeless; `notifications.list` matches, pinned by `test_notifications.py`. Baseline 38 of 48.

@@ -18,10 +18,6 @@ item = 5
 reason = "/remote.php/dav/versions/ not implemented"
 item = 6
 
-["caldav.event-roundtrip"]
-reason = "calendar-data comes back with Enoiko's PRODID: upstream stores the components, not the VCALENDAR wrapper the client sent"
-item = 2
-
 ["sharing.public-link"]
 reason = "creating a link needs sharing:rw, which app passwords do not carry (decision pending)"
 item = 5

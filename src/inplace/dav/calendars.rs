@@ -148,8 +148,89 @@ pub async fn handle(State(state): State<Arc<AppState>>, req: Request) -> Respons
         return super::multistatus_response(xml::multistatus(&[resp]));
     }
     let rest = object.join("/");
-    delegate::forward(&state, Upstream::Cal, req, id, &rest, &href).await
+    forward_keeping_headers(&state, pool, req, id, rest, &href).await
 }
+
+/// Forward to upstream, keeping the client's `VCALENDAR` header lines
+/// (`super::vcal_header`): captured on `PUT`, dropped on `DELETE` and
+/// `MOVE`, put back in `GET` bodies and in multistatus `calendar-data`.
+async fn forward_keeping_headers(
+    state: &Arc<AppState>,
+    pool: &sqlx::PgPool,
+    req: Request,
+    id: Uuid,
+    rest: String,
+    href: &str,
+) -> Response {
+    use super::vcal_header;
+    let method = req.method().as_str().to_owned();
+    let object = (!rest.is_empty() && !rest.contains('/')).then(|| rest.clone());
+    match (method.as_str(), &object) {
+        ("PUT", Some(name)) => {
+            let (parts, body) = req.into_parts();
+            let Ok(bytes) = axum::body::to_bytes(body, MAX_OBJECT).await else {
+                return super::status(StatusCode::PAYLOAD_TOO_LARGE);
+            };
+            let header = vcal_header::capture(&bytes);
+            let req = Request::from_parts(parts, axum::body::Body::from(bytes));
+            let resp = delegate::forward(state, Upstream::Cal, req, id, &rest, href).await;
+            if resp.status().is_success() {
+                vcal_header::store(pool, id, name, header.as_deref()).await;
+            }
+            resp
+        }
+        ("DELETE" | "MOVE", Some(name)) => {
+            let resp = delegate::forward(state, Upstream::Cal, req, id, &rest, href).await;
+            if resp.status().is_success() {
+                let _ = vcal_header::forget(pool, id, name).await;
+            }
+            resp
+        }
+        ("GET", Some(name)) => {
+            let resp = delegate::forward(state, Upstream::Cal, req, id, &rest, href).await;
+            if !resp.status().is_success() {
+                return resp;
+            }
+            let headers = vcal_header::load(pool, id, std::slice::from_ref(name)).await;
+            let Some(header) = headers.get(name) else {
+                return resp;
+            };
+            let (mut parts, body) = resp.into_parts();
+            let Ok(bytes) = axum::body::to_bytes(body, MAX_OBJECT).await else {
+                return super::status(StatusCode::INTERNAL_SERVER_ERROR);
+            };
+            let text = String::from_utf8_lossy(&bytes);
+            let out = vcal_header::restore_body(&text, header)
+                .map_or_else(|| bytes.to_vec(), String::into_bytes);
+            parts.headers.remove(axum::http::header::CONTENT_LENGTH);
+            Response::from_parts(parts, axum::body::Body::from(out))
+        }
+        ("REPORT" | "PROPFIND", _) => {
+            let resp = delegate::forward(state, Upstream::Cal, req, id, &rest, href).await;
+            // Two passes over one buffered body: find the names, load their
+            // headers (one query), then rewrite.
+            let (mut parts, body) = resp.into_parts();
+            let Ok(bytes) = axum::body::to_bytes(body, delegate::MAX_REWRITE_BODY).await else {
+                return super::status(StatusCode::INTERNAL_SERVER_ERROR);
+            };
+            let text = String::from_utf8_lossy(&bytes).into_owned();
+            if !text.contains(vcal_header::UPSTREAM_HEADER) {
+                return Response::from_parts(parts, axum::body::Body::from(bytes));
+            }
+            let wanted = vcal_header::names_in(&text, href);
+            let headers = vcal_header::load(pool, id, &wanted).await;
+            let out = vcal_header::restore_multistatus(&text, &headers, |h| {
+                vcal_header::object_name(h, href)
+            });
+            parts.headers.remove(axum::http::header::CONTENT_LENGTH);
+            Response::from_parts(parts, axum::body::Body::from(out))
+        }
+        _ => delegate::forward(state, Upstream::Cal, req, id, &rest, href).await,
+    }
+}
+
+/// Largest calendar object a client PUTs or GETs through the front.
+const MAX_OBJECT: usize = 64 * 1024 * 1024;
 
 struct Calendars {
     list: Vec<AccessibleCalendar>,
