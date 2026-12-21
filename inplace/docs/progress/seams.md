@@ -32,4 +32,5 @@ explains why seams are kept this small.
 | `tests/api/nc_status_capabilities.hurl` | asserts `productname == "Nextcloud"` | keep upstream's side, change the one assertion |
 | `Cargo.toml`, `Cargo.lock` | `font8x8` dependency (text previews) | take upstream's side, re-run `cargo add font8x8@0.3.1` |
 | `src/interfaces/nextcloud/report_handler.rs` | `write_multistatus_start` declares `xmlns:ocs` | keep upstream's side, re-add the one attribute |
+| `.github/workflows/ci.yml` | after the two `fetch-tags: true` checkouts (spec drift jobs), a step fetches upstream's release tags, because the fork has none and `git describe` feeds the spec's version | keep upstream's side, re-add the step after each such checkout |
 | `.github/workflows/inplace-nc-compat.yml` | new file, the layer's CI | never conflicts (upstream does not have it) |

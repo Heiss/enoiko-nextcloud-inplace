@@ -201,6 +201,10 @@ jobs:
           # keeps CI and local in lockstep.
           fetch-depth: 0
           fetch-tags: true
+      # inplace seam: the fork carries no release tags of its own, so take
+      # upstream's (inplace/docs/progress/seams.md).
+      - name: Fetch upstream release tags
+        run: git fetch --tags https://github.com/Enoiko/enoiko.git
       # Rust for the AsyncAPI generator. CI builds `--features dev_tools`
       # alone; `just gen-asyncapi-schema` uses `--features dev`, the local
       # set. Same spec either way — `dev` only adds plugins and the test
@@ -304,6 +308,10 @@ jobs:
           # check false-positives.
           fetch-depth: 0
           fetch-tags: true
+      # inplace seam: the fork carries no release tags of its own, so take
+      # upstream's (inplace/docs/progress/seams.md).
+      - name: Fetch upstream release tags
+        run: git fetch --tags https://github.com/Enoiko/enoiko.git
       # Rust toolchain for `cargo run --bin generate-openapi` (writes
       # resources/gen/openapi.json).
       - uses: dtolnay/rust-toolchain@stable
