@@ -1,0 +1,8 @@
+//! The Nextcloud in-place layer's Rust code.
+//!
+//! Everything this fork adds on top of upstream Enoiko lives under this
+//! module, so an upstream merge never conflicts with it. Upstream files
+//! reach it only through the seams registered in
+//! `inplace/docs/progress/seams.md`.
+
+pub mod nc_uid;

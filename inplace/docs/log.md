@@ -1,6 +1,7 @@
 # Update Log
 
 ## 2026-12-21
+* **Creation**: Roadmap item 1 done: Decision [Nextcloud uids keep their case](decisions/case-preserving-nc-uid.md); `Alice` now comes back as `Alice` in OCS and hrefs (`src/inplace/nc_uid.rs`, three new code seams, one layer migration). The remaining `Alice`-only differences are display names (item 5).
 * **Creation**: Decision [This is a fork](decisions/why-a-fork.md) records why the layer is not merged back upstream; the top-level `README.md` gets a two-line fork notice as a new seam.
 
 ## 2026-12-20

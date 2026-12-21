@@ -19,8 +19,8 @@ reason = "most app capability blocks missing (activity, notes, files_sharing det
 item = 5
 
 ["core.user"]
-reason = "OCS user lacks most profile keys; Alice: id and display-name come back as 'alice'"
-item = 1
+reason = "OCS user lacks most profile keys; Alice: display-name is the uid, not the display name"
+item = 5
 
 ["core.well-known-caldav"]
 reason = "redirects to /caldav/ instead of /remote.php/dav/"
@@ -31,7 +31,7 @@ reason = "redirects to /carddav/ instead of /remote.php/dav/"
 item = 2
 
 ["files.propfind-root"]
-reason = "nc:is-mount-root, nc:lock, oc:data-fingerprint not answered; Alice: href and owner are 'alice'"
+reason = "nc:is-mount-root, nc:lock, oc:data-fingerprint not answered"
 item = 5
 
 ["files.propfind-legacy-webdav"]
@@ -39,7 +39,7 @@ reason = "/remote.php/webdav/ answers 301 instead of serving the tree"
 item = 5
 
 ["files.put-propfind"]
-reason = "nc:is-mount-root, nc:lock, oc:data-fingerprint, oc:downloadURL missing; nc:has-preview false for text; Alice: hrefs 'alice'"
+reason = "nc:is-mount-root, nc:lock, oc:data-fingerprint, oc:downloadURL missing; nc:has-preview false for text; Alice: owner-display-name is the uid"
 item = 5
 
 ["files.move-copy"]
@@ -51,7 +51,7 @@ reason = "REPORT oc:filter-files returns invalid XML (ocs: prefix used without x
 item = 5
 
 ["files.trashbin"]
-reason = "trash items are `<uuid>` instead of `<name>.d<timestamp>`; getcontentlength 0; Alice: hrefs 'alice'"
+reason = "trash items are `<uuid>` instead of `<name>.d<timestamp>`; getcontentlength 0"
 item = 6
 
 ["files.versions"]
@@ -59,8 +59,8 @@ reason = "/remote.php/dav/versions/ not implemented"
 item = 6
 
 ["files.chunked-v2"]
-reason = "assembled file lacks the same NC props as a plain PUT; Alice: final MOVE answers 400"
-item = 1
+reason = "assembled file lacks the same NC props as a plain PUT"
+item = 5
 
 ["dav.principal-discovery"]
 reason = "/remote.php/dav/ does not answer PROPFIND for current-user-principal; principals not served there"

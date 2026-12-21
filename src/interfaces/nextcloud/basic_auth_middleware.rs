@@ -424,6 +424,15 @@ pub async fn basic_auth_middleware(
             if let Some(c) = &chroot {
                 tracing::Span::current().record("chroot_id", tracing::field::display(&c.id));
             }
+            // inplace seam: echo the uid as Nextcloud spelled it (`Alice`),
+            // not the lowercased login (src/inplace/nc_uid.rs).
+            let nc_uid = crate::inplace::nc_uid::resolve(
+                state.db_pool.as_deref(),
+                current_user.id,
+                &current_user.username,
+            )
+            .await;
+            let raw_username = crate::inplace::nc_uid::with_marker(&nc_uid, drive_marker);
             request.extensions_mut().insert(Arc::clone(&current_user));
             request.extensions_mut().insert(Arc::new(
                 crate::interfaces::nextcloud::session::NcSession {

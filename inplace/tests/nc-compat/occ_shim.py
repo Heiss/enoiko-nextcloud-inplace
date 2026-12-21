@@ -28,6 +28,7 @@ import base64
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 import urllib.error
@@ -193,9 +194,29 @@ class EnoikoOcc:
                 stored = self._login(uid, password)["user"]["full"]["user"].get("username", uid)
             else:
                 raise OccError(f"create {uid} → {status}: {body[:300]!r}")
+        if stored != uid:
+            self._record_nc_uid(uid, stored)
         state[uid] = {"password": password, "stored_uid": stored}
         self._save_state(state)
         return stored
+
+    def _record_nc_uid(self, uid: str, username: str):
+        """Keep the uid's case, as the Nextcloud importer does for a migrated
+        account (`inplace.nc_uids`, src/inplace/nc_uid.rs). Enoiko has no API
+        for it: the importer is its only writer, so the shim writes the row
+        through `psql` (`$NC_COMPAT_PSQL`, set by run.sh)."""
+        cmd = os.environ.get("NC_COMPAT_PSQL")
+        if not cmd:
+            raise OccError(f"{uid!r} was stored as {username!r}; set NC_COMPAT_PSQL to record its uid")
+        sql = ("INSERT INTO inplace.nc_uids (user_id, nc_uid) "
+               "SELECT id, :'uid' FROM auth.users WHERE username = :'username' "
+               "ON CONFLICT (user_id) DO UPDATE SET nc_uid = EXCLUDED.nc_uid "
+               "RETURNING user_id;")
+        r = subprocess.run([*shlex.split(cmd), "-v", "ON_ERROR_STOP=1", "-qtA",
+                            "-v", f"uid={uid}", "-v", f"username={username}"],
+                           input=sql, capture_output=True, text=True)
+        if r.returncode != 0 or not r.stdout.strip():
+            raise OccError(f"recording uid {uid!r} → {r.returncode}: {r.stderr.strip() or 'no such user'}")
 
     def auth_token_add(self, uid, password=None) -> str:
         password = password or self._state().get(uid, {}).get("password")

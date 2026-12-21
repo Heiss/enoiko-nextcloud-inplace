@@ -17,4 +17,8 @@ explains why seams are kept this small.
 | `README.md` | two-line fork notice above the logo, linking `inplace/` | keep upstream's side, re-add the notice at the top |
 | `justfile` | `mod? inplace` after the `default` recipe | keep upstream's side, re-add the one line |
 | `CLAUDE.md` | `@inplace/AGENTS.md` include for agents | keep upstream's side, re-add the one line |
+| `src/lib.rs` | `pub mod inplace;` after `pub mod cli;` — the Rust layer under `src/inplace/` | keep upstream's side, re-add the one line |
+| `src/interfaces/nextcloud/basic_auth_middleware.rs` | `raw_username` is rebuilt from `inplace::nc_uid::resolve` (case-preserving uid) right before `NcSession` is built | keep upstream's side, re-insert the two statements before the `NcSession` insert |
+| `src/interfaces/nextcloud/session.rs` | URL `{user}` check uses `inplace::nc_uid::url_user_matches` (case-insensitive) | keep upstream's side, swap the comparison again |
+| `migrations/20261221120000_inplace_nc_uids.sql` | new file: `inplace.nc_uids` (uid with its case, per migrated account) | never conflicts (new file); a later layer migration must postdate upstream's newest |
 | `.github/workflows/inplace-nc-compat.yml` | new file, the layer's CI | never conflicts (upstream does not have it) |

@@ -14,6 +14,9 @@ pub mod interfaces;
 // docs/plan/bundled-binary.md § Deliverable 1b.
 pub mod cli;
 
+// Nextcloud in-place layer (fork seam, inplace/docs/progress/seams.md).
+pub mod inplace;
+
 // Test-only helpers for #[cfg(feature = "integration_tests")] modules across the
 // crate (shared pool URL guard + pre-suite cleanup OnceCell).
 #[cfg(feature = "integration_tests")]
