@@ -18,3 +18,4 @@
 * [The Notes API serves notes as plain files](nc-notes-api.md) - Notes API v1; a note is a file in Notes/, its id the file id; writes through the Nextcloud WebDAV handler.
 * [App passwords reach the caller's own notifications](nc-notifications-for-app-passwords.md) - OCS notifications and push are scopeless, as in Nextcloud; the app-password ceiling is unchanged. Chosen by the person.
 * [The OCS share API is a front over upstream's share links](nc-share-api.md) - files_sharing shares in Nextcloud's shape over ShareService; public links first; label/note/hide-download in a layer table.
+* [Fork releases are tagged v<upstream>-nc.<n>](release-tags.md) - e.g. v0.11.0-nc.1, created on main as a GitHub release; approved by the person.
