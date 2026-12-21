@@ -52,7 +52,10 @@ until curl -sf http://127.0.0.1:18086/ready >/dev/null 2>&1; do
 done
 ok "boots, migrates the database and reports ready"
 
-pid_uid="$(docker top "$APP" -o uid | tail -n +2 | head -1 | tr -d ' ')"
+# Read the uid from the host's /proc: `docker top -o uid` needs a pid
+# column, and the image has no `id` to ask from inside.
+pid="$(docker inspect -f '{{ .State.Pid }}' "$APP")"
+pid_uid="$(awk '/^Uid:/ { print $2 }' "/proc/$pid/status")"
 [ "$pid_uid" = "1001" ] || fail "server process runs as uid '$pid_uid', expected 1001"
 ok "server process is unprivileged"
 
