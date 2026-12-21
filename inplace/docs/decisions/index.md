@@ -6,3 +6,5 @@
 * [Nextcloud 35.0.4 is the specification](nextcloud-35-is-the-spec.md) - What "drop-in" means and which instance settles a disagreement.
 * [Compatibility is tested by comparison with Nextcloud](compat-test-strategy.md) - Differential golden answers, litmus against the reference, Behat and real clients later.
 * [Decisions and progress are written in OKF v0.3](okf-for-decisions-and-progress.md) - Conventions this bundle follows.
+* [The layer ships a FROM scratch runtime image](scratch-runtime-image.md) - Why the container runs on an empty base, what it carries instead of an OS, and what it gives up.
+* [The Nextcloud importer is a subcommand of the enoiko binary](importer-is-an-enoiko-subcommand.md) - The import runs as `enoiko nextcloud …` CLI calls, not as a separate script.
