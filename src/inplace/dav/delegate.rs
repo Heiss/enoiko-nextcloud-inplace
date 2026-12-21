@@ -123,6 +123,18 @@ pub async fn forward(
     )
     .await;
 
+    let from = format!(
+        "{}/{}/{}/",
+        crate::common::config::server_base_path(),
+        which.prefix(),
+        collection
+    );
+    map_xml_body(response, |xml| rewrite(xml, &from, nc_collection_href)).await
+}
+
+/// Apply `f` to an XML response body (buffered up to [`MAX_REWRITE_BODY`]),
+/// fixing `Content-Length`; any other response passes through unchanged.
+pub async fn map_xml_body(response: Response, f: impl FnOnce(&str) -> String) -> Response {
     let is_xml = response
         .headers()
         .get(header::CONTENT_TYPE)
@@ -135,13 +147,7 @@ pub async fn forward(
     let Ok(bytes) = axum::body::to_bytes(body, MAX_REWRITE_BODY).await else {
         return axum::http::StatusCode::INTERNAL_SERVER_ERROR.into_response();
     };
-    let from = format!(
-        "{}/{}/{}/",
-        crate::common::config::server_base_path(),
-        which.prefix(),
-        collection
-    );
-    let rewritten = rewrite(&String::from_utf8_lossy(&bytes), &from, nc_collection_href);
+    let rewritten = f(&String::from_utf8_lossy(&bytes));
     parts.headers.remove(header::CONTENT_LENGTH);
     if let Ok(v) = HeaderValue::from_str(&rewritten.len().to_string()) {
         parts.headers.insert(header::CONTENT_LENGTH, v);

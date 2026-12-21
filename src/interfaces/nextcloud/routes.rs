@@ -10,7 +10,6 @@ use axum::{
 use std::sync::Arc;
 
 use crate::common::di::AppState;
-use crate::interfaces::middleware::auth::AuthUser;
 use crate::interfaces::middleware::rate_limit::{RateLimiter, rate_limit_login};
 use crate::interfaces::nextcloud::avatar_handler;
 use crate::interfaces::nextcloud::basic_auth_middleware::basic_auth_middleware;
@@ -207,9 +206,19 @@ pub fn nextcloud_routes_with_state(state: Arc<AppState>) -> Router<Arc<AppState>
             "/remote.php/dav/trashbin/{user}",
             any(handle_dav_trashbin_root),
         )
-        .route("/remote.php/webdav/{*subpath}", any(handle_legacy_webdav))
-        .route("/remote.php/webdav/", any(handle_legacy_webdav_root))
-        .route("/remote.php/webdav", any(handle_legacy_webdav_root))
+        // inplace seam: the legacy tree is served in place, not redirected.
+        .route(
+            "/remote.php/webdav/{*subpath}",
+            any(crate::inplace::legacy_webdav::handle),
+        )
+        .route(
+            "/remote.php/webdav/",
+            any(crate::inplace::legacy_webdav::handle_root),
+        )
+        .route(
+            "/remote.php/webdav",
+            any(crate::inplace::legacy_webdav::handle_root),
+        )
         // The policy gate, so the SCOPE axis runs on the NextCloud
         // surface. `/remote.php/webdav`, `/dav/files`, `/trashbin` and
         // `/uploads` resolve to the same `Op::Dav(Files, …)` as native
@@ -304,41 +313,6 @@ async fn handle_dav_uploads_root(
     uploads_handler::handle_nc_uploads(state, req, session, upload_id, String::new())
         .await
         .map_err(|e| e.into_response())
-}
-
-/// Legacy /remote.php/webdav/* — redirect to /remote.php/dav/files/{user}/*
-async fn handle_legacy_webdav(
-    Path(subpath): Path<String>,
-    uri: axum::http::Uri,
-    user_ext: AuthUser,
-) -> Response {
-    if let Err(r) = reject_encoded_separators(&uri) {
-        return r;
-    }
-    let location = format!(
-        "{}/remote.php/dav/files/{}/{}",
-        crate::common::config::server_base_path(),
-        user_ext.username,
-        subpath
-    );
-    Response::builder()
-        .status(StatusCode::MOVED_PERMANENTLY)
-        .header("location", location)
-        .body(Body::empty())
-        .unwrap()
-}
-
-async fn handle_legacy_webdav_root(user_ext: AuthUser) -> Response {
-    let location = format!(
-        "{}/remote.php/dav/files/{}/",
-        crate::common::config::server_base_path(),
-        user_ext.username
-    );
-    Response::builder()
-        .status(StatusCode::MOVED_PERMANENTLY)
-        .header("location", location)
-        .body(Body::empty())
-        .unwrap()
 }
 
 async fn handle_dav_trashbin(

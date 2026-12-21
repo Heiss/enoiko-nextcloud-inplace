@@ -22,10 +22,6 @@ item = 5
 reason = "OCS user lacks most profile keys; Alice: display-name is the uid, not the display name"
 item = 5
 
-["files.propfind-legacy-webdav"]
-reason = "/remote.php/webdav/ answers 301 instead of serving the tree"
-item = 5
-
 ["files.put-propfind"]
 accounts = ["Alice"]
 reason = "oc:owner-display-name is the uid, not the display name"

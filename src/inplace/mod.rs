@@ -7,6 +7,7 @@
 
 pub mod dav;
 pub mod files;
+pub mod legacy_webdav;
 pub mod nc_uid;
 pub mod props;
 pub mod schema;
