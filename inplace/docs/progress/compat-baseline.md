@@ -4,7 +4,7 @@ title: Compatibility baseline
 description: Which Nextcloud 35.0.4 behaviours Enoiko matches today, per scenario and account. Generated from known_gaps.toml.
 tags: [compatibility, testing]
 status: stable
-generated: { by: "process:nc-compat-report", at: "2026-12-21T03:03:40Z" }
+generated: { by: "process:nc-compat-report", at: "2026-12-21T03:06:36Z" }
 sources:
   - id: gaps
     resource: ../../tests/nc-compat/known_gaps.toml
@@ -25,7 +25,7 @@ pins it). Work items are on the [roadmap](roadmap.md).
 
 | Scenario | What a client does | bob | Alice | Gap |
 |---|---|---|---|---|
-| `core.status` | status.php as probed by every client | gap | gap | productname is Enoiko, extendedSupport is null instead of false (item 5) |
+| `core.status` | status.php as probed by every client | gap | gap | productname is Enoiko (open question: report Nextcloud?) (item 5) |
 | `core.capabilities` | OCS capabilities (feature detection in all apps) | gap | gap | most app capability blocks missing (activity, notes, files_sharing details, password_policy, ...) (item 5) |
 | `core.user` | OCS current user — the uid clients build DAV paths from | ✓ | ✓ |  |
 | `core.login-flow-v2` | Login flow v2 start (desktop + Android account setup) | ✓ | ✓ |  |

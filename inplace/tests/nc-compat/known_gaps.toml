@@ -11,7 +11,7 @@
 # Recorded 2026-12-20 against upstream Enoiko 9f321bb.
 
 ["core.status"]
-reason = "productname is Enoiko, extendedSupport is null instead of false"
+reason = "productname is Enoiko (open question: report Nextcloud?)"
 item = 5
 
 ["core.capabilities"]

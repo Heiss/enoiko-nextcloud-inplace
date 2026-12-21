@@ -1,6 +1,7 @@
 # Update Log
 
 ## 2026-12-21
+* **Update**: `status.php` answers `extendedSupport: false` (one-line seam, pinned by `test_status.py`); `core.status` differs only in `productname`, left to the person to decide.
 * **Creation**: Decision [Nextcloud display names live in a layer table](decisions/nc-display-names.md): display names in OCS, principal and file owner, and `cloud/user` in Nextcloud's full shape; `core.user`, `dav.principal-discovery` (Alice) and `files.put-propfind` (Alice) match, pinned by `test_display_name.py`.
 * **Creation**: Decision [Trash items carry Nextcloud's names](decisions/nc-trash-names.md): `<name>.d<ts>` hrefs (UUID kept on a collision and always accepted) and real sizes; `files.trashbin` matches, pinned by `test_trash_names.py`.
 * **Update**: `/remote.php/webdav/` serves the tree in place (hrefs and `Destination` mapped, `src/inplace/legacy_webdav.rs`) instead of a 301 that WebDAV clients do not follow; `files.propfind-legacy-webdav` matches, pinned by `test_legacy_webdav.py`.

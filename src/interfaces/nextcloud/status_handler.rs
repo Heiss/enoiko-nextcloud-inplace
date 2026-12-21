@@ -24,7 +24,10 @@ pub async fn handle_status(State(state): State<Arc<AppState>>) -> Response {
             "version": format!("{}.{}.{}.1", major, minor, patch),
             "versionstring": version_string,
             "productname": "Enoiko",
-            "edition": ""
+            "edition": "",
+            // inplace seam: Nextcloud answers this boolean; clients that
+            // deserialise status.php into a typed model reject a missing key.
+            "extendedSupport": false
         });
         bytes::Bytes::from(serde_json::to_vec(&v).expect("status.php body serializes"))
     });
