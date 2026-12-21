@@ -11,7 +11,7 @@
 # Recorded 2026-12-20 against upstream Enoiko 9f321bb.
 
 ["core.capabilities"]
-reason = "most app capability blocks missing (activity, notes, files_sharing details, password_policy, ...)"
+reason = "capability blocks of apps the fork does not have (activity, circles, password_policy, ...); notes and files_sharing match"
 item = 5
 
 ["files.versions"]

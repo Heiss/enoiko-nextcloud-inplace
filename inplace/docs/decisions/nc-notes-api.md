@@ -44,3 +44,5 @@ API's copy, and a migrated Nextcloud's notes are files already.
 `test_notes.py`; the reference has no scenario for them yet. The `notes`
 block of the capabilities answer, which clients read to pick the API
 version, is part of the open `core.capabilities` gap.
+
+Update: the capabilities answer advertises `notes` (API 1.3) since `src/inplace/capabilities.rs`.

@@ -44,3 +44,5 @@ because `UpdateShareDto` has no way to clear it.
 `sharing.list` matches. `sharing.public-link` needs `sharing:rw`, which
 app passwords do not carry upstream. That is the person's call, so it is
 asked separately. The round trip is pinned by `test_shares.py`.
+
+Update: the capabilities answer advertises `files_sharing` (API on, public links on, user/group/federation explicitly off) since `src/inplace/capabilities.rs`.

@@ -60,15 +60,12 @@ fn capabilities_response(state: &AppState, ocs_version: u8) -> Response {
         let version_string = state.core.config.nextcloud.version_string();
         let max_chunk_size = advertised_max_chunk_size(&state.core.config.storage);
         [1u8, 2u8].map(|v| {
+            let mut payload =
+                capabilities_payload(&base_url, emulated, &version_string, max_chunk_size, v);
+            // inplace seam: the layer's apps (notes, files_sharing).
+            crate::inplace::capabilities::extend(&mut payload);
             bytes::Bytes::from(
-                serde_json::to_vec(&capabilities_payload(
-                    &base_url,
-                    emulated,
-                    &version_string,
-                    max_chunk_size,
-                    v,
-                ))
-                .expect("static capabilities JSON serializes"),
+                serde_json::to_vec(&payload).expect("static capabilities JSON serializes"),
             )
         })
     });
