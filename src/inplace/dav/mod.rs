@@ -16,7 +16,7 @@
 mod addressbooks;
 mod calendars;
 mod collection;
-mod delegate;
+pub(crate) mod delegate;
 mod principal;
 mod uris;
 pub mod xml;

@@ -281,6 +281,8 @@ pub async fn handle_nc_webdav(
         "MKCOL" => handle_mkcol(state, &session, &subpath).await,
         "DELETE" => handle_delete(state, &session, &subpath).await,
         "MOVE" => handle_move(state, req, &session, &subpath).await,
+        // inplace seam: COPY forwarded to the native /webdav/ implementation.
+        "COPY" => crate::inplace::files::handle_copy(state, req, &session, &subpath).await,
         "HEAD" => handle_head(state, &session, &subpath).await,
         "PROPPATCH" => handle_proppatch(state, req, &session, &subpath).await,
         "REPORT" | "SEARCH" => {

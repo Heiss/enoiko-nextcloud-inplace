@@ -148,7 +148,7 @@ pub async fn handle(State(state): State<Arc<AppState>>, req: Request) -> Respons
         return super::multistatus_response(xml::multistatus(&[resp]));
     }
     let rest = object.join("/");
-    delegate::forward(&state, Upstream::CalDav, req, id, &rest, &href).await
+    delegate::forward(&state, Upstream::Cal, req, id, &rest, &href).await
 }
 
 struct Calendars {

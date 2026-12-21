@@ -35,11 +35,7 @@ reason = "nc:is-mount-root, nc:lock, oc:data-fingerprint, oc:downloadURL missing
 item = 5
 
 ["files.move-copy"]
-reason = "COPY is 405 on /remote.php/dav/files; MOVE with Overwrite: F is 404 instead of 412"
-item = 5
-
-["files.favorites"]
-reason = "REPORT oc:filter-files returns invalid XML (ocs: prefix used without xmlns declaration)"
+reason = "statuses match since COPY is forwarded to native WebDAV; the PROPFIND afterwards lacks nc:is-mount-root, nc:lock, oc:data-fingerprint, oc:downloadURL; nc:has-preview false for text"
 item = 5
 
 ["files.trashbin"]

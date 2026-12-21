@@ -27,15 +27,17 @@ const MAX_REWRITE_BODY: usize = 256 * 1024 * 1024;
 
 #[derive(Clone, Copy)]
 pub enum Upstream {
-    CalDav,
-    CardDav,
+    Cal,
+    Card,
+    Web,
 }
 
 impl Upstream {
     fn prefix(self) -> &'static str {
         match self {
-            Upstream::CalDav => "caldav",
-            Upstream::CardDav => "carddav",
+            Upstream::Cal => "caldav",
+            Upstream::Card => "carddav",
+            Upstream::Web => "webdav",
         }
     }
 }
@@ -43,14 +45,43 @@ impl Upstream {
 fn router(state: &Arc<AppState>, which: Upstream) -> Router {
     static CALDAV: OnceLock<Router> = OnceLock::new();
     static CARDDAV: OnceLock<Router> = OnceLock::new();
-    use crate::interfaces::api::handlers::{caldav_handler, carddav_handler};
+    static WEBDAV: OnceLock<Router> = OnceLock::new();
+    use crate::interfaces::api::handlers::{caldav_handler, carddav_handler, webdav_handler};
     match which {
-        Upstream::CalDav => CALDAV
+        Upstream::Cal => CALDAV
             .get_or_init(|| caldav_handler::caldav_routes().with_state(state.clone()))
             .clone(),
-        Upstream::CardDav => CARDDAV
+        Upstream::Card => CARDDAV
             .get_or_init(|| carddav_handler::carddav_routes().with_state(state.clone()))
             .clone(),
+        Upstream::Web => WEBDAV
+            .get_or_init(|| webdav_handler::webdav_routes().with_state(state.clone()))
+            .clone(),
+    }
+}
+
+/// Encode a decoded path segment by segment, keeping the separators.
+pub fn encode_path(path: &str) -> String {
+    path.split('/')
+        .map(|s| urlencoding::encode(s).into_owned())
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+/// Run `inner` through upstream's `which` router as `caller`, the identity
+/// upstream's handlers read (`auth_user_from_extensions`).
+pub async fn send(
+    state: &Arc<AppState>,
+    which: Upstream,
+    mut inner: Request,
+    caller: Option<&Arc<CurrentCaller>>,
+) -> Response {
+    if let Some(caller) = caller {
+        inner.extensions_mut().insert(Arc::clone(caller));
+    }
+    match router(state, which).oneshot(inner).await {
+        Ok(r) => r,
+        Err(never) => match never {},
     }
 }
 
@@ -81,18 +112,16 @@ pub async fn forward(
     for (name, value) in &parts.headers {
         inner = inner.header(name, value);
     }
-    let Ok(mut inner) = inner.body(body) else {
+    let Ok(inner) = inner.body(body) else {
         return axum::http::StatusCode::BAD_REQUEST.into_response();
     };
-    // The caller identity upstream's handlers read (`auth_user_from_extensions`).
-    if let Some(caller) = parts.extensions.get::<Arc<CurrentCaller>>() {
-        inner.extensions_mut().insert(Arc::clone(caller));
-    }
-
-    let response = match router(state, which).oneshot(inner).await {
-        Ok(r) => r,
-        Err(never) => match never {},
-    };
+    let response = send(
+        state,
+        which,
+        inner,
+        parts.extensions.get::<Arc<CurrentCaller>>(),
+    )
+    .await;
 
     let is_xml = response
         .headers()

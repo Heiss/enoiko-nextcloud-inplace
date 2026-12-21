@@ -134,7 +134,7 @@ pub async fn handle(State(state): State<Arc<AppState>>, req: Request) -> Respons
         return super::multistatus_response(xml::multistatus(&[resp]));
     }
     let rest = object.join("/");
-    delegate::forward(&state, Upstream::CardDav, req, id, &rest, &href).await
+    delegate::forward(&state, Upstream::Card, req, id, &rest, &href).await
 }
 
 struct Books {

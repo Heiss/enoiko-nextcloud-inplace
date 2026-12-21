@@ -25,4 +25,6 @@ explains why seams are kept this small.
 | `src/interfaces/api/handlers/caldav_handler.rs` | `.well-known/caldav` Location is `/remote.php/dav/` | keep upstream's side, change the one format string |
 | `src/interfaces/api/handlers/carddav_handler.rs` | `.well-known/carddav` Location is `/remote.php/dav/` | keep upstream's side, change the one format string |
 | `src/interfaces/api/policy_declarations.rs` | `DAV_AREAS` adds `/remote.php/dav/calendars` and `/remote.php/dav/addressbooks`; `declarations()` calls `inplace::dav::declare_policies` | keep upstream's side, re-add the two paths and the one call |
+| `src/interfaces/nextcloud/webdav_handler.rs` | `COPY` arm in the method dispatch, forwarding to `inplace::files::handle_copy` (native `/webdav/` COPY) | keep upstream's side, re-add the one arm after `MOVE` |
+| `src/interfaces/nextcloud/report_handler.rs` | `write_multistatus_start` declares `xmlns:ocs` | keep upstream's side, re-add the one attribute |
 | `.github/workflows/inplace-nc-compat.yml` | new file, the layer's CI | never conflicts (upstream does not have it) |
