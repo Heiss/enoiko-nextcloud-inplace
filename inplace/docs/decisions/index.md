@@ -8,3 +8,4 @@
 * [Decisions and progress are written in OKF v0.3](okf-for-decisions-and-progress.md) - Conventions this bundle follows.
 * [The layer ships a FROM scratch runtime image](scratch-runtime-image.md) - Why the container runs on an empty base, what it carries instead of an OS, and what it gives up.
 * [The Nextcloud importer is a subcommand of the enoiko binary](importer-is-an-enoiko-subcommand.md) - The import runs as `enoiko nextcloud …` CLI calls, not as a separate script.
+* [Photo ML runs as pure-Rust inference in the binary](photo-ml-in-rust.md) - Face recognition and semantic search run inside the static binary by default; an external ML worker is optional by config.

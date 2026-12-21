@@ -59,11 +59,9 @@ Yes, scratch works, and the layer ships it as an **additional** image:
   not part of this decision.
 * **Face recognition as upstream builds it does not fit.** The
   `faces-onnx` feature loads ONNX Runtime with `dlopen`, which a static
-  musl binary with no loader cannot do. Photo cataloguing with faces
-  (a stated goal) will need either pure-Rust inference compiled in, or a
-  separate worker image that is not scratch. That choice belongs to the
-  photo-cataloguing decision when it is made; it is recorded here so it
-  is not forgotten.
+  musl binary with no loader cannot do. Photo ML therefore runs as
+  pure-Rust inference in the binary, with an optional external worker:
+  [photo ML decision](photo-ml-in-rust.md).
 * **PUID/PGID are gone.** Operators set `user: "<uid>:<gid>"` in compose.
   A named volume is seeded from `/app/storage` (owned by 1001); a bind
   mount must already be owned by the uid the container runs as.
