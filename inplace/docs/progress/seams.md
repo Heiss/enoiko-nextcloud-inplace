@@ -14,6 +14,7 @@ explains why seams are kept this small.
 
 | File | Change | On conflict |
 |---|---|---|
+| `README.md` | two-line fork notice above the logo, linking `inplace/` | keep upstream's side, re-add the notice at the top |
 | `justfile` | `mod? inplace` after the `default` recipe | keep upstream's side, re-add the one line |
 | `CLAUDE.md` | `@inplace/AGENTS.md` include for agents | keep upstream's side, re-add the one line |
 | `.github/workflows/inplace-nc-compat.yml` | new file, the layer's CI | never conflicts (upstream does not have it) |

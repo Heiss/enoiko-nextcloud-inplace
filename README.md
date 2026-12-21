@@ -1,3 +1,6 @@
+> **This is a fork:** [Enoiko](https://github.com/Enoiko/enoiko) as an opinionated, in-place replacement for a Nextcloud server.
+> See [`inplace/`](inplace/README.md) for what it adds and [why it is a fork](inplace/docs/decisions/why-a-fork.md).
+
 <p align="center">
   <img src="images/enoiko-logo.png" alt="Enoiko logo" width="360" />
 </p>

@@ -8,6 +8,7 @@ x-inplace-upstream: https://github.com/Enoiko/enoiko
 
 # Decisions
 
+* [This is a fork, not a branch waiting to be merged back](decisions/why-a-fork.md) - Why the layer is carried as a fork: upstream declines the Nextcloud plugin scope this fork exists for.
 * [The layer sits on top of upstream Enoiko](decisions/overlay-on-upstream.md) - New work lives under inplace/ or in new files; upstream files change only at registered seams.
 * [Upstream is merged, never rebased, with rerere](decisions/upstream-merge-with-rerere.md) - How Enoiko upstream updates come in, and how resolved conflicts are reused.
 * [Nextcloud 35.0.4 is the specification](decisions/nextcloud-35-is-the-spec.md) - What "drop-in" means, and which reference instance settles a disagreement.

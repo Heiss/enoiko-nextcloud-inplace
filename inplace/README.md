@@ -4,6 +4,14 @@ This directory is the layer this fork adds on top of
 [Enoiko](https://github.com/Enoiko/enoiko): everything needed so that a
 Nextcloud server can be swapped for Enoiko with no change on any client.
 
+Upstream Enoiko deliberately does not mirror Nextcloud's plugin ecosystem.
+This fork does the opposite on purpose: it is an opinionated Nextcloud —
+Enoiko's small stack and fast startup, plus the Nextcloud APIs and a chosen
+set of Nextcloud apps (notes, photos, tasks, versions, …) built into the
+source, so existing clients keep working. Not every app or idea gets in.
+That scope is why this stays a fork rather than being merged back:
+[decision](docs/decisions/why-a-fork.md).
+
 | Path | What |
 |---|---|
 | [`docs/`](docs/index.md) | Decisions, roadmap and playbooks — an [OKF v0.3](https://okf.md/spec/) bundle |
