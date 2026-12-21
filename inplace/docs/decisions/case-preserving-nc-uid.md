@@ -56,6 +56,10 @@ Most real Nextcloud installations have such accounts.
 
 # Consequences
 
+* The table is created by the layer's own migrator (`src/inplace/schema.rs`,
+  ledger `inplace.migrations`), not by a file in upstream's `migrations/`:
+  upstream pins its newest migration version in tests, so a layer file there
+  would conflict with every later upstream migration.
 * One indexed lookup per authenticated Nextcloud request, cached for 60 s
   per account; an importer write takes effect within a minute.
 * Display names are separate: `oc:owner-display-name` and OCS

@@ -6,3 +6,4 @@
 //! `inplace/docs/progress/seams.md`.
 
 pub mod nc_uid;
+pub mod schema;
