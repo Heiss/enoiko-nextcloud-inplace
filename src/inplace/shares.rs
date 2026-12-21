@@ -9,9 +9,12 @@
 //! changes and deletion go through `ShareService`, which authorizes
 //! (`Permission::Share` on the item, ownership of the link).
 //!
-//! Public links (`shareType=3`) only, for now. User and group shares map to
-//! upstream's role grants and are the next step; until then they are
-//! refused with OCS 400 rather than pretended.
+//! Public links (`shareType=3`) go through `ShareService`; user shares
+//! (`shareType=0`) are upstream's role grants and go through upstream's
+//! grant handlers (`grant_handler::create_grant`, `set_role`,
+//! `revoke_grant`), so drive policies, external-sharing rules, the
+//! recipient's notification and the audit lines are upstream's. Group
+//! shares are refused with OCS 400 rather than pretended.
 //!
 //! What upstream does not store about a link — its label, note and
 //! hide-download flag — is kept in `inplace.nc_share_meta` (layer schema
@@ -21,7 +24,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use axum::{
-    Router,
+    Json, Router,
     body::Bytes,
     extract::{Path, Query, State},
     http::{HeaderMap, StatusCode, Uri, header},
@@ -33,15 +36,21 @@ use chrono::{DateTime, NaiveDate, Utc};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
+use crate::application::dtos::grant_dto::{
+    CreateGrantDto, ResourceDto, ResourceTypeDto, RoleDto, SubjectDto, SubjectInputDto,
+    SubjectTypeDto, UpdateGrantRoleDto,
+};
 use crate::application::dtos::share_dto::{CreateShareDto, ShareDto, UpdateShareDto};
 use crate::application::ports::folder_ports::FolderUseCase;
 use crate::application::ports::scope_ports::{Access, Condition, Op, Scope};
 use crate::application::ports::share_ports::ShareUseCase;
 use crate::application::services::scope_table::{PolicyRegistry, Site};
 use crate::common::di::AppState;
-use crate::domain::services::authorization::Subject;
+use crate::domain::services::authorization::{Permission, Resource, ResourceKind, Subject};
 use crate::infrastructure::services::path_resolver_service::ResolvedResource;
+use crate::interfaces::api::handlers::grant_handler;
 use crate::interfaces::errors::AppError;
+use crate::interfaces::middleware::auth::AuthUser;
 use crate::interfaces::nextcloud::basic_auth_middleware::basic_auth_middleware;
 use crate::interfaces::nextcloud::session::SharedNcSession;
 use crate::interfaces::nextcloud::webdav_handler::{nc_resolve_or_fallback, nc_to_internal_path};
@@ -53,6 +62,8 @@ const V2_SHARE: &str = "/ocs/v2.php/apps/files_sharing/api/v1/shares/{id}";
 
 /// `shareType` of a public link.
 const SHARE_TYPE_LINK: i64 = 3;
+/// `shareType` of a share with one user.
+const SHARE_TYPE_USER: i64 = 0;
 /// Nextcloud permission bits: read and share, what a read-only link carries.
 const PERM_READ_SHARE: i64 = 1 | 16;
 /// The owner's permissions on a file (no create) and on a folder.
@@ -445,12 +456,18 @@ impl Ctx {
 
     /// The item a link points at, read with the caller's permissions.
     async fn item_of(&self, share: &ShareDto) -> Option<Item> {
+        self.item_by(share.item_type == "folder", &share.item_id)
+            .await
+    }
+
+    /// The item with upstream id `id`, read with the caller's permissions.
+    async fn item_by(&self, is_folder: bool, id: &str) -> Option<Item> {
         let caller = Subject::User(self.session.user.id);
-        let r = if share.item_type == "folder" {
+        let r = if is_folder {
             self.state
                 .applications
                 .folder_service
-                .get_folder_with_perms(&share.item_id, caller)
+                .get_folder_with_perms(id, caller)
                 .await
                 .ok()
                 .map(ResolvedResource::Folder)?
@@ -459,7 +476,7 @@ impl Ctx {
             self.state
                 .applications
                 .file_retrieval_service
-                .get_file_with_perms(&share.item_id, caller)
+                .get_file_with_perms(id, caller)
                 .await
                 .ok()
                 .map(ResolvedResource::File)?
@@ -467,24 +484,24 @@ impl Ctx {
         self.item_from(r).await
     }
 
-    fn render(&self, share: &ShareDto, item: &Item, meta: &Meta) -> Value {
-        let storage_id = format!("home::{}", self.uid);
-        let file_target = format!("/{}", item.name);
-        json!({
-            "id": share.id,
-            "share_type": SHARE_TYPE_LINK,
+    /// The fields every share type carries, for `item`.
+    fn base(
+        &self,
+        id: &str,
+        share_type: i64,
+        stime: i64,
+        item: &Item,
+    ) -> serde_json::Map<String, Value> {
+        let v = json!({
+            "id": id,
+            "share_type": share_type,
             "uid_owner": self.uid,
             "displayname_owner": self.display_name,
-            "permissions": PERM_READ_SHARE,
             "can_edit": true,
             "can_delete": true,
-            "stime": share.created_at.timestamp(),
+            "stime": stime,
             "parent": null,
-            "expiration": share.expires_at.map(format_expire),
-            "token": share.token,
             "uid_file_owner": self.uid,
-            "note": meta.note,
-            "label": meta.label,
             "displayname_file_owner": self.display_name,
             "path": item.path,
             "item_type": if item.is_file { "file" } else { "folder" },
@@ -494,25 +511,70 @@ impl Ctx {
             "mimetype": item.mime,
             "has_preview": item.is_file && super::text_preview::handles(&item.mime)
                 || item.mime.starts_with("image/"),
-            "storage_id": storage_id,
+            "storage_id": format!("home::{}", self.uid),
             "storage": 1,
             "item_source": item.nc_id,
             "file_source": item.nc_id,
             "file_parent": item.nc_parent,
-            "file_target": file_target,
+            "file_target": format!("/{}", item.name),
             "item_size": item.size,
             "item_mtime": item.mtime,
+            "send_password_by_talk": false,
+            "mail_send": 0,
+            "hide_download": 0,
+            "attributes": null,
+            "note": "",
+            "label": "",
+        });
+        match v {
+            Value::Object(m) => m,
+            _ => serde_json::Map::new(),
+        }
+    }
+
+    fn render(&self, share: &ShareDto, item: &Item, meta: &Meta) -> Value {
+        let mut m = self.base(
+            &share.id,
+            SHARE_TYPE_LINK,
+            share.created_at.timestamp(),
+            item,
+        );
+        let extra = json!({
+            "permissions": PERM_READ_SHARE,
+            "expiration": share.expires_at.map(format_expire),
+            "token": share.token,
+            "note": meta.note,
+            "label": meta.label,
             // Nextcloud sends the password hash; the hash stays on the
             // server here, and a placeholder says that one is set.
             "password": if share.has_password { Value::from("********") } else { Value::Null },
             "share_with": null,
             "share_with_displayname": "",
-            "send_password_by_talk": false,
             "url": share.url,
-            "mail_send": 0,
             "hide_download": i64::from(meta.hide_download),
-            "attributes": null,
-        })
+        });
+        if let Value::Object(e) = extra {
+            m.extend(e);
+        }
+        Value::Object(m)
+    }
+
+    fn render_user(&self, g: &UserShare, item: &Item) -> Value {
+        let mut m = self.base(&g.id.to_string(), SHARE_TYPE_USER, g.granted_at, item);
+        let extra = json!({
+            "permissions": nc_permissions(&g.permissions, item.is_file),
+            "expiration": g.expires_at.map(format_expire),
+            "token": null,
+            "password": null,
+            "share_with": g.uid,
+            "share_with_displayname": g.display_name,
+            "share_with_displayname_unique": g.uid,
+            "status": [],
+        });
+        if let Value::Object(e) = extra {
+            m.extend(e);
+        }
+        Value::Object(m)
     }
 
     async fn render_one(&self, share: &ShareDto) -> Result<Value, AppError> {
@@ -548,6 +610,388 @@ impl Ctx {
     }
 }
 
+/// A user share: one role grant on a file or folder, made by the caller.
+struct UserShare {
+    id: Uuid,
+    is_folder: bool,
+    item_id: Uuid,
+    permissions: Vec<Permission>,
+    granted_at: i64,
+    expires_at: Option<DateTime<Utc>>,
+    uid: String,
+    display_name: String,
+}
+
+/// Nextcloud's permission bits for a grant's permissions: read 1, update 2,
+/// create 4, delete 8, share 16. Create and delete only mean something on
+/// a folder, as in Nextcloud.
+fn nc_permissions(perms: &[Permission], is_file: bool) -> i64 {
+    let mut bits = 0;
+    for p in perms {
+        bits |= match p {
+            Permission::Read => 1,
+            Permission::Update => 2,
+            Permission::Create if !is_file => 4,
+            Permission::Delete if !is_file => 8,
+            Permission::Share => 16,
+            _ => 0,
+        };
+    }
+    bits
+}
+
+/// The role that carries Nextcloud's permission bits. Upstream's roles are
+/// coarser than the bits, so the smallest role covering what was asked is
+/// chosen: any write bit is an editor, create alone a contributor, else a
+/// viewer. Resharing is off (`files_sharing.resharing`), so the share bit
+/// is not granted.
+fn role_for(bits: i64) -> RoleDto {
+    if bits & (2 | 8) != 0 {
+        RoleDto::Editor
+    } else if bits & 4 != 0 {
+        RoleDto::Contributor
+    } else {
+        RoleDto::Viewer
+    }
+}
+
+/// The JSON body and status of an upstream handler's response.
+async fn json_of(resp: Response) -> (StatusCode, Value) {
+    let status = resp.status();
+    let bytes = axum::body::to_bytes(resp.into_body(), 1024 * 1024)
+        .await
+        .unwrap_or_default();
+    (
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    )
+}
+
+/// An upstream handler's refusal as an OCS error.
+fn ocs_refusal(uri: &Uri, status: StatusCode, body: &Value) -> Response {
+    let message = body
+        .get("message")
+        .or_else(|| body.get("error"))
+        .and_then(Value::as_str)
+        .unwrap_or("Could not change the share");
+    let status = match status {
+        StatusCode::NOT_FOUND | StatusCode::FORBIDDEN => status,
+        s if s.is_client_error() => StatusCode::BAD_REQUEST,
+        s => s,
+    };
+    ocs_error(uri, status, message)
+}
+
+impl Ctx {
+    /// Nextcloud uid and display name of the account `user_id`.
+    async fn person(&self, user_id: Uuid, username: Option<String>) -> (String, String) {
+        let pool = self.state.db_pool.as_deref();
+        let username = match username {
+            Some(u) => u,
+            None => match pool {
+                Some(p) => {
+                    sqlx::query_scalar::<_, String>("SELECT username FROM auth.users WHERE id = $1")
+                        .bind(user_id)
+                        .fetch_optional(p)
+                        .await
+                        .ok()
+                        .flatten()
+                        .unwrap_or_default()
+                }
+                None => String::new(),
+            },
+        };
+        let uid = super::nc_uid::resolve(pool, user_id, &Arc::from(username.as_str()))
+            .await
+            .to_string();
+        let display = super::nc_profile::display_name(pool, user_id, &uid)
+            .await
+            .to_string();
+        (uid, display)
+    }
+
+    /// Every user share the caller made on a file or folder.
+    async fn all_user_shares(&self) -> Result<Vec<UserShare>, AppError> {
+        use crate::application::ports::authorization_ports::AuthorizationEngine;
+        let authz = &self.state.authorization;
+        let order = crate::application::dtos::grant_dto::OutgoingGrantOrderBy::default();
+        let order = serde_json::to_value(order)
+            .ok()
+            .and_then(|v| v.as_str().map(str::to_owned))
+            .unwrap_or_else(|| "first_shared_at".into());
+        let mut out = Vec::new();
+        let mut cursor = None;
+        for _ in 0..1000 {
+            let (page, next) = authz
+                .list_outgoing_resources_paged(self.session.user.id, 200, cursor, &order, false)
+                .await?;
+            for r in page {
+                let is_folder = match r.resource_type {
+                    ResourceKind::File => false,
+                    ResourceKind::Folder => true,
+                    _ => continue,
+                };
+                for g in r.grants.into_iter().filter(|g| g.subject_type == "user") {
+                    let (uid, display_name) = self
+                        .person(g.subject_id, Some(g.subject_display.clone()))
+                        .await;
+                    out.push(UserShare {
+                        id: g.grant_id,
+                        is_folder,
+                        item_id: r.resource_id,
+                        permissions: g.permissions,
+                        granted_at: g.granted_at.timestamp(),
+                        expires_at: g.expires_at,
+                        uid,
+                        display_name,
+                    });
+                }
+            }
+            match next {
+                Some(c) => cursor = Some(c),
+                None => break,
+            }
+        }
+        Ok(out)
+    }
+
+    /// The user share `id`, if the caller made it.
+    async fn user_share(&self, id: Uuid) -> Option<UserShare> {
+        use crate::application::ports::authorization_ports::AuthorizationEngine;
+        let authz = &self.state.authorization;
+        let (subject, resource, granter) = authz.find_grant_full_by_id(id).await.ok()??;
+        let (Subject::User(recipient), true) = (subject, granter == self.session.user.id) else {
+            return None;
+        };
+        let (is_folder, item_id) = match resource {
+            Resource::File(f) => (false, f),
+            Resource::Folder(f) => (true, f),
+            _ => return None,
+        };
+        let grant = authz
+            .list_grants_on_resource(resource)
+            .await
+            .ok()?
+            .into_iter()
+            .find(|g| g.id == id)?;
+        let (uid, display_name) = self.person(recipient, None).await;
+        Some(UserShare {
+            id,
+            is_folder,
+            item_id,
+            permissions: grant.role.expand().to_vec(),
+            granted_at: grant.granted_at.timestamp(),
+            expires_at: grant.expires_at,
+            uid,
+            display_name,
+        })
+    }
+
+    async fn render_user_share(&self, g: &UserShare) -> Option<Value> {
+        let item = self.item_by(g.is_folder, &g.item_id.to_string()).await?;
+        Some(self.render_user(g, &item))
+    }
+}
+
+/// `POST shares` with `shareType=0`: a role grant for the user `shareWith`
+/// through upstream's grant handler.
+async fn create_user_share(
+    ctx: &Ctx,
+    auth: AuthUser,
+    uri: &Uri,
+    p: &HashMap<String, String>,
+    item_id: &str,
+    item: &Item,
+) -> Response {
+    let Some(with) = p
+        .get("shareWith")
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+    else {
+        return ocs_error(uri, StatusCode::NOT_FOUND, "Please specify a valid user");
+    };
+    let Some(pool) = ctx.state.db_pool.as_deref() else {
+        return ocs_error(uri, StatusCode::NOT_FOUND, "Please specify a valid user");
+    };
+    let Some(auth_svc) = ctx.state.auth_service.as_ref() else {
+        return ocs_error(uri, StatusCode::NOT_FOUND, "Please specify a valid user");
+    };
+    // Upstream usernames are lowercase; Nextcloud uids are matched
+    // case-insensitively. Upstream's lookup applies its visibility rules
+    // and audit line, and answers "not found" for anyone the caller may not
+    // see.
+    let recipient = match auth_svc
+        .auth_application_service
+        .get_user_profile_by_username_with_perms(
+            ctx.session.user.id,
+            &with.to_ascii_lowercase(),
+            ctx.state.core.config.features.expose_system_users,
+            pool,
+        )
+        .await
+        .ok()
+        .and_then(|u| Uuid::parse_str(&u.id).ok())
+    {
+        Some(id) => id,
+        None => return ocs_error(uri, StatusCode::NOT_FOUND, "Please specify a valid user"),
+    };
+    if recipient == ctx.session.user.id {
+        return ocs_error(uri, StatusCode::BAD_REQUEST, "You cannot share to yourself");
+    }
+    let default_bits = if item.is_file { 19 } else { 31 };
+    let bits = p
+        .get("permissions")
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(default_bits);
+    let expires_at = match p.get("expireDate").filter(|s| !s.is_empty()) {
+        Some(s) => match parse_expire(s) {
+            Some(t) => Some(t),
+            None => {
+                return ocs_error(
+                    uri,
+                    StatusCode::NOT_FOUND,
+                    "Invalid date. Format must be YYYY-MM-DD",
+                );
+            }
+        },
+        None => None,
+    };
+    let Ok(resource_id) = Uuid::parse_str(item_id) else {
+        return ocs_error(
+            uri,
+            StatusCode::NOT_FOUND,
+            "Wrong path, file/folder does not exist",
+        );
+    };
+    let dto = CreateGrantDto {
+        subject: SubjectInputDto::User { id: recipient },
+        resource: ResourceDto {
+            kind: if item.is_file {
+                ResourceTypeDto::File
+            } else {
+                ResourceTypeDto::Folder
+            },
+            id: resource_id,
+        },
+        role: role_for(bits),
+        expires_at,
+    };
+    let resp = grant_handler::create_grant(State(ctx.state.clone()), auth, Json(dto))
+        .await
+        .into_response();
+    let (status, body) = json_of(resp).await;
+    if !status.is_success() {
+        return ocs_refusal(uri, status, &body);
+    }
+    let Some(id) = body
+        .pointer("/grants/0/id")
+        .and_then(Value::as_str)
+        .and_then(|s| Uuid::parse_str(s).ok())
+    else {
+        return ocs_error(uri, StatusCode::INTERNAL_SERVER_ERROR, "share not created");
+    };
+    match ctx.user_share(id).await {
+        Some(g) => ocs(uri, StatusCode::OK, "", ctx.render_user(&g, item)),
+        None => ocs_error(
+            uri,
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "share not found after creation",
+        ),
+    }
+}
+
+/// `PUT shares/{id}` on a user share: `permissions` and `expireDate`
+/// through upstream's role reconciliation.
+async fn update_user_share(
+    ctx: &Ctx,
+    auth: AuthUser,
+    uri: &Uri,
+    p: &HashMap<String, String>,
+    g: UserShare,
+) -> Response {
+    let expires_at = match p.get("expireDate").filter(|s| !s.is_empty()) {
+        Some(s) => match parse_expire(s) {
+            Some(t) => Some(t),
+            None => {
+                return ocs_error(
+                    uri,
+                    StatusCode::BAD_REQUEST,
+                    "Invalid date. Format must be YYYY-MM-DD",
+                );
+            }
+        },
+        None => g.expires_at,
+    };
+    let role = match p.get("permissions").and_then(|s| s.parse::<i64>().ok()) {
+        Some(bits) => role_for(bits),
+        None => role_for(nc_permissions(&g.permissions, !g.is_folder)),
+    };
+    let Some(recipient) = recipient_of(ctx, g.id).await else {
+        return ocs_error(
+            uri,
+            StatusCode::NOT_FOUND,
+            "Wrong share ID, share does not exist",
+        );
+    };
+    let dto = UpdateGrantRoleDto {
+        subject: SubjectDto {
+            kind: SubjectTypeDto::User,
+            id: recipient,
+        },
+        resource: ResourceDto {
+            kind: if g.is_folder {
+                ResourceTypeDto::Folder
+            } else {
+                ResourceTypeDto::File
+            },
+            id: g.item_id,
+        },
+        role,
+        expires_at,
+    };
+    let resp = grant_handler::set_role(State(ctx.state.clone()), auth, Json(dto))
+        .await
+        .into_response();
+    let (status, body) = json_of(resp).await;
+    if !status.is_success() {
+        return ocs_refusal(uri, status, &body);
+    }
+    // Reconciling the role can replace the grant row; answer with the one
+    // that now exists for this recipient and item.
+    let fresh = ctx.all_user_shares().await.ok().and_then(|all| {
+        all.into_iter()
+            .find(|s| s.item_id == g.item_id && s.uid == g.uid)
+    });
+    match fresh {
+        Some(f) => match ctx.render_user_share(&f).await {
+            Some(v) => ocs(uri, StatusCode::OK, "", v),
+            None => ocs_error(
+                uri,
+                StatusCode::NOT_FOUND,
+                "Wrong share ID, share does not exist",
+            ),
+        },
+        None => ocs_error(
+            uri,
+            StatusCode::NOT_FOUND,
+            "Wrong share ID, share does not exist",
+        ),
+    }
+}
+
+async fn recipient_of(ctx: &Ctx, id: Uuid) -> Option<Uuid> {
+    match ctx
+        .state
+        .authorization
+        .find_grant_full_by_id(id)
+        .await
+        .ok()??
+    {
+        (Subject::User(u), _, _) => Some(u),
+        _ => None,
+    }
+}
+
 fn share_id(uri: &Uri, id: &str) -> Result<Uuid, Response> {
     Uuid::parse_str(id).map_err(|_| {
         ocs_error(
@@ -562,8 +1006,8 @@ fn share_id(uri: &Uri, id: &str) -> Result<Uuid, Response> {
 
 /// `GET shares` — the caller's links; `path` narrows to one item,
 /// `subfiles=true` to the items directly inside the folder at `path`.
-/// `shared_with_me=true` lists shares from others, which are user shares
-/// and therefore none yet.
+/// `shared_with_me=true` lists shares from others; those are not part of
+/// the Nextcloud file tree here yet (see the decision), so none.
 async fn list(
     State(state): State<Arc<AppState>>,
     session: SharedNcSession,
@@ -590,28 +1034,43 @@ async fn list(
         .filter_map(|s| Uuid::parse_str(&s.id).ok())
         .collect();
     let metas = load_meta(&ctx.state, &ids).await;
+    let wanted = |item: &Item| match &want_path {
+        None => true,
+        Some(p) if subfiles => {
+            let parent = item.path.rsplit_once('/').map_or("", |(d, _)| d);
+            let parent = if parent.is_empty() { "/" } else { parent };
+            parent == p.as_str()
+        }
+        Some(p) => item.path == *p,
+    };
     let mut out = Vec::new();
     for share in &links {
         let Some(item) = ctx.item_of(share).await else {
             continue;
         };
-        if let Some(p) = &want_path {
-            let parent = item.path.rsplit_once('/').map_or("", |(d, _)| d);
-            let parent = if parent.is_empty() { "/" } else { parent };
-            let hit = if subfiles {
-                parent == p.as_str() || (p == "/" && parent == "/")
-            } else {
-                item.path == *p
-            };
-            if !hit {
-                continue;
-            }
+        if !wanted(&item) {
+            continue;
         }
         let meta = Uuid::parse_str(&share.id)
             .ok()
             .and_then(|id| metas.get(&id).cloned())
             .unwrap_or_default();
-        out.push((share.created_at, ctx.render(share, &item, &meta)));
+        out.push((
+            share.created_at.timestamp(),
+            ctx.render(share, &item, &meta),
+        ));
+    }
+    let users = match ctx.all_user_shares().await {
+        Ok(u) => u,
+        Err(e) => return ocs_from(&uri, e),
+    };
+    for g in &users {
+        let Some(item) = ctx.item_by(g.is_folder, &g.item_id.to_string()).await else {
+            continue;
+        };
+        if wanted(&item) {
+            out.push((g.granted_at, ctx.render_user(g, &item)));
+        }
     }
     out.sort_by_key(|(t, _)| *t);
     ocs(
@@ -627,6 +1086,7 @@ async fn list(
 async fn create(
     State(state): State<Arc<AppState>>,
     session: SharedNcSession,
+    auth: AuthUser,
     uri: Uri,
     headers: HeaderMap,
     body: Bytes,
@@ -647,17 +1107,20 @@ async fn create(
         .get("shareType")
         .and_then(|s| s.parse().ok())
         .unwrap_or(-1);
-    if share_type != SHARE_TYPE_LINK {
+    if share_type != SHARE_TYPE_LINK && share_type != SHARE_TYPE_USER {
         return ocs_error(
             &uri,
             StatusCode::BAD_REQUEST,
-            "Only public links are supported on this server yet",
+            "Only user shares and public links are supported on this server",
         );
     }
     let (item_id, item) = match ctx.resolve(path).await {
         Ok(r) => r,
         Err(e) => return ocs_from(&uri, e),
     };
+    if share_type == SHARE_TYPE_USER {
+        return create_user_share(&ctx, auth, &uri, &p, &item_id, &item).await;
+    }
     let expires_at = match p.get("expireDate").filter(|s| !s.is_empty()) {
         Some(s) => match parse_expire(s) {
             Some(t) => Some(t),
@@ -721,7 +1184,13 @@ async fn fetch(
             Ok(v) => ocs(&uri, StatusCode::OK, "", json!([v])),
             Err(e) => ocs_from(&uri, e),
         },
-        Err(e) => ocs_from(&uri, e),
+        Err(e) => match ctx.user_share(id).await {
+            Some(g) => match ctx.render_user_share(&g).await {
+                Some(v) => ocs(&uri, StatusCode::OK, "", json!([v])),
+                None => ocs_from(&uri, e),
+            },
+            None => ocs_from(&uri, e),
+        },
     }
 }
 
@@ -730,6 +1199,7 @@ async fn fetch(
 async fn update(
     State(state): State<Arc<AppState>>,
     session: SharedNcSession,
+    auth: AuthUser,
     uri: Uri,
     headers: HeaderMap,
     Path(id): Path<String>,
@@ -751,7 +1221,10 @@ async fn update(
     // Ownership first, so a stranger's id is "does not exist" before any
     // metadata is touched.
     if let Err(e) = svc.get_shared_link(id, ctx.session.user.id).await {
-        return ocs_from(&uri, e.into());
+        return match ctx.user_share(id).await {
+            Some(g) => update_user_share(&ctx, auth, &uri, &p, g).await,
+            None => ocs_from(&uri, e.into()),
+        };
     }
     let expires_at = match p.get("expireDate").filter(|s| !s.is_empty()) {
         Some(s) => match parse_expire(s) {
@@ -805,6 +1278,7 @@ async fn update(
 async fn remove(
     State(state): State<Arc<AppState>>,
     session: SharedNcSession,
+    auth: AuthUser,
     uri: Uri,
     Path(id): Path<String>,
 ) -> Response {
@@ -817,6 +1291,27 @@ async fn remove(
         Ok(s) => s,
         Err(e) => return ocs_from(&uri, e),
     };
+    if svc.get_shared_link(id, ctx.session.user.id).await.is_err() {
+        // Not a link of the caller's: a user share they made, revoked by
+        // upstream's grant handler (which authorizes and audits it).
+        if ctx.user_share(id).await.is_none() {
+            return ocs_error(
+                &uri,
+                StatusCode::NOT_FOUND,
+                "Wrong share ID, share does not exist",
+            );
+        }
+        let resp =
+            grant_handler::revoke_grant(State(ctx.state.clone()), auth, Path(id.to_string()))
+                .await
+                .into_response();
+        let (status, body) = json_of(resp).await;
+        return if status.is_success() {
+            ocs(&uri, StatusCode::OK, "", json!([]))
+        } else {
+            ocs_refusal(&uri, status, &body)
+        };
+    }
     match svc.delete_shared_link(id, ctx.session.user.id).await {
         // The metadata row goes with the share (foreign key cascade).
         Ok(()) => ocs(&uri, StatusCode::OK, "", json!([])),
