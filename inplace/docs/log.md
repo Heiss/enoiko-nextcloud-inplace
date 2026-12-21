@@ -1,6 +1,9 @@
 # Update Log
 
 ## 2026-12-21
+* **Creation**: Decision [photo ML in pure Rust](decisions/photo-ml-in-rust.md): in-process inference by default, external worker optional by config.
+* **Creation**: Decision [FROM scratch runtime image](decisions/scratch-runtime-image.md) with `inplace/docker/` (bake file reusing upstream's build, runtime stage, smoke test) and the `inplace-image` workflow.
+* **Creation**: Decision [the importer is an enoiko subcommand](decisions/importer-is-an-enoiko-subcommand.md); roadmap item 3 points to it.
 * **Creation**: Decision [This is a fork](decisions/why-a-fork.md) records why the layer is not merged back upstream; the top-level `README.md` gets a two-line fork notice as a new seam.
 
 ## 2026-12-20

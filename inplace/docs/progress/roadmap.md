@@ -16,7 +16,7 @@ their entries is part of the item's PR.
 | 0 | Compatibility suite: differential vs. Nextcloud 35.0.4, litmus on NC paths, occ shim | in review | — (this is the measure) |
 | 1 | Case-preserving uids: `Alice` stays `Alice` in hrefs, OCS and logins | open, **blocker** | every `[*]` entry listing account `Alice` |
 | 2 | Calendar and contact paths under `/remote.php/dav/` on the existing CalDAV/CardDAV handlers | open | `dav.*`, `caldav.*`, `carddav.*` |
-| 3 | Nextcloud importer: accounts, OIDC links, app passwords, files with fileid and mtime, favourites, shares, calendars, contacts; dry run and delta run | open | importer's own suite (to be designed) |
+| 3 | Nextcloud importer: accounts, OIDC links, app passwords, files with fileid and mtime, favourites, shares, calendars, contacts; dry run and delta run; as `enoiko nextcloud …` subcommands ([decision](../decisions/importer-is-an-enoiko-subcommand.md)) | open | importer's own suite (to be designed) |
 | 4 | Trial run on a copy with an unchanged desktop client and an unchanged Android device | open | `tests/nextcloudcmd/` + manual checklist |
 | 5 | Notes API and OCS Share API, then notifications and activity; provisioning API, then Nextcloud's Behat suites via `occ_shim.py` | open | `notes.*`, `sharing.*`, `notifications.*` |
 | 6 | File versions, TOTP, OAuth2 clients, system tags | open | `files.versions` + new scenarios |
