@@ -1,6 +1,7 @@
 # Update Log
 
 ## 2026-12-21
+* **Creation**: Decision [The OCS share API is a front over upstream's share links](decisions/nc-share-api.md): public links over `ShareService` (`src/inplace/shares.rs`); `sharing.list` matches, pinned by `test_shares.py`. `sharing.public-link` waits on whether app passwords may write shares.
 * **Creation**: Decision [App passwords reach the caller's own notifications](decisions/nc-notifications-for-app-passwords.md), chosen by the person: the OCS notifications endpoints are scopeless; `notifications.list` matches, pinned by `test_notifications.py`. Baseline 38 of 48.
 * **Creation**: Decision [The Notes API serves notes as plain files](decisions/nc-notes-api.md): Notes API v1 (`src/inplace/notes.rs`); `notes.list` and `notes.settings` match, writes pinned by `test_notes.py`. Baseline 36 of 48. The layer's routes and policy declarations are now reached through one aggregator each (`inplace::routes`, `inplace::declare_policies`).
 * **Update**: litmus `copymove` passes on `/remote.php/dav/files/` since COPY is forwarded to native WebDAV (seen in CI; litmus is not installed in the agent sandbox).

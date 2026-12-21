@@ -1,0 +1,90 @@
+"""The OCS share API round trip for public links.
+
+The differential scenarios cover listing and creating a link; this pins
+what a client does after that: reading the link back on both OCS
+versions, filtering by path, changing label, note, password and expiry,
+and deleting it. Regression it caught: upstream had no
+``files_sharing/api/v1/shares`` at all, so every Nextcloud client's share
+sheet failed.
+"""
+
+from __future__ import annotations
+
+import pytest
+import requests
+
+UID = "Alice"
+V2 = "/ocs/v2.php/apps/files_sharing/api/v1/shares"
+V1 = "/ocs/v1.php/apps/files_sharing/api/v1/shares"
+
+
+def _session(target):
+    cred = target["users"][UID]
+    s = requests.Session()
+    s.auth = (cred["login"], cred["app_password"])
+    s.headers.update({"OCS-APIRequest": "true", "Accept": "application/json"})
+    return target["base_url"], s
+
+
+def test_list_is_an_ocs_list(target):
+    base, s = _session(target)
+    for path, code in ((V2, 200), (V1, 100)):
+        r = s.get(f"{base}{path}", params={"format": "json"})
+        assert r.status_code == 200
+        body = r.json()["ocs"]
+        assert body["meta"]["statuscode"] == code and isinstance(body["data"], list)
+
+
+def test_public_link_round_trip(target):
+    base, s = _session(target)
+    files = f"{base}/remote.php/dav/files/{UID}"
+    s.request("DELETE", f"{files}/pin-share")
+    assert s.request("MKCOL", f"{files}/pin-share").status_code == 201
+    assert s.put(f"{files}/pin-share/a.txt", data=b"a").status_code in (201, 204)
+    try:
+        r = s.post(f"{base}{V2}", params={"format": "json"},
+                   data={"path": "/pin-share/a.txt", "shareType": 3, "label": "Team",
+                         "expireDate": "2030-01-31"})
+        if r.status_code == 403:
+            pytest.skip("app passwords lack sharing:rw (decision pending)")
+        assert r.status_code == 200, r.text
+        share = r.json()["ocs"]["data"]
+        sid = share["id"]
+        assert (share["share_type"], share["path"], share["item_type"]) == (3, "/pin-share/a.txt", "file")
+        assert share["label"] == "Team" and share["expiration"] == "2030-01-31 00:00:00"
+        assert share["password"] is None and share["url"].endswith(share["token"])
+
+        # Other share types are refused, not pretended.
+        r = s.post(f"{base}{V2}", params={"format": "json"},
+                   data={"path": "/pin-share/a.txt", "shareType": 0, "shareWith": "bob"})
+        assert r.status_code == 400
+
+        # path filter, and subfiles of the folder.
+        r = s.get(f"{base}{V2}", params={"format": "json", "path": "/pin-share/a.txt"})
+        assert [d["id"] for d in r.json()["ocs"]["data"]] == [sid]
+        r = s.get(f"{base}{V2}", params={"format": "json", "path": "/pin-share", "subfiles": "true"})
+        assert [d["id"] for d in r.json()["ocs"]["data"]] == [sid]
+        r = s.get(f"{base}{V2}", params={"format": "json", "path": "/pin-share"})
+        assert r.json()["ocs"]["data"] == []
+
+        # Edits persist: label, note, password, hide download.
+        r = s.put(f"{base}{V2}/{sid}", params={"format": "json"},
+                  data={"note": "hi", "password": "Secret-123-pin", "hideDownload": "true"})
+        assert r.status_code == 200, r.text
+        got = s.get(f"{base}{V1}/{sid}", params={"format": "json"}).json()["ocs"]
+        assert got["meta"]["statuscode"] == 100
+        one = got["data"][0]
+        assert (one["label"], one["note"], one["hide_download"]) == ("Team", "hi", 1)
+        assert one["password"]
+
+        # An unknown id is a 404, on v1 inside HTTP 200.
+        r = s.get(f"{base}{V2}/00000000-0000-0000-0000-000000000000", params={"format": "json"})
+        assert r.status_code == 404
+        r = s.get(f"{base}{V1}/00000000-0000-0000-0000-000000000000", params={"format": "json"})
+        assert r.status_code == 200 and r.json()["ocs"]["meta"]["statuscode"] == 404
+
+        assert s.delete(f"{base}{V2}/{sid}", params={"format": "json"}).status_code == 200
+        r = s.get(f"{base}{V2}", params={"format": "json", "path": "/pin-share/a.txt"})
+        assert r.json()["ocs"]["data"] == []
+    finally:
+        s.request("DELETE", f"{files}/pin-share")

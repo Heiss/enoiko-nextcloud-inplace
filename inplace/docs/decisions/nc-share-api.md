@@ -1,0 +1,46 @@
+---
+type: Decision
+title: The OCS share API is a front over upstream's share links
+description: files_sharing/api/v1/shares answered by the layer in Nextcloud's shape over ShareService; public links first; label, note and hide-download in a layer table.
+tags: [sharing, compatibility]
+status: draft
+generated: { by: claude-code/claude-opus-5-5, at: "2026-12-21T23:10:00Z" }
+---
+
+# Context
+
+Every Nextcloud client's share sheet uses the OCS share API
+(`/ocs/v{1,2}.php/apps/files_sharing/api/v1/shares`). Upstream Enoiko has
+public links under `/api/shares` (`ShareService`, keyed by item UUID) and
+user shares as role grants under `/api/grants`, but no OCS share API.
+
+# Decision
+
+`src/inplace/shares.rs` answers the OCS share API in Nextcloud's shape:
+
+* Items are addressed by their path in the session's tree. The answer
+  carries Nextcloud's fields, with item ids being Nextcloud file ids.
+* Creating, changing and deleting a link goes through `ShareService`,
+  which authorizes it (`Permission::Share` on the item, ownership of the
+  link).
+* `label`, `note` and `hideDownload`, which upstream does not store, are
+  kept in `inplace.nc_share_meta` (layer schema step 5), so an edit is
+  never silently dropped. The row goes with the link.
+* The password hash is not sent. A placeholder says that a password is
+  set.
+* OCS v1 answers `statuscode` 100 inside HTTP 200; v2 uses the HTTP status.
+* Policy: `sharing` area, read to list, write to change, as upstream's
+  `/api/shares` declares.
+
+Public links (`shareType=3`) are the first step. User and group shares
+(role grants) and `shared_with_me` are the next. Until then a user share
+is refused with OCS 400, and `shared_with_me` answers an empty list.
+
+Known limits: an expiry date can be set and changed but not removed,
+because `UpdateShareDto` has no way to clear it.
+
+# Consequences
+
+`sharing.list` matches. `sharing.public-link` needs `sharing:rw`, which
+app passwords do not carry upstream. That is the person's call, so it is
+asked separately. The round trip is pinned by `test_shares.py`.

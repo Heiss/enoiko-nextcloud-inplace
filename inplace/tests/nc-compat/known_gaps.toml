@@ -22,12 +22,8 @@ item = 6
 reason = "calendar-data comes back with Enoiko's PRODID: upstream stores the components, not the VCALENDAR wrapper the client sent"
 item = 2
 
-["sharing.list"]
-reason = "OCS share API (files_sharing/api/v1/shares) not implemented"
-item = 5
-
 ["sharing.public-link"]
-reason = "OCS share API (files_sharing/api/v1/shares) not implemented"
+reason = "creating a link needs sharing:rw, which app passwords do not carry (decision pending)"
 item = 5
 
 ["litmus.basic"]

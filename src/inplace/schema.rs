@@ -73,6 +73,18 @@ const STEPS: &[(i32, &str)] = &[
             updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
          );",
     ),
+    (
+        5,
+        // What Nextcloud keeps about a public link and upstream does not
+        // (src/inplace/shares.rs). No row: empty label and note, downloads
+        // allowed. Goes with the link.
+        "CREATE TABLE inplace.nc_share_meta (
+            share_id      UUID PRIMARY KEY REFERENCES storage.shares (id) ON DELETE CASCADE,
+            label         TEXT NOT NULL DEFAULT '',
+            note          TEXT NOT NULL DEFAULT '',
+            hide_download BOOLEAN NOT NULL DEFAULT false
+         );",
+    ),
 ];
 
 /// Arbitrary, fixed: the advisory-lock key of the layer's migrator.
