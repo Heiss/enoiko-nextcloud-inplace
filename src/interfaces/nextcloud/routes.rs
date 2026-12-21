@@ -257,12 +257,13 @@ pub fn nextcloud_routes_with_state(state: Arc<AppState>) -> Router<Arc<AppState>
     let state_for_inplace = state;
 
     // inplace seam: `/remote.php/dav/` itself, principals, calendar and
-    // address-book homes (src/inplace/dav/), replacing the bare probe route;
+    // address-book homes (src/inplace/dav/), replacing the bare probe route,
+    // and the Notes API (src/inplace/notes.rs);
     // `OC-ETag` mirrored on the protected surface (src/inplace/files.rs).
     Router::new()
         .merge(public)
         .merge(protected.layer(middleware::map_response(crate::inplace::files::oc_etag)))
-        .merge(crate::inplace::dav::routes(state_for_inplace))
+        .merge(crate::inplace::routes(state_for_inplace))
 }
 
 // ──────────────── Handler glue ────────────────

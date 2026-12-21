@@ -22,14 +22,6 @@ item = 6
 reason = "calendar-data comes back with Enoiko's PRODID: upstream stores the components, not the VCALENDAR wrapper the client sent"
 item = 2
 
-["notes.list"]
-reason = "Notes API (/index.php/apps/notes/api/v1) not implemented"
-item = 5
-
-["notes.settings"]
-reason = "Notes API (/index.php/apps/notes/api/v1) not implemented"
-item = 5
-
 ["sharing.list"]
 reason = "OCS share API (files_sharing/api/v1/shares) not implemented"
 item = 5

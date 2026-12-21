@@ -1,6 +1,7 @@
 # Update Log
 
 ## 2026-12-21
+* **Creation**: Decision [The Notes API serves notes as plain files](decisions/nc-notes-api.md): Notes API v1 (`src/inplace/notes.rs`); `notes.list` and `notes.settings` match, writes pinned by `test_notes.py`. Baseline 36 of 48. The layer's routes and policy declarations are now reached through one aggregator each (`inplace::routes`, `inplace::declare_policies`).
 * **Update**: litmus `copymove` passes on `/remote.php/dav/files/` since COPY is forwarded to native WebDAV (seen in CI; litmus is not installed in the agent sandbox).
 * **Update**: Upstream Enoiko `main` (v0.11.0 + 3) merged into the layer without conflicts. Tags cannot be pushed from the agent environment, so CI's spec drift jobs fetch upstream's release tags themselves (seam in `ci.yml`). Baseline after the merge: 32 of 48.
 * **Creation**: Decision [status.php reports Nextcloud](decisions/nc-productname.md), chosen by the person; `core.status` matches.

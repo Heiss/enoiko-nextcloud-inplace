@@ -10,8 +10,35 @@ pub mod files;
 pub mod legacy_webdav;
 pub mod nc_profile;
 pub mod nc_uid;
+pub mod notes;
 pub mod ocs_user;
 pub mod props;
 pub mod schema;
 pub mod text_preview;
 pub mod trash;
+
+use std::sync::Arc;
+
+/// Every route the layer adds beside upstream's Nextcloud surface (one seam
+/// in `interfaces/nextcloud/routes.rs`).
+pub fn routes(
+    state: Arc<crate::common::di::AppState>,
+) -> axum::Router<Arc<crate::common::di::AppState>> {
+    axum::Router::new()
+        .merge(dav::routes(state.clone()))
+        .merge(notes::routes(state))
+}
+
+/// Policy declarations for those routes (one seam in
+/// `interfaces/api/policy_declarations.rs`).
+pub fn declare_policies(reg: &mut crate::application::services::scope_table::PolicyRegistry) {
+    dav::declare_policies(reg);
+    notes::declare_policies(reg);
+}
+
+/// The operations of [`declare_policies`], which appear in no spec.
+pub fn non_spec_ops() -> Vec<crate::application::ports::scope_ports::Op> {
+    let mut ops = dav::non_spec_ops();
+    ops.extend(notes::non_spec_ops());
+    ops
+}

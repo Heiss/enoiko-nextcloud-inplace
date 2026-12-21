@@ -63,6 +63,16 @@ const STEPS: &[(i32, &str)] = &[
             updated_at   TIMESTAMPTZ NOT NULL DEFAULT now()
          );",
     ),
+    (
+        4,
+        // The Notes app's per-user settings (src/inplace/notes.rs). No row:
+        // the app's defaults. One small row per user who changed one.
+        "CREATE TABLE inplace.nc_notes_settings (
+            user_id    UUID PRIMARY KEY REFERENCES auth.users (id) ON DELETE CASCADE,
+            settings   JSONB NOT NULL,
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+         );",
+    ),
 ];
 
 /// Arbitrary, fixed: the advisory-lock key of the layer's migrator.
