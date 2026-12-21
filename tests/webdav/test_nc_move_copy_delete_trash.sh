@@ -12,10 +12,9 @@
 #             `Overwrite: T` succeed identically. Asserted as
 #             current-behaviour pins so any future "we now
 #             honour Overwrite" change is caught.
-#   G7     — COPY method is not dispatched by handle_nc_webdav,
-#             so it falls through to METHOD_NOT_ALLOWED (405).
-#             Pinned; a future COPY implementation will flip
-#             this to 201/204 and the test will trip.
+#   G7     — COPY copies (inplace fork: forwarded to native /webdav/
+#             COPY, src/inplace/files.rs): 201, both files present,
+#             and Overwrite: F onto the copy → 412.
 # =============================================================
 
 set -euo pipefail
@@ -187,24 +186,28 @@ STATUS=$(nc_curl -o /dev/null -w "%{http_code}" -X MOVE \
 pass "G6: folder MOVE relocates the whole subtree"
 
 # ─────────────────────────────────────────────────────────────
-# G7 — COPY method (pinned: not implemented → 405)
+# G7 — COPY (inplace fork: forwarded to native /webdav/ COPY)
+#
+# Upstream pinned 405 here; the fork implements COPY, so the pin
+# becomes positive: 201, content copied, source kept, and a second
+# COPY with Overwrite: F onto the copy refused with 412.
 # ─────────────────────────────────────────────────────────────
-echo "  G7: COPY method (pinned: handler not implemented → 405)"
+echo "  G7: COPY copies; Overwrite: F onto the copy → 412"
 put_nc_file "g7-source.txt" "G7 contents"
 STATUS=$(nc_curl -o /dev/null -w "%{http_code}" -X COPY \
     -H "Destination: $NC_FILES_BASE/g7-copy.txt" \
     "$NC_FILES_BASE/g7-source.txt")
-case "$STATUS" in
-    405)
-        pass "G7: COPY → 405 METHOD_NOT_ALLOWED (handler not implemented) — pinned"
-        ;;
-    201|204)
-        fail "G7: COPY now succeeds ($STATUS) — handler was implemented; update pin and add positive assertions."
-        ;;
-    *)
-        fail "G7: unexpected status $STATUS"
-        ;;
-esac
+[[ "$STATUS" == "201" ]] || fail "G7: COPY expected 201, got $STATUS"
+[[ "$(nc_curl "$NC_FILES_BASE/g7-copy.txt")" == "G7 contents" ]] \
+    || fail "G7: copy does not carry the source's content"
+[[ "$(nc_status_propfind_depth0 "$NC_FILES_BASE/g7-source.txt")" == "207" ]] \
+    || fail "G7: source vanished after COPY"
+STATUS=$(nc_curl -o /dev/null -w "%{http_code}" -X COPY \
+    -H "Destination: $NC_FILES_BASE/g7-copy.txt" -H "Overwrite: F" \
+    "$NC_FILES_BASE/g7-source.txt")
+[[ "$STATUS" == "412" ]] || fail "G7: COPY with Overwrite: F onto an existing file expected 412, got $STATUS"
+nc_curl -o /dev/null -X DELETE "$NC_FILES_BASE/g7-copy.txt"
+pass "G7: COPY → 201, content copied, Overwrite: F → 412"
 
 # ─────────────────────────────────────────────────────────────
 # G8 — DELETE a file → 204 + GET 404 + appears in trash

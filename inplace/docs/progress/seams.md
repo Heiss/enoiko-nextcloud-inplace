@@ -30,6 +30,7 @@ explains why seams are kept this small.
 | `src/interfaces/nextcloud/trashbin_handler.rs` | dispatch maps `trash/<name>.d<ts>` through `inplace::trash::resolve_subpath`; the PROPFIND writers take an `inplace::trash::Extras` (one extra parameter each) for the href segment and the size | keep upstream's side, re-add the resolve call, the `extras` parameter and its three uses |
 | `src/interfaces/nextcloud/status_handler.rs` | `productname` is `Nextcloud` and `extendedSupport: false` is added to the status.php body | keep upstream's side, change the name and re-add the key |
 | `tests/api/nc_status_capabilities.hurl` | asserts `productname == "Nextcloud"` | keep upstream's side, change the one assertion |
+| `tests/webdav/test_nc_move_copy_delete_trash.sh` | G7 pins COPY working (201, Overwrite: F → 412) instead of upstream's 405 | keep upstream's side, re-apply the G7 block |
 | `Cargo.toml`, `Cargo.lock` | `font8x8` dependency (text previews) | take upstream's side, re-run `cargo add font8x8@0.3.1` |
 | `src/interfaces/nextcloud/report_handler.rs` | `write_multistatus_start` declares `xmlns:ocs` | keep upstream's side, re-add the one attribute |
 | `.github/workflows/ci.yml` | after the two `fetch-tags: true` checkouts (spec drift jobs), a step fetches upstream's release tags, because the fork has none and `git describe` feeds the spec's version | keep upstream's side, re-add the step after each such checkout |
