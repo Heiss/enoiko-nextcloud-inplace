@@ -1,6 +1,7 @@
 # Update Log
 
 ## 2026-12-21
+* **Creation**: Decision [Trash items carry Nextcloud's names](decisions/nc-trash-names.md): `<name>.d<ts>` hrefs (UUID kept on a collision and always accepted) and real sizes; `files.trashbin` matches, pinned by `test_trash_names.py`.
 * **Update**: `/remote.php/webdav/` serves the tree in place (hrefs and `Destination` mapped, `src/inplace/legacy_webdav.rs`) instead of a 301 that WebDAV clients do not follow; `files.propfind-legacy-webdav` matches, pinned by `test_legacy_webdav.py`.
 * **Creation**: Decision [Nextcloud file properties and text previews come from the layer](decisions/nc-file-props-and-text-previews.md): the missing file props, text/Markdown previews and `OC-ETag` on GET; `files.propfind-root`, `files.chunked-v2`, `files.move-copy` and `files.put-propfind` (bob) match, baseline 15 → 22 of 48.
 * **Update**: Two file-surface gaps closed (item 5 of the roadmap): the favourites `REPORT` is well-formed XML again (missing `xmlns:ocs`), and `COPY` on `/remote.php/dav/files/` is forwarded to the native WebDAV implementation (`src/inplace/files.rs`), so `files.favorites` matches and `files.move-copy` differs only in file properties. Two new one-line seams.

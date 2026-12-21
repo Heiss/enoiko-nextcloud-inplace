@@ -12,3 +12,4 @@ pub mod nc_uid;
 pub mod props;
 pub mod schema;
 pub mod text_preview;
+pub mod trash;

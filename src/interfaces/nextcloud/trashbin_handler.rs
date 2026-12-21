@@ -31,6 +31,8 @@ pub async fn handle_nc_trashbin(
     subpath: String,
 ) -> Result<Response<Body>, AppError> {
     let method = req.method().clone();
+    // inplace seam: `trash/<name>.d<ts>` (Nextcloud's naming) → `trash/<uuid>`.
+    let subpath = crate::inplace::trash::resolve_subpath(&state, session.user.id, subpath).await;
     let subpath_trimmed = subpath.trim_matches('/');
 
     match method.as_str() {
@@ -110,10 +112,19 @@ async fn handle_propfind(
     // would make every follow-up MOVE/DELETE from a non-home client
     // 403 before the handler runs — the composite-credential Hurl
     // regression caught this (B5 in `nc_multidrive_move_regression`).
+    // inplace seam: Nextcloud's item names and sizes.
+    let extras = crate::inplace::trash::Extras::load(&state, &items).await;
     let mut buf = Vec::new();
-    write_trashbin_multistatus(&mut buf, &items, &session.raw_username, chroot, file_id_svc)
-        .await
-        .map_err(|e| AppError::internal_error(format!("XML generation failed: {}", e)))?;
+    write_trashbin_multistatus(
+        &mut buf,
+        &items,
+        &session.raw_username,
+        chroot,
+        file_id_svc,
+        &extras,
+    )
+    .await
+    .map_err(|e| AppError::internal_error(format!("XML generation failed: {}", e)))?;
 
     Ok(Response::builder()
         .status(StatusCode::MULTI_STATUS)
@@ -322,6 +333,7 @@ async fn write_trashbin_multistatus<W: std::io::Write>(
     username: &str,
     chroot: &crate::application::dtos::folder_dto::FolderDto,
     file_id_svc: Option<&Arc<NextcloudFileIdService>>,
+    extras: &crate::inplace::trash::Extras,
 ) -> Result<(), String> {
     let mut xml = Writer::new(writer);
 
@@ -369,7 +381,15 @@ async fn write_trashbin_multistatus<W: std::io::Write>(
             );
             continue;
         }
-        write_trash_item_response(&mut xml, item, username, chroot, file_id_svc, &id_map)?;
+        write_trash_item_response(
+            &mut xml,
+            item,
+            username,
+            chroot,
+            file_id_svc,
+            &id_map,
+            extras,
+        )?;
     }
 
     xml.write_event(Event::End(BytesEnd::new("d:multistatus")))
@@ -433,6 +453,7 @@ fn write_trash_item_response<W: std::io::Write>(
     chroot: &crate::application::dtos::folder_dto::FolderDto,
     file_id_svc: Option<&Arc<NextcloudFileIdService>>,
     id_map: &HashMap<Uuid, i64>,
+    extras: &crate::inplace::trash::Extras,
 ) -> Result<(), String> {
     xml.write_event(Event::Start(BytesStart::new("d:response")))
         .map_err(|e| e.to_string())?;
@@ -442,7 +463,7 @@ fn write_trash_item_response<W: std::io::Write>(
         "{}/remote.php/dav/trashbin/{}/trash/{}",
         crate::common::config::server_base_path(),
         username,
-        item.id
+        urlencoding::encode(extras.segment(item))
     );
     write_text_element(xml, "d:href", &href)?;
 
@@ -485,7 +506,9 @@ fn write_trash_item_response<W: std::io::Write>(
     write_text_element(xml, "d:getcontenttype", &content_type)?;
 
     // d:getcontentlength
-    write_text_element(xml, "d:getcontentlength", "0")?;
+    let mut sbuf = [0u8; 20];
+    let size = crate::common::fmt::u64_str(&mut sbuf, extras.size(item));
+    write_text_element(xml, "d:getcontentlength", size)?;
 
     // oc:fileid and oc:id — resolved up front in a batch query.
     let file_id = nc_id_of(id_map, &item.original_id);
@@ -517,7 +540,7 @@ fn write_trash_item_response<W: std::io::Write>(
     write_text_element(xml, "oc:permissions", "")?;
 
     // oc:size
-    write_text_element(xml, "oc:size", "0")?;
+    write_text_element(xml, "oc:size", size)?;
 
     xml.write_event(Event::End(BytesEnd::new("d:prop")))
         .map_err(|e| e.to_string())?;

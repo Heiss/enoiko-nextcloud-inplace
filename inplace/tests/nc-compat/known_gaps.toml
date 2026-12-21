@@ -27,10 +27,6 @@ accounts = ["Alice"]
 reason = "oc:owner-display-name is the uid, not the display name"
 item = 5
 
-["files.trashbin"]
-reason = "trash items are `<uuid>` instead of `<name>.d<timestamp>`; getcontentlength 0"
-item = 6
-
 ["files.versions"]
 reason = "/remote.php/dav/versions/ not implemented"
 item = 6
