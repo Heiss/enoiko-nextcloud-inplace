@@ -38,3 +38,4 @@
 * [Activity app, recorded from the file tables](nc-activity.md) - the activity API, filled from triggers on the file tables and fanned out per user.
 * [File locks like Nextcloud's files_lock](nc-files-lock.md) - user locks over WebDAV and OCS, nc:lock properties, 423 for everyone but the owner.
 * [Download limits of public links over files_downloadlimit](nc-download-limit.md) - Nextcloud's download-limit API over Enoiko's per-link cap.
+* [Shares by mail as upstream links that remember their recipient](nc-share-by-mail.md) - sharebymail (shareType 4) over Enoiko's links.

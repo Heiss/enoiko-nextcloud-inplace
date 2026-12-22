@@ -620,17 +620,21 @@ impl Run<'_> {
             .await
             .map_err(|e| e.to_string())?;
         let meta = Meta {
-            // A link sent by mail says to whom, as Nextcloud shows it.
-            label: r
-                .opt("label")
-                .or_else(|| r.opt("share_with"))
-                .unwrap_or_default(),
+            label: r.opt("label").unwrap_or_default(),
             note: r.text("note"),
             hide_download: r.int("hide_download") != 0,
         };
         write_meta(&self.dst.pool, share.id(), &meta)
             .await
             .map_err(db)?;
+        // A link sent by mail stays a share by mail, to the same address.
+        if r.int("share_type") == kind::EMAIL
+            && let Some(to) = r.opt("share_with")
+        {
+            crate::inplace::share_mail::write(&self.dst.pool, share.id(), &to)
+                .await
+                .map_err(db)?;
+        }
         self.dst
             .authz
             .set_role(

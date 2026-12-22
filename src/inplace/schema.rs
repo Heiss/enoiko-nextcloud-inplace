@@ -566,6 +566,15 @@ const STEPS: &[(i32, &str)] = &[
             created_at TIMESTAMPTZ NOT NULL DEFAULT now()
          );",
     ),
+    (
+        16,
+        // Shares by mail (sharebymail, decision nc-share-by-mail.md): the
+        // address an upstream link was sent to. Gone with the link.
+        "CREATE TABLE inplace.nc_mail_shares (
+            share_id UUID PRIMARY KEY REFERENCES storage.shares (id) ON DELETE CASCADE,
+            email    TEXT NOT NULL
+         );",
+    ),
     // 100-199: the Nextcloud importer (src/inplace/import/).
     (
         100,

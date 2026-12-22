@@ -85,12 +85,14 @@ fn files_sharing() -> Value {
             "always_show_unique": true,
             "minSearchStringLength": 0,
         },
+        // Shares by mail (src/inplace/share_mail.rs). Links take no
+        // uploads here, so neither do they.
         "sharebymail": {
-            "enabled": false,
-            "send_password_by_mail": false,
+            "enabled": true,
+            "send_password_by_mail": true,
             "upload_files_drop": off(),
-            "password": { "enabled": false, "enforced": false },
-            "expire_date": { "enabled": false, "enforced": false },
+            "password": { "enabled": true, "enforced": false },
+            "expire_date": { "enabled": true, "enforced": false },
         },
     })
 }

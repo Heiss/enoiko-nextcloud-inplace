@@ -1,6 +1,7 @@
 # Update Log
 
 ## 2026-12-22
+* **Decision** (draft): [shares by mail](decisions/nc-share-by-mail.md), measured on the reference; links plus `inplace.nc_mail_shares` (layer step 16), mailed through the instance's mail sender; the importer keeps type-4 shares. `test_share_by_mail.py` passes on both targets.
 * **Decision** (draft): [download limits](decisions/nc-download-limit.md), measured on the reference and implemented over upstream's per-link cap (`src/inplace/download_limit.rs`, `downloadlimit` capability). `test_download_limit.py` passes on both targets.
 * **Decision** (draft): [file locks](decisions/nc-files-lock.md), measured on the reference and implemented: layer schema step 15, `src/inplace/file_locks.rs`, `X-User-Lock` LOCK/UNLOCK, OCS lock API, `nc:lock*` in PROPFIND, the `files.locking` capability. `test_file_locks.py` passes on both targets.
 * **Progress**: share mounts step 3. MOVE and COPY across a mount boundary are measured on the reference and implemented (`src/inplace/mount_transfer.rs`); `test_move_and_copy_across_a_share_boundary` passes on both targets. Chunked uploads into a mount are written there too (`test_chunked_upload_into_a_share`). `shared_with_me=true` in the OCS share API lists the mounts (`test_shared_with_me_lists_mounts`), and `oc:owner-id` carries the Nextcloud uid as spelled (`Alice`), not the stored lowercase name.

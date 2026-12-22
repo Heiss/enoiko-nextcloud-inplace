@@ -55,6 +55,8 @@ use crate::interfaces::nextcloud::basic_auth_middleware::basic_auth_middleware;
 use crate::interfaces::nextcloud::session::SharedNcSession;
 use crate::interfaces::nextcloud::webdav_handler::{nc_resolve_or_fallback, nc_to_internal_path};
 
+use super::share_mail;
+
 const V1_SHARES: &str = "/ocs/v1.php/apps/files_sharing/api/v1/shares";
 const V1_SHARE: &str = "/ocs/v1.php/apps/files_sharing/api/v1/shares/{id}";
 const V2_SHARES: &str = "/ocs/v2.php/apps/files_sharing/api/v1/shares";
@@ -664,7 +666,13 @@ impl Ctx {
                 .unwrap_or_default(),
             Err(_) => Meta::default(),
         };
-        Ok(self.render(share, &item, &meta))
+        let mut v = self.render(share, &item, &meta);
+        if let Ok(id) = Uuid::parse_str(&share.id)
+            && let Some(to) = share_mail::load(&self.state, &[id]).await.get(&id)
+        {
+            share_mail::mark(&mut v, to);
+        }
+        Ok(v)
     }
 
     /// Every link the caller owns.
@@ -1123,6 +1131,7 @@ async fn list(
         .filter_map(|s| Uuid::parse_str(&s.id).ok())
         .collect();
     let metas = load_meta(&ctx.state, &ids).await;
+    let mails = share_mail::load(&ctx.state, &ids).await;
     let wanted = |item: &Item| match &want_path {
         None => true,
         Some(p) if subfiles => {
@@ -1140,14 +1149,15 @@ async fn list(
         if !wanted(&item) {
             continue;
         }
-        let meta = Uuid::parse_str(&share.id)
-            .ok()
+        let id = Uuid::parse_str(&share.id).ok();
+        let meta = id
             .and_then(|id| metas.get(&id).cloned())
             .unwrap_or_default();
-        out.push((
-            share.created_at.timestamp(),
-            ctx.render(share, &item, &meta),
-        ));
+        let mut v = ctx.render(share, &item, &meta);
+        if let Some(to) = id.and_then(|id| mails.get(&id)) {
+            share_mail::mark(&mut v, to);
+        }
+        out.push((share.created_at.timestamp(), v));
     }
     let users = match ctx.all_user_shares().await {
         Ok(u) => u,
@@ -1196,11 +1206,14 @@ async fn create(
         .get("shareType")
         .and_then(|s| s.parse().ok())
         .unwrap_or(-1);
-    if share_type != SHARE_TYPE_LINK && share_type != SHARE_TYPE_USER {
+    if share_type != SHARE_TYPE_LINK
+        && share_type != SHARE_TYPE_USER
+        && share_type != share_mail::SHARE_TYPE_MAIL
+    {
         return ocs_error(
             &uri,
             StatusCode::BAD_REQUEST,
-            "Only user shares and public links are supported on this server",
+            "Only user shares, public links and shares by mail are supported on this server",
         );
     }
     let (item_id, item) = match ctx.resolve(path).await {
@@ -1210,6 +1223,30 @@ async fn create(
     if share_type == SHARE_TYPE_USER {
         return create_user_share(&ctx, auth, &uri, &p, &item_id, &item).await;
     }
+    // A share by mail is a link that remembers its recipient.
+    let mail = if share_type == share_mail::SHARE_TYPE_MAIL {
+        let to = p.get("shareWith").map(|s| s.trim()).unwrap_or_default();
+        if to.is_empty() {
+            return ocs_error(
+                &uri,
+                StatusCode::FORBIDDEN,
+                "Share recipient should not be empty",
+            );
+        }
+        if !share_mail::valid(to) {
+            return ocs_error(
+                &uri,
+                StatusCode::NOT_FOUND,
+                "Please specify a valid email address",
+            );
+        }
+        if share_mail::already_sent(&ctx.state, ctx.session.user.id, &item_id, to).await {
+            return ocs_error(&uri, StatusCode::FORBIDDEN, "Failed to create share.");
+        }
+        Some(to.to_string())
+    } else {
+        None
+    };
     let expires_at = match p.get("expireDate").filter(|s| !s.is_empty()) {
         Some(s) => match parse_expire(s) {
             Some(t) => Some(t),
@@ -1246,7 +1283,60 @@ async fn create(
     {
         return ocs_from(&uri, e);
     }
-    ocs(&uri, StatusCode::OK, "", ctx.render(&share, &item, &meta))
+    let mut out = ctx.render(&share, &item, &meta);
+    if let Some(to) = &mail {
+        if let Err(r) = send_by_mail(&ctx, &uri, &share, &item, to, p.get("password")).await {
+            return r;
+        }
+        share_mail::mark(&mut out, to);
+    }
+    ocs(&uri, StatusCode::OK, "", out)
+}
+
+/// Record and mail a new share by mail. Like Nextcloud, a share whose mail
+/// fails is withdrawn again, so nobody holds a link that never arrived.
+async fn send_by_mail(
+    ctx: &Ctx,
+    uri: &Uri,
+    share: &ShareDto,
+    item: &Item,
+    to: &str,
+    password: Option<&String>,
+) -> Result<(), Response> {
+    let id = Uuid::parse_str(&share.id).map_err(|_| {
+        ocs_error(
+            uri,
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to create share.",
+        )
+    })?;
+    let password = password.map(String::as_str).filter(|s| !s.is_empty());
+    let sent = match share_mail::save(&ctx.state, id, to).await {
+        Ok(()) => share_mail::notify(
+            &ctx.state,
+            &ctx.display_name,
+            &item.name,
+            &share.url,
+            to,
+            password,
+        )
+        .await
+        .is_ok(),
+        Err(_) => false,
+    };
+    if sent {
+        return Ok(());
+    }
+    if let Ok(svc) = ctx.shares()
+        && let Err(e) = svc.delete_shared_link(id, ctx.session.user.id).await
+    {
+        tracing::warn!(target: "oxicloud::inplace", error = %e, "could not withdraw unsent share by mail");
+    }
+    Err(ocs_error(
+        uri,
+        StatusCode::FORBIDDEN,
+        "Failed to send share by email.",
+    ))
 }
 
 /// `GET shares/{id}` — a list of one, as Nextcloud answers.
@@ -1354,7 +1444,13 @@ async fn update(
         return ocs_from(&uri, e);
     }
     match ctx.item_of(&share).await {
-        Some(item) => ocs(&uri, StatusCode::OK, "", ctx.render(&share, &item, &meta)),
+        Some(item) => {
+            let mut v = ctx.render(&share, &item, &meta);
+            if let Some(to) = share_mail::load(&ctx.state, &[id]).await.get(&id) {
+                share_mail::mark(&mut v, to);
+            }
+            ocs(&uri, StatusCode::OK, "", v)
+        }
         None => ocs_error(
             &uri,
             StatusCode::NOT_FOUND,
