@@ -8,6 +8,8 @@
 //! run it: `inplace/docs/playbooks/import-from-nextcloud.md`.
 
 mod account;
+// Also read by the provisioning API (`cloud/users` `quota`).
+pub(crate) use account::parse_quota;
 mod activity;
 mod albums;
 mod comments;

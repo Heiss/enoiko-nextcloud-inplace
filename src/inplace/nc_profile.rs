@@ -74,6 +74,12 @@ pub async fn warm(pool: Option<&PgPool>, user_id: Uuid, uid: &str) {
     display_name(pool, user_id, uid).await;
 }
 
+/// Drop the cached display name of `user_id` (uid `uid`) after it changed.
+pub fn forget(user_id: Uuid, uid: &str) {
+    BY_USER.invalidate(&user_id);
+    BY_UID.invalidate(&uid.to_ascii_lowercase());
+}
+
 /// The cached display name of the account named `owner` (any case), or
 /// `owner` itself.
 pub fn display_name_for(owner: &str) -> Arc<str> {
