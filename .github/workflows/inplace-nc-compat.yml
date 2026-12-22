@@ -48,8 +48,8 @@ jobs:
         with:
           prefix-key: "v2-inplace-ubuntu-24.04"  # v2: drops caches built for target-cpu=native
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Install litmus
-        run: sudo apt-get update -q && sudo apt-get install -y litmus python3-venv
+      - name: Install litmus and the desktop client
+        run: sudo apt-get update -q && sudo apt-get install -y litmus python3-venv nextcloud-desktop-cmd
       - name: Build enoiko
         run: cargo build --profile ci --features plugins --bin enoiko
       - name: Run nc-compat
@@ -60,6 +60,12 @@ jobs:
       - name: Import a prepared Nextcloud and compare accounts
         if: ${{ !cancelled() }}
         run: bash inplace/tests/nc-import/run.sh
+        env:
+          BUILD_TARGET: ci
+      # Goes on with the Nextcloud the step before has built.
+      - name: Rehearse the whole move with a Nextcloud in use
+        if: ${{ !cancelled() }}
+        run: bash inplace/tests/nc-import/run.sh rehearsal
         env:
           BUILD_TARGET: ci
       - name: litmus output

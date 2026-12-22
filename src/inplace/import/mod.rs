@@ -58,9 +58,11 @@ pub enum Action {
         /// Every account that is not imported yet.
         #[arg(long, conflicts_with = "users")]
         all: bool,
-        /// Import an already imported account again. DELETES the Enoiko
-        /// account first, with everything changed in it since.
-        #[arg(long, conflicts_with = "all")]
+        /// Import already imported accounts again, to bring what changed in
+        /// Nextcloud since. DELETES each Enoiko account first, with everything
+        /// changed in it. With --all it leaves out accounts that were used in
+        /// Enoiko since their import; name those with --user.
+        #[arg(long)]
         replace: bool,
         /// Show what would be imported; writes nothing.
         #[arg(long)]
@@ -213,16 +215,30 @@ async fn import(
     let dst = Target::open().await?;
     remember_instance(src, &dst).await?;
     oauth::clients(src, &dst).await?;
-    if all {
-        let done: Vec<String> =
-            sqlx::query_scalar("SELECT nc_uid FROM inplace.nc_imports WHERE state = 'done'")
-                .fetch_all(dst.pool.as_ref())
-                .await
-                .map_err(|e| format!("Enoiko database: {e}"))?;
-        users = account::uids(src).await?;
-        users.retain(|u| !done.contains(u));
-    }
     let mut failed = 0u8;
+    if all {
+        let done = account::done(&dst).await?;
+        users = account::uids(src).await?;
+        for uid in done.keys().filter(|u| !users.contains(u)) {
+            println!(
+                "{uid}: no longer in Nextcloud; its Enoiko account stays until you delete it there"
+            );
+        }
+        users.retain(|uid| match done.get(uid) {
+            None => true,
+            Some(_) if !replace => false,
+            Some(used) => {
+                if *used {
+                    failed = 1;
+                    println!(
+                        "{uid}: LEFT OUT, it was used in Enoiko since its import; to import it \
+                         again and lose what changed in Enoiko, name it with --user"
+                    );
+                }
+                !*used
+            }
+        });
+    }
     for uid in &users {
         println!("{uid}: importing");
         match account::import(src, &dst, uid, replace).await {

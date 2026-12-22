@@ -1,6 +1,8 @@
 # Update Log
 
 ## 2026-12-22
+* **Update**: the whole move is rehearsed (`inplace/tests/nc-import/rehearse.py`, in CI): Nextcloud in use, a desktop client, the switch, shares. Findings fixed: `import --all --replace` brings every account up to date; what others hold of an account survives its second import (schema step 109). The [playbook](playbooks/import-from-nextcloud.md) has the order.
+* **Decision** (draft): [shared calendars and address books](decisions/nc-shared-collections.md) keep Nextcloud's address, owner and rights; recipients' own names and colours come over.
 * **Update**: the importer brings the [activity stream](decisions/nc-activity.md) and [comments](decisions/nc-comments.md) with their read marks and the [online status](decisions/nc-user-status.md) (`src/inplace/import/`, layer schema step 108); imported app passwords with file access may share ([decision](decisions/nc-app-password-sharing.md)).
 * **Update**: `enoiko nextcloud shares` brings whom [photo albums](decisions/nc-photo-albums.md) are shared with and who added which photo (schema step 107).
 * **Update**: Enoiko's photo page has a tab "Albums" (`/api/photos/albums`): create, fill, rename, share and leave [photo albums](decisions/nc-photo-albums.md).

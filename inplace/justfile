@@ -28,7 +28,8 @@ nc-reference-up:
 nc-reference-down:
     bash tests/nc-compat/nc-reference.sh down
 
-# Importer suite. --reseed builds the Nextcloud source from scratch.
+# Importer suite. --reseed builds the Nextcloud source from scratch;
+# `rehearsal` runs the whole move, up to the switch with Nextcloud in use.
 nc-import *ARGS:
     cargo build --features dev --bin enoiko --manifest-path ../Cargo.toml
     bash tests/nc-import/run.sh {{ARGS}}
