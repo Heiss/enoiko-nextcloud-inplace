@@ -34,6 +34,7 @@ pub mod reminders;
 pub mod schema;
 mod share_mail;
 pub mod share_mounts;
+pub mod sharees;
 pub mod shares;
 pub mod subscriptions;
 pub mod text_preview;

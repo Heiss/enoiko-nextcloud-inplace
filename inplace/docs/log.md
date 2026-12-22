@@ -1,6 +1,7 @@
 # Update Log
 
 ## 2026-12-22
+* **Decision** (draft): [sharees](decisions/nc-sharees.md), the share sheet's recipient search with Nextcloud uids, display names, groups and typed addresses (seam in the Nextcloud routes). `test_sharees.py` passes on both targets.
 * **Shares**: group shares are made, changed and removed over the share API (`shareType=1`, group name = Nextcloud group id, through upstream's grant handler); `group_sharing` and the user/group expiry capabilities on; `expiration` shows the day's last second (`23:59:59`) as Nextcloud 35 does. Pinned in `test_share_mounts.py` on both targets.
 * **Capabilities**: `files.versioning`, `version_labeling` and `version_deletion` on (versions were served but advertised as off, so the apps hid them), `core.webdav-root` and `can-create-app-token` as on the reference, and `theming.name` "Nextcloud" under [nc-productname](decisions/nc-productname.md).
 * **Decision** (draft): [shares by mail](decisions/nc-share-by-mail.md), measured on the reference; links plus `inplace.nc_mail_shares` (layer step 16), mailed through the instance's mail sender; the importer keeps type-4 shares. `test_share_by_mail.py` passes on both targets.

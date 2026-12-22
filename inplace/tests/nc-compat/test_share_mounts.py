@@ -224,6 +224,12 @@ def test_group_share_over_the_share_api(target):
         assert r.status_code == 404
         assert r.json()["ocs"]["meta"]["message"] == "Please specify a valid group"
 
+        # The share sheet finds the group by its name (test_sharees.py).
+        r = bob.get(f"{base}/ocs/v2.php/apps/files_sharing/api/v1/sharees", headers=OCS,
+                    params={"format": "json", "search": group, "itemType": "folder"})
+        assert {"shareType": 1, "shareWith": group} in [
+            g["value"] for g in r.json()["ocs"]["data"]["exact"]["groups"]]
+
         d = _share_with_group(target, "bob", group, name, permissions=1)
         assert (d["share_type"], d["share_with"], d["share_with_displayname"]) == (1, group, group)
         assert d["permissions"] == 1 and d["token"] is None and d["path"] == f"/{name}"

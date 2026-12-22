@@ -160,7 +160,8 @@ pub fn nextcloud_routes_with_state(state: Arc<AppState>) -> Router<Arc<AppState>
         )
         .route(
             "/ocs/v2.php/apps/files_sharing/api/v1/sharees",
-            get(ocs_handler::handle_sharees_search),
+            // inplace seam: Nextcloud uids, display names, groups, addresses.
+            get(crate::inplace::sharees::search),
         )
         // Unified Search
         .route(
