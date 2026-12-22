@@ -255,6 +255,24 @@ const STEPS: &[(i32, &str)] = &[
              ON inplace.nc_systemtag_objects (folder_id, tag_id) WHERE folder_id IS NOT NULL;
          CREATE INDEX nc_systemtag_objects_tag ON inplace.nc_systemtag_objects (tag_id);",
     ),
+    (
+        10,
+        // Where each incoming share sits in its recipient's Nextcloud tree
+        // (src/inplace/share_mounts.rs). The importer's schema step 101
+        // creates the same table, so both say IF NOT EXISTS and whichever
+        // runs first wins. `target`: absolute, leading "/", no trailing
+        // "/"; NULL = removed by the recipient; no row = not placed yet.
+        "CREATE TABLE IF NOT EXISTS inplace.nc_share_targets (
+             recipient_id  UUID NOT NULL REFERENCES auth.users (id) ON DELETE CASCADE,
+             resource_type TEXT NOT NULL CHECK (resource_type IN ('file', 'folder')),
+             resource_id   UUID NOT NULL,
+             target        TEXT,
+             updated_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+             PRIMARY KEY (recipient_id, resource_type, resource_id)
+         );
+         CREATE INDEX IF NOT EXISTS nc_share_targets_target
+             ON inplace.nc_share_targets (recipient_id, target);",
+    ),
     // 100-199: the Nextcloud importer (src/inplace/import/).
     (
         100,

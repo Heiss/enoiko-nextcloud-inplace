@@ -23,6 +23,7 @@ pub mod ocs_user;
 pub mod photos;
 pub mod props;
 pub mod schema;
+pub mod share_mounts;
 pub mod shares;
 pub mod text_preview;
 pub mod trash;
