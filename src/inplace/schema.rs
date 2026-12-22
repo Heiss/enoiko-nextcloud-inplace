@@ -575,6 +575,38 @@ const STEPS: &[(i32, &str)] = &[
             email    TEXT NOT NULL
          );",
     ),
+    (
+        17,
+        // Comments on files and folders (src/inplace/dav/comments.rs) and
+        // each reader's mark, gone with the item. A deleted author's
+        // comments stay, under their Nextcloud uid, as on Nextcloud.
+        "CREATE TABLE inplace.nc_comments (
+            id         BIGSERIAL PRIMARY KEY,
+            file_id    UUID REFERENCES storage.files (id) ON DELETE CASCADE,
+            folder_id  UUID REFERENCES storage.folders (id) ON DELETE CASCADE,
+            actor_uid  TEXT NOT NULL,
+            actor_user UUID REFERENCES auth.users (id) ON DELETE SET NULL,
+            verb       TEXT NOT NULL,
+            message    TEXT NOT NULL,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+            CHECK ((file_id IS NULL) <> (folder_id IS NULL))
+         );
+         CREATE INDEX nc_comments_file ON inplace.nc_comments (file_id, created_at)
+             WHERE file_id IS NOT NULL;
+         CREATE INDEX nc_comments_folder ON inplace.nc_comments (folder_id, created_at)
+             WHERE folder_id IS NOT NULL;
+         CREATE TABLE inplace.nc_comment_read_markers (
+            user_id   UUID NOT NULL REFERENCES auth.users (id) ON DELETE CASCADE,
+            file_id   UUID REFERENCES storage.files (id) ON DELETE CASCADE,
+            folder_id UUID REFERENCES storage.folders (id) ON DELETE CASCADE,
+            marked_at TIMESTAMPTZ NOT NULL,
+            CHECK ((file_id IS NULL) <> (folder_id IS NULL))
+         );
+         CREATE UNIQUE INDEX nc_comment_read_markers_file
+             ON inplace.nc_comment_read_markers (user_id, file_id) WHERE file_id IS NOT NULL;
+         CREATE UNIQUE INDEX nc_comment_read_markers_folder
+             ON inplace.nc_comment_read_markers (user_id, folder_id) WHERE folder_id IS NOT NULL;",
+    ),
     // 100-199: the Nextcloud importer (src/inplace/import/).
     (
         100,
