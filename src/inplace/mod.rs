@@ -24,6 +24,7 @@ pub mod ocs_user;
 pub mod props;
 pub mod reminders;
 pub mod schema;
+pub mod share_mounts;
 pub mod shares;
 pub mod subscriptions;
 pub mod text_preview;

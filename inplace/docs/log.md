@@ -4,6 +4,9 @@
 * **Creation**: Decision [file reminders](decisions/nc-file-reminders.md): the `files_reminders` API, reminders sent as Enoiko notifications, and a Nextcloud notification list with real entries. Pinned by `test_reminders.py`.
 * **Creation**: Decision [calendar subscriptions](decisions/nc-calendar-subscriptions.md): clients create calendars, task lists and webcal subscriptions; the server fetches feeds. Pinned by `test_calendar_create.py`.
 * **Update**: The importer brings file reminders and calendar subscriptions. Reminders on files shared with an account come with `enoiko nextcloud shares`.
+||||||| 6e09be9
+* **Update**: step 1 of [share mounts](decisions/nc-share-mounts.md). Incoming user shares are listed in the recipient's tree with Nextcloud's props, and reads and writes below them reach the owner's folder. `DELETE` or `MOVE` of the mount root changes only the recipient's view. Schema step 10 adds `inplace.nc_share_targets`, shared with the importer. Pinned by `test_share_mounts.py`.
+* **Decision** (draft): [incoming shares mounted into the recipient's tree](decisions/nc-share-mounts.md), measured on the reference. Prompted by a real desktop client deleting the local copies of shared folders after a migration.
 * **Update**: The importer brings system tags (`src/inplace/import/tags.rs`).
 * **Update**: The importer reads files from S3 primary storage (`src/inplace/import/store.rs`), tested against a Nextcloud 35.0.4 on an S3 server (`NC_IMPORT_STORAGE=s3`).
 * **Creation**: Decision [Unchanged files keep the ETag they had in Nextcloud](decisions/nc-etags-kept.md): a desktop client switched to an imported account downloads nothing again.

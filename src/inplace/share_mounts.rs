@@ -1,0 +1,1095 @@
+//! Incoming shares, mounted into the recipient's Nextcloud tree
+//! ([decision](../../inplace/docs/decisions/nc-share-mounts.md)).
+//!
+//! In Nextcloud an item shared with a user sits in that user's tree at a path
+//! the user chose. Upstream Enoiko leaves it out of the Nextcloud tree, and a
+//! desktop client moved over from Nextcloud deletes its local copies of every
+//! such folder. This module puts the shares back:
+//!
+//! * [`mounts`] lists the caller's incoming shares with their target paths
+//!   (`inplace.nc_share_targets`). A grant with no row yet is placed in the
+//!   root under its own name, with " (n)" added on a clash, as Nextcloud
+//!   places a new share.
+//! * [`enter`] runs at the start of the files handler (one seam). A request
+//!   below a mount is handed back to upstream's handlers with the shared
+//!   folder as the session's chroot and the rest of the path as subpath, so
+//!   upstream's own authorization checks the caller's grant on every item.
+//!   The answer's hrefs are mapped back into the caller's path space, and
+//!   the props Nextcloud reports differently inside a share (owner,
+//!   permissions, mount type) are rewritten.
+//! * The mount root itself is never forwarded for `DELETE` or `MOVE`.
+//!   `DELETE` hides the mount for this recipient and `MOVE` moves its
+//!   target. Neither can reach the owner's data.
+//! * A `PROPFIND` of a folder that contains mounts gets their entries
+//!   appended to the listing.
+//! * Every folder above a mount gets the mount's ETag folded into its own,
+//!   so a change inside a share reaches the recipient's root.
+//!
+//! Not yet (the decision's later steps): transfers across a mount boundary
+//! (refused with 403), chunked uploads into a mount, group shares.
+
+use std::sync::Arc;
+
+use axum::{
+    body::{Body, Bytes},
+    http::{HeaderValue, Request, Response, StatusCode, header},
+};
+use futures::StreamExt;
+use sqlx::PgPool;
+use uuid::Uuid;
+
+use crate::application::dtos::folder_dto::FolderDto;
+use crate::application::ports::file_ports::FileRetrievalUseCase;
+use crate::application::ports::folder_ports::FolderUseCase;
+use crate::common::di::AppState;
+use crate::domain::services::authorization::Subject;
+use crate::interfaces::errors::AppError;
+use crate::interfaces::nextcloud::session::{NcSession, SharedNcSession};
+use crate::interfaces::nextcloud::webdav_handler::{
+    extract_nc_subpath_from_dest, nc_collection_href, nc_href, nc_resolve_or_fallback,
+    nc_to_internal_path,
+};
+
+/// One incoming share, as the recipient sees it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Mount {
+    /// Path in the recipient's tree: leading `/`, no trailing `/`.
+    pub target: String,
+    pub is_folder: bool,
+    pub resource_id: Uuid,
+    /// The resource's own name in the owner's tree.
+    pub name: String,
+    pub owner_uid: String,
+    pub role: String,
+}
+
+impl Mount {
+    /// The target without its leading `/`: a subpath in upstream's terms.
+    fn subpath(&self) -> &str {
+        self.target.trim_start_matches('/')
+    }
+
+    fn parent(&self) -> &str {
+        parent_of(self.subpath())
+    }
+
+    /// Nextcloud's permission letters for items inside the share; `root`
+    /// adds what the recipient may do to the mount itself (delete = unshare
+    /// from self, rename = move the mount).
+    fn permissions(&self, is_folder: bool, root: bool) -> String {
+        let mut p = String::from("S");
+        let (write, create) = match self.role.as_str() {
+            "editor" | "owner" => (true, true),
+            "contributor" => (false, true),
+            _ => (false, false),
+        };
+        p.push('G');
+        if write {
+            p.push_str("DNV");
+        } else if root {
+            p.push_str("DN");
+        }
+        if is_folder {
+            if create {
+                p.push_str("CK");
+            }
+        } else if write {
+            p.push('W');
+        }
+        p
+    }
+
+    /// `ocs:share-permissions`: Nextcloud's numeric bits of the share.
+    fn share_bits(&self, is_folder: bool) -> u8 {
+        match (self.role.as_str(), is_folder) {
+            ("editor" | "owner", true) => 15,
+            ("editor" | "owner", false) => 3,
+            ("contributor", true) => 5,
+            _ => 1,
+        }
+    }
+}
+
+fn parent_of(subpath: &str) -> &str {
+    subpath.rsplit_once('/').map_or("", |(p, _)| p)
+}
+
+fn db_error(e: sqlx::Error) -> AppError {
+    AppError::internal_error(format!("share mounts: {e}"))
+}
+
+fn pool(state: &AppState) -> Result<Arc<PgPool>, AppError> {
+    state
+        .db_pool
+        .clone()
+        .ok_or_else(|| AppError::internal_error("no database"))
+}
+
+#[derive(sqlx::FromRow)]
+struct Row {
+    target: Option<String>,
+    resource_type: String,
+    resource_id: Uuid,
+    name: String,
+    owner_uid: String,
+    role: String,
+}
+
+/// The caller's incoming user shares, with their target paths, placing new
+/// ones first. Shares of the caller's own items, trashed items and hidden
+/// mounts are left out.
+pub async fn mounts(state: &Arc<AppState>, session: &NcSession) -> Result<Vec<Mount>, AppError> {
+    let pool = pool(state)?;
+    let recipient = session.user.id;
+    let rows = load(&pool, recipient).await?;
+    let mut out = Vec::new();
+    let mut unplaced = Vec::new();
+    for r in rows {
+        let m = Mount {
+            target: r.target.clone().unwrap_or_default(),
+            is_folder: r.resource_type == "folder",
+            resource_id: r.resource_id,
+            name: r.name,
+            owner_uid: r.owner_uid,
+            role: r.role,
+        };
+        match r.target {
+            Some(t) if !t.is_empty() => out.push(m),
+            Some(_) => {}
+            None => unplaced.push(m),
+        }
+    }
+    if !unplaced.is_empty() {
+        let chroot = session.require_chroot()?;
+        for mut m in unplaced {
+            m.target = place(state, &pool, chroot, recipient, &m, &out).await?;
+            out.push(m);
+        }
+    }
+    Ok(out)
+}
+
+async fn load(pool: &PgPool, recipient: Uuid) -> Result<Vec<Row>, AppError> {
+    // `t.target IS NULL` with a row = hidden by the recipient (`''` here);
+    // no row = not placed yet (NULL here).
+    sqlx::query_as::<_, Row>(
+        "SELECT CASE WHEN t.recipient_id IS NULL THEN NULL ELSE COALESCE(t.target, '') END AS target,
+                g.resource_type::text AS resource_type, g.resource_id,
+                COALESCE(fo.name, fi.name) AS name,
+                COALESCE(n.nc_uid, u.username) AS owner_uid,
+                g.role::text AS role
+           FROM storage.role_grants g
+           LEFT JOIN storage.folders fo ON g.resource_type::text = 'folder' AND fo.id = g.resource_id
+           LEFT JOIN storage.files fi ON g.resource_type::text = 'file' AND fi.id = g.resource_id
+           JOIN storage.drives d ON d.id = COALESCE(fo.drive_id, fi.drive_id)
+           JOIN auth.users u ON u.id = d.default_for_user
+           LEFT JOIN inplace.nc_uids n ON n.user_id = u.id
+           LEFT JOIN inplace.nc_share_targets t
+                  ON t.recipient_id = g.subject_id
+                 AND t.resource_type = g.resource_type::text
+                 AND t.resource_id = g.resource_id
+          WHERE g.subject_type::text = 'user' AND g.subject_id = $1
+            AND d.kind = 'personal' AND d.default_for_user <> $1
+            AND (g.expires_at IS NULL OR g.expires_at > now())
+            AND NOT COALESCE(fo.is_trashed, fi.is_trashed, FALSE)
+          ORDER BY g.granted_at, g.resource_id",
+    )
+    .bind(recipient)
+    .fetch_all(pool)
+    .await
+    .map_err(db_error)
+}
+
+/// Place a new share in the recipient's root: its own name, or "name (n)"
+/// when the root already holds that name or another mount does.
+async fn place(
+    state: &Arc<AppState>,
+    pool: &PgPool,
+    chroot: &FolderDto,
+    recipient: Uuid,
+    m: &Mount,
+    placed: &[Mount],
+) -> Result<String, AppError> {
+    let (stem, ext) = split_ext(&m.name, m.is_folder);
+    let mut n = 1;
+    let target = loop {
+        let name = if n == 1 {
+            m.name.clone()
+        } else {
+            format!("{stem} ({n}){ext}")
+        };
+        let taken = placed.iter().any(|p| p.subpath() == name)
+            || own_exists(state, chroot, &name).await?
+            || target_taken(pool, recipient, &format!("/{name}")).await?;
+        if !taken {
+            break format!("/{name}");
+        }
+        n += 1;
+    };
+    sqlx::query(
+        "INSERT INTO inplace.nc_share_targets (recipient_id, resource_type, resource_id, target)
+         VALUES ($1, $2, $3, $4)
+         ON CONFLICT (recipient_id, resource_type, resource_id) DO NOTHING",
+    )
+    .bind(recipient)
+    .bind(if m.is_folder { "folder" } else { "file" })
+    .bind(m.resource_id)
+    .bind(&target)
+    .execute(pool)
+    .await
+    .map_err(db_error)?;
+    Ok(target)
+}
+
+/// `("report", ".pdf")` for a file, the whole name for a folder, as
+/// Nextcloud numbers a clash before the extension.
+fn split_ext(name: &str, is_folder: bool) -> (&str, &str) {
+    if is_folder {
+        return (name, "");
+    }
+    match name.rfind('.') {
+        Some(i) if i > 0 => (&name[..i], &name[i..]),
+        _ => (name, ""),
+    }
+}
+
+async fn own_exists(
+    state: &Arc<AppState>,
+    chroot: &FolderDto,
+    subpath: &str,
+) -> Result<bool, AppError> {
+    let internal = nc_to_internal_path(chroot, subpath)?;
+    Ok(nc_resolve_or_fallback(state, &internal, chroot.drive_id)
+        .await
+        .is_some())
+}
+
+async fn target_taken(pool: &PgPool, recipient: Uuid, target: &str) -> Result<bool, AppError> {
+    let row: Option<(i32,)> = sqlx::query_as(
+        "SELECT 1 FROM inplace.nc_share_targets WHERE recipient_id = $1 AND target = $2",
+    )
+    .bind(recipient)
+    .bind(target)
+    .fetch_optional(pool)
+    .await
+    .map_err(db_error)?;
+    Ok(row.is_some())
+}
+
+/// The mount `subpath` is in, and the rest of the path below its root.
+/// The longest target wins (a share may be placed inside a shared
+/// folder's target path only by its own recipient, but be exact anyway).
+pub fn find<'a>(mounts: &'a [Mount], subpath: &str) -> Option<(&'a Mount, String)> {
+    let sub = subpath.trim_matches('/');
+    mounts
+        .iter()
+        .filter_map(|m| {
+            let t = m.subpath();
+            if sub == t {
+                Some((m, String::new()))
+            } else {
+                sub.strip_prefix(t)
+                    .and_then(|rest| rest.strip_prefix('/'))
+                    .map(|rest| (m, rest.to_owned()))
+            }
+        })
+        .max_by_key(|(m, _)| m.target.len())
+}
+
+// ─── the seam ────────────────────────────────────────────────────────────
+
+/// What the files handler does with a request.
+pub enum Entered {
+    /// Not about a mount: upstream handles it as it is.
+    Own(Request<Body>, SharedNcSession, String, Option<Listing>),
+    /// Below a mount: upstream handles it with this session and subpath,
+    /// then [`Inside::map`] maps the answer back.
+    Inside(Request<Body>, SharedNcSession, String, Inside),
+    /// Answered here (mount root DELETE/MOVE, refused transfers).
+    Done(Response<Body>),
+}
+
+/// Mounts directly inside a folder being listed, to append to its listing.
+pub struct Listing {
+    /// Mounts directly in the listed folder: their entries are appended.
+    entries: Vec<Mount>,
+    /// Mounts anywhere below it: their ETags fold into their ancestors'.
+    below: Vec<Mount>,
+    session: SharedNcSession,
+}
+
+/// How to map an answer from inside a mount back to the caller's paths.
+pub struct Inside {
+    rules: Vec<Rule>,
+}
+
+/// Decide how a files request is served. Cheap when the caller has no
+/// incoming shares: one indexed query.
+pub async fn enter(
+    state: &Arc<AppState>,
+    req: Request<Body>,
+    session: SharedNcSession,
+    subpath: String,
+) -> Result<Entered, AppError> {
+    let mounts = mounts(state, &session).await?;
+    if mounts.is_empty() {
+        return Ok(Entered::Own(req, session, subpath, None));
+    }
+    let method = req.method().as_str().to_owned();
+    let dest = req
+        .headers()
+        .get("destination")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|d| extract_nc_subpath_from_dest(d, &session.raw_username));
+    let dest_mount = dest.as_deref().and_then(|d| find(&mounts, d));
+    let Some((mount, rest)) = find(&mounts, &subpath) else {
+        if dest_mount.is_some() {
+            return Ok(Entered::Done(refuse_transfer()));
+        }
+        let folder = subpath.trim_matches('/').to_owned();
+        let below: Vec<Mount> = mounts
+            .iter()
+            .filter(|m| is_below(m.subpath(), &folder))
+            .cloned()
+            .collect();
+        let listing = (method == "PROPFIND" && !below.is_empty()).then(|| Listing {
+            entries: if depth_one(&req) {
+                below
+                    .iter()
+                    .filter(|m| m.parent() == folder)
+                    .cloned()
+                    .collect()
+            } else {
+                Vec::new()
+            },
+            below,
+            session: session.clone(),
+        });
+        return Ok(Entered::Own(req, session, subpath, listing));
+    };
+    let mount = mount.clone();
+    if rest.is_empty() {
+        match method.as_str() {
+            "DELETE" => return hide(state, &session, &mount).await.map(Entered::Done),
+            "MOVE" => {
+                let Some(dest) = dest else {
+                    return Err(AppError::bad_request("Destination header missing"));
+                };
+                return move_mount(state, &session, &mounts, &mount, &dest)
+                    .await
+                    .map(Entered::Done);
+            }
+            _ => {}
+        }
+    }
+    // A transfer may stay inside this mount; anything else crosses a
+    // storage boundary, which the layer does not do yet.
+    let mut req = req;
+    if dest.is_some() {
+        match dest_mount {
+            Some((dm, dest_rest))
+                if dm.resource_id == mount.resource_id && !dest_rest.is_empty() =>
+            {
+                let inner = nc_href(&session.raw_username, &dest_rest);
+                if let Ok(v) = HeaderValue::from_str(&inner) {
+                    req.headers_mut().insert("destination", v);
+                }
+            }
+            _ => return Ok(Entered::Done(refuse_transfer())),
+        }
+    }
+    let (chroot, inner_sub) = mount_chroot(state, &session, &mount).await?;
+    let inner = SharedNcSession::from_arc(Arc::new(NcSession {
+        user: session.user.clone(),
+        raw_username: session.raw_username.clone(),
+        chroot: Some(Arc::new(chroot)),
+    }));
+    let inner_sub = match (inner_sub, rest.is_empty()) {
+        (Some(file_name), _) => file_name,
+        (None, _) => rest,
+    };
+    let rules = rules_for(&session.raw_username, &mount);
+    Ok(Entered::Inside(req, inner, inner_sub, Inside { rules }))
+}
+
+fn depth_one(req: &Request<Body>) -> bool {
+    req.headers()
+        .get("depth")
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|d| d.trim() == "1")
+}
+
+fn refuse_transfer() -> Response<Body> {
+    tracing::debug!(
+        target: "oxicloud::inplace",
+        "transfer across a share mount boundary refused (not implemented yet)"
+    );
+    let mut r = Response::new(Body::from(
+        "Moving or copying across a shared folder's boundary is not supported yet",
+    ));
+    *r.status_mut() = StatusCode::FORBIDDEN;
+    r
+}
+
+/// The chroot to serve a mount from: the shared folder itself, or a shared
+/// file's parent with the file's own name as the subpath. The handlers
+/// authorize every item they resolve against the caller, so a file mount's
+/// parent being the chroot grants nothing beyond the file.
+async fn mount_chroot(
+    state: &Arc<AppState>,
+    session: &NcSession,
+    m: &Mount,
+) -> Result<(FolderDto, Option<String>), AppError> {
+    let not_found = || AppError::not_found("Resource not found");
+    let caller = Subject::User(session.user.id);
+    let apps = &state.applications;
+    if m.is_folder {
+        let folder = apps
+            .folder_service
+            .get_folder_with_perms(&m.resource_id.to_string(), caller)
+            .await
+            .map_err(|_| not_found())?;
+        Ok((folder, None))
+    } else {
+        let file = apps
+            .file_retrieval_service
+            .get_file_with_perms(&m.resource_id.to_string(), caller)
+            .await
+            .map_err(|_| not_found())?;
+        let parent = file.folder_id.clone().ok_or_else(not_found)?;
+        let folder = apps
+            .folder_service
+            .get_folder(&parent)
+            .await
+            .map_err(|_| not_found())?;
+        Ok((folder, Some(file.name.clone())))
+    }
+}
+
+/// `DELETE` of a mount root: the recipient no longer sees the share. The
+/// grant and the owner's data stay as they are.
+async fn hide(
+    state: &AppState,
+    session: &NcSession,
+    m: &Mount,
+) -> Result<Response<Body>, AppError> {
+    let pool = pool(state)?;
+    sqlx::query(
+        "UPDATE inplace.nc_share_targets SET target = NULL, updated_at = now()
+          WHERE recipient_id = $1 AND resource_type = $2 AND resource_id = $3",
+    )
+    .bind(session.user.id)
+    .bind(if m.is_folder { "folder" } else { "file" })
+    .bind(m.resource_id)
+    .execute(&*pool)
+    .await
+    .map_err(db_error)?;
+    let mut r = Response::new(Body::empty());
+    *r.status_mut() = StatusCode::NO_CONTENT;
+    Ok(r)
+}
+
+/// `MOVE` of a mount root: a new target in the caller's own tree. The
+/// parent must be an own folder, and the name free.
+async fn move_mount(
+    state: &Arc<AppState>,
+    session: &NcSession,
+    mounts: &[Mount],
+    m: &Mount,
+    dest: &str,
+) -> Result<Response<Body>, AppError> {
+    let dest = dest.trim_matches('/');
+    if dest.is_empty() || find(mounts, dest).is_some_and(|(o, _)| o.resource_id != m.resource_id) {
+        return Ok(refuse_transfer());
+    }
+    let chroot = session.require_chroot()?;
+    let parent = parent_of(dest);
+    if !parent.is_empty() {
+        let internal = nc_to_internal_path(chroot, parent)?;
+        match nc_resolve_or_fallback(state, &internal, chroot.drive_id).await {
+            Some(
+                crate::infrastructure::services::path_resolver_service::ResolvedResource::Folder(_),
+            ) => {}
+            _ => return Err(AppError::conflict("Parent folder does not exist")),
+        }
+    }
+    let pool = pool(state)?;
+    let target = format!("/{dest}");
+    let existed = own_exists(state, chroot, dest).await?
+        || mounts
+            .iter()
+            .any(|o| o.target == target && o.resource_id != m.resource_id);
+    if existed {
+        return Err(AppError::precondition_failed("Destination exists"));
+    }
+    sqlx::query(
+        "UPDATE inplace.nc_share_targets SET target = $4, updated_at = now()
+          WHERE recipient_id = $1 AND resource_type = $2 AND resource_id = $3",
+    )
+    .bind(session.user.id)
+    .bind(if m.is_folder { "folder" } else { "file" })
+    .bind(m.resource_id)
+    .bind(&target)
+    .execute(&*pool)
+    .await
+    .map_err(db_error)?;
+    let mut r = Response::new(Body::empty());
+    *r.status_mut() = StatusCode::CREATED;
+    Ok(r)
+}
+
+// ─── mapping answers back ────────────────────────────────────────────────
+
+/// One literal replacement in an answer body; `once` rules apply to their
+/// first occurrence only.
+struct Rule {
+    from: Vec<u8>,
+    to: Vec<u8>,
+    once: bool,
+}
+
+fn rule(from: impl Into<Vec<u8>>, to: impl Into<Vec<u8>>, once: bool) -> Rule {
+    Rule {
+        from: from.into(),
+        to: to.into(),
+        once,
+    }
+}
+
+fn rules_for(url_user: &str, m: &Mount) -> Vec<Rule> {
+    let inner_root = nc_collection_href(url_user, "");
+    let mut rules = Vec::new();
+    if m.is_folder {
+        let outer_root = nc_collection_href(url_user, m.subpath());
+        rules.push(rule(
+            format!("<d:href>{inner_root}"),
+            format!("<d:href>{outer_root}"),
+            false,
+        ));
+    } else {
+        let inner = nc_href(url_user, &m.name);
+        let outer = nc_href(url_user, m.subpath());
+        rules.push(rule(
+            format!("<d:href>{inner}</d:href>"),
+            format!("<d:href>{outer}</d:href>"),
+            false,
+        ));
+    }
+    let esc = |s: &str| crate::inplace::dav::xml::escape(s);
+    // The first response of a request on the mount root is the root.
+    rules.push(rule(
+        "<nc:is-mount-root>false</nc:is-mount-root>",
+        "<nc:is-mount-root>true</nc:is-mount-root>",
+        true,
+    ));
+    let (root_folder, root_file) = (m.permissions(true, true), m.permissions(false, true));
+    let root = if m.is_folder { root_folder } else { root_file };
+    let upstream = if m.is_folder { "RGDNVCK" } else { "RGDNVW" };
+    rules.push(rule(
+        format!("<oc:permissions>{upstream}</oc:permissions>"),
+        format!("<oc:permissions>{root}</oc:permissions>"),
+        true,
+    ));
+    rules.push(rule(
+        "<oc:permissions>RGDNVCK</oc:permissions>",
+        format!(
+            "<oc:permissions>{}</oc:permissions>",
+            m.permissions(true, false)
+        ),
+        false,
+    ));
+    rules.push(rule(
+        "<oc:permissions>RGDNVW</oc:permissions>",
+        format!(
+            "<oc:permissions>{}</oc:permissions>",
+            m.permissions(false, false)
+        ),
+        false,
+    ));
+    rules.push(rule(
+        "<nc:mount-type></nc:mount-type>",
+        "<nc:mount-type>shared</nc:mount-type>",
+        false,
+    ));
+    rules.push(rule(
+        format!("<oc:owner-id>{}</oc:owner-id>", esc(url_user)),
+        format!("<oc:owner-id>{}</oc:owner-id>", esc(&m.owner_uid)),
+        false,
+    ));
+    let own_display = crate::inplace::nc_profile::display_name_for(url_user);
+    let owner_display = crate::inplace::nc_profile::display_name_for(&m.owner_uid);
+    rules.push(rule(
+        format!(
+            "<oc:owner-display-name>{}</oc:owner-display-name>",
+            esc(&own_display)
+        ),
+        format!(
+            "<oc:owner-display-name>{}</oc:owner-display-name>",
+            esc(&owner_display)
+        ),
+        false,
+    ));
+    rules.push(rule(
+        "<ocs:share-permissions>27</ocs:share-permissions>",
+        format!(
+            "<ocs:share-permissions>{}</ocs:share-permissions>",
+            m.share_bits(m.is_folder)
+        ),
+        false,
+    ));
+    rules
+}
+
+impl Inside {
+    /// Map an answer from inside the mount: multistatus bodies get their
+    /// hrefs and share props rewritten, as a stream.
+    pub fn map(self, r: Response<Body>) -> Response<Body> {
+        rewrite(r, self.rules)
+    }
+}
+
+/// Whether `path` lies strictly below `folder` (both without slashes at
+/// the ends; `""` is the root).
+fn is_below(path: &str, folder: &str) -> bool {
+    folder.is_empty() && !path.is_empty()
+        || path
+            .strip_prefix(folder)
+            .is_some_and(|rest| rest.starts_with('/'))
+}
+
+impl Listing {
+    /// Append the mounts' own entries to a folder listing, and fold the
+    /// ETags of the mounts below each listed folder into its ETag, so a
+    /// change inside a share changes every ancestor the recipient sees
+    /// (the desktop client looks no deeper than an unchanged ETag).
+    pub async fn append(self, state: &Arc<AppState>, r: Response<Body>) -> Response<Body> {
+        if r.status() != StatusCode::MULTI_STATUS {
+            return r;
+        }
+        let mut entries = Vec::new();
+        for m in &self.entries {
+            if let Some(e) = mount_entry(state, &self.session, m).await {
+                entries.extend_from_slice(&e);
+            }
+        }
+        let mut etags = Vec::new();
+        for m in &self.below {
+            if let Ok((chroot, file)) = mount_chroot(state, &self.session, m).await {
+                let etag = match file {
+                    None => chroot.etag,
+                    Some(_) => match state
+                        .applications
+                        .file_retrieval_service
+                        .get_file_with_perms(
+                            &m.resource_id.to_string(),
+                            Subject::User(self.session.user.id),
+                        )
+                        .await
+                        .ok()
+                        .map(|f| crate::inplace::nc_etags::keep_one(state, f))
+                    {
+                        // An imported file keeps the ETag it had in
+                        // Nextcloud, here too, or recipients reload it.
+                        Some(f) => f.await.etag,
+                        None => String::new(),
+                    },
+                };
+                etags.push((m.subpath().to_owned(), etag));
+            }
+        }
+        let r = if entries.is_empty() {
+            r
+        } else {
+            let mut close = entries;
+            close.extend_from_slice(b"</d:multistatus>");
+            rewrite(r, vec![rule("</d:multistatus>", close, true)])
+        };
+        if etags.is_empty() {
+            return r;
+        }
+        let root = nc_collection_href(&self.session.raw_username, "");
+        let folder = Folder { root, etags };
+        map_responses(r, move |block| folder.fold(block))
+    }
+}
+
+/// The ETags of the mounts below a listing, keyed by target subpath.
+struct Folder {
+    /// `{base}/remote.php/dav/files/{user}/`, encoded as hrefs are.
+    root: String,
+    etags: Vec<(String, String)>,
+}
+
+impl Folder {
+    /// Rewrite one `<d:response>`: when its href is an ancestor of mounts,
+    /// its `d:getetag` becomes the folder's own ETag with a digest of
+    /// theirs appended. Stable while nothing changes, new when any does.
+    fn fold(&self, block: Vec<u8>) -> Vec<u8> {
+        let Ok(text) = std::str::from_utf8(&block) else {
+            return block;
+        };
+        let Some(href) = between(text, "<d:href>", "</d:href>") else {
+            return block;
+        };
+        let Some(rel) = href.strip_prefix(self.root.trim_end_matches('/')) else {
+            return block;
+        };
+        let Ok(rel) = urlencoding::decode(rel) else {
+            return block;
+        };
+        let rel = rel.trim_matches('/');
+        let mut hasher = blake3::Hasher::new();
+        let mut any = false;
+        for (path, etag) in &self.etags {
+            if is_below(path, rel) {
+                hasher.update(path.as_bytes());
+                hasher.update(b"\0");
+                hasher.update(etag.as_bytes());
+                hasher.update(b"\0");
+                any = true;
+            }
+        }
+        if !any {
+            return block;
+        }
+        let digest = hasher.finalize().to_hex();
+        let (open, close) = ("<d:getetag>&quot;", "&quot;</d:getetag>");
+        let Some(start) = text.find(open).map(|i| i + open.len()) else {
+            return block;
+        };
+        let Some(len) = text[start..].find(close) else {
+            return block;
+        };
+        let mut out = String::with_capacity(text.len() + 20);
+        out.push_str(&text[..start + len]);
+        out.push('-');
+        out.push_str(&digest[..16]);
+        out.push_str(&text[start + len..]);
+        out.into_bytes()
+    }
+}
+
+fn between<'a>(text: &'a str, open: &str, close: &str) -> Option<&'a str> {
+    let start = text.find(open)? + open.len();
+    let len = text[start..].find(close)?;
+    Some(&text[start..start + len])
+}
+
+/// Apply `f` to each complete `<d:response>…</d:response>` of a streamed
+/// multistatus; everything between responses passes through unchanged.
+fn map_responses(
+    r: Response<Body>,
+    f: impl Fn(Vec<u8>) -> Vec<u8> + Send + 'static,
+) -> Response<Body> {
+    let (mut parts, body) = r.into_parts();
+    parts.headers.remove(header::CONTENT_LENGTH);
+    let mut stream = body.into_data_stream();
+    let out = async_stream::stream! {
+        let mut buf: Vec<u8> = Vec::new();
+        while let Some(chunk) = stream.next().await {
+            match chunk {
+                Ok(c) => {
+                    buf.extend_from_slice(&c);
+                    let out = drain_responses(&mut buf, &f);
+                    if !out.is_empty() {
+                        yield Ok::<Bytes, axum::Error>(Bytes::from(out));
+                    }
+                }
+                Err(e) => {
+                    yield Err(e);
+                    return;
+                }
+            }
+        }
+        if !buf.is_empty() {
+            yield Ok(Bytes::from(buf));
+        }
+    };
+    Response::from_parts(parts, Body::from_stream(out))
+}
+
+/// Emit everything in `buf` up to the last complete response, each
+/// response passed through `f`; keep the rest for the next chunk.
+fn drain_responses(buf: &mut Vec<u8>, f: &impl Fn(Vec<u8>) -> Vec<u8>) -> Vec<u8> {
+    const OPEN: &[u8] = b"<d:response>";
+    const CLOSE: &[u8] = b"</d:response>";
+    let mut out = Vec::new();
+    let mut i = 0;
+    loop {
+        let Some(start) = find_bytes(&buf[i..], OPEN).map(|s| s + i) else {
+            // No response starts here; keep a tail that could begin one.
+            let keep = buf.len().saturating_sub(OPEN.len() - 1).max(i);
+            out.extend_from_slice(&buf[i..keep]);
+            i = keep;
+            break;
+        };
+        let Some(end) = find_bytes(&buf[start..], CLOSE).map(|e| e + start + CLOSE.len()) else {
+            out.extend_from_slice(&buf[i..start]);
+            i = start;
+            break;
+        };
+        out.extend_from_slice(&buf[i..start]);
+        out.extend_from_slice(&f(buf[start..end].to_vec()));
+        i = end;
+    }
+    buf.drain(..i);
+    out
+}
+
+/// A mount root's own `<d:response>`, as a `Depth: 0` PROPFIND inside it
+/// answers it, mapped. `None` when the share is no longer readable.
+async fn mount_entry(
+    state: &Arc<AppState>,
+    session: &SharedNcSession,
+    m: &Mount,
+) -> Option<Vec<u8>> {
+    let (chroot, file) = mount_chroot(state, session, m).await.ok()?;
+    let inner = SharedNcSession::from_arc(Arc::new(NcSession {
+        user: session.user.clone(),
+        raw_username: session.raw_username.clone(),
+        chroot: Some(Arc::new(chroot)),
+    }));
+    let req = Request::builder()
+        .method("PROPFIND")
+        .header("depth", "0")
+        .body(Body::empty())
+        .ok()?;
+    let r = Box::pin(
+        crate::interfaces::nextcloud::webdav_handler::handle_nc_webdav_own(
+            state.clone(),
+            req,
+            inner,
+            file.unwrap_or_default(),
+        ),
+    )
+    .await
+    .ok()?;
+    let r = rewrite(r, rules_for(&session.raw_username, m));
+    let body = axum::body::to_bytes(r.into_body(), 1 << 20).await.ok()?;
+    let start = find_bytes(&body, b"<d:response>")?;
+    let end = find_bytes(&body, b"</d:multistatus>")?;
+    Some(body[start..end].to_vec())
+}
+
+fn find_bytes(hay: &[u8], needle: &[u8]) -> Option<usize> {
+    hay.windows(needle.len()).position(|w| w == needle)
+}
+
+/// Apply `rules` to a body as it streams. Only XML answers are touched.
+fn rewrite(r: Response<Body>, rules: Vec<Rule>) -> Response<Body> {
+    let is_xml = r
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.contains("xml"));
+    if !is_xml || rules.is_empty() {
+        return r;
+    }
+    let (mut parts, body) = r.into_parts();
+    parts.headers.remove(header::CONTENT_LENGTH);
+    let keep = rules.iter().map(|r| r.from.len()).max().unwrap_or(1) - 1;
+    let mut state = Rewriter {
+        rules,
+        carry: Vec::new(),
+        keep,
+    };
+    let mut stream = body.into_data_stream();
+    let out = async_stream::stream! {
+        while let Some(chunk) = stream.next().await {
+            match chunk {
+                Ok(c) => {
+                    let out = state.push(&c, false);
+                    if !out.is_empty() {
+                        yield Ok::<Bytes, axum::Error>(Bytes::from(out));
+                    }
+                }
+                Err(e) => {
+                    yield Err(e);
+                    return;
+                }
+            }
+        }
+        let out = state.push(&[], true);
+        if !out.is_empty() {
+            yield Ok(Bytes::from(out));
+        }
+    };
+    Response::from_parts(parts, Body::from_stream(out))
+}
+
+struct Rewriter {
+    rules: Vec<Rule>,
+    carry: Vec<u8>,
+    keep: usize,
+}
+
+impl Rewriter {
+    /// Feed `chunk`; returns what can be emitted. Up to `keep` bytes that
+    /// could start a match are held back until the next chunk or `end`.
+    fn push(&mut self, chunk: &[u8], end: bool) -> Vec<u8> {
+        let mut buf = std::mem::take(&mut self.carry);
+        buf.extend_from_slice(chunk);
+        let mut out = Vec::with_capacity(buf.len());
+        let mut i = 0;
+        let limit = if end {
+            buf.len()
+        } else {
+            buf.len().saturating_sub(self.keep)
+        };
+        while i < limit {
+            if buf[i] == b'<' {
+                let hit = self
+                    .rules
+                    .iter()
+                    .position(|r| !r.from.is_empty() && buf[i..].starts_with(&r.from));
+                if let Some(k) = hit {
+                    out.extend_from_slice(&self.rules[k].to);
+                    i += self.rules[k].from.len();
+                    if self.rules[k].once {
+                        self.rules[k].from.clear();
+                    }
+                    continue;
+                }
+            }
+            out.push(buf[i]);
+            i += 1;
+        }
+        self.carry = buf[i..].to_vec();
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn mount(target: &str, is_folder: bool, role: &str) -> Mount {
+        Mount {
+            target: target.into(),
+            is_folder,
+            resource_id: Uuid::nil(),
+            name: "ShareMe".into(),
+            owner_uid: "bob".into(),
+            role: role.into(),
+        }
+    }
+
+    #[test]
+    fn longest_target_wins_and_rest_is_relative() {
+        let ms = vec![mount("/A", true, "viewer"), mount("/A/B", true, "viewer")];
+        let (m, rest) = find(&ms, "A/B/c.txt").unwrap();
+        assert_eq!((m.target.as_str(), rest.as_str()), ("/A/B", "c.txt"));
+        let (m, rest) = find(&ms, "/A/").unwrap();
+        assert_eq!((m.target.as_str(), rest.as_str()), ("/A", ""));
+        assert!(find(&ms, "AB").is_none());
+        assert!(find(&ms, "").is_none());
+    }
+
+    #[test]
+    fn permissions_follow_the_reference() {
+        // Measured: a read-only folder share is SGDN at its root, SG inside.
+        let ro = mount("/S", true, "viewer");
+        assert_eq!(ro.permissions(true, true), "SGDN");
+        assert_eq!(ro.permissions(true, false), "SG");
+        assert_eq!(ro.permissions(false, false), "SG");
+        let rw = mount("/S", true, "editor");
+        assert_eq!(rw.permissions(true, true), "SGDNVCK");
+        assert_eq!(rw.permissions(false, false), "SGDNVW");
+    }
+
+    #[test]
+    fn clashes_number_before_the_extension() {
+        assert_eq!(split_ext("report.pdf", false), ("report", ".pdf"));
+        assert_eq!(split_ext("v1.2", true), ("v1.2", ""));
+        assert_eq!(split_ext(".hidden", false), (".hidden", ""));
+    }
+
+    #[test]
+    fn rewriter_handles_matches_split_across_chunks() {
+        let mut w = Rewriter {
+            rules: vec![rule("<a>x</a>", "<a>yy</a>", false), rule("<b/>", "", true)],
+            carry: Vec::new(),
+            keep: 7,
+        };
+        let mut out = w.push(b"1<a>", false);
+        out.extend(w.push(b"x</a><b/><b/><a", false));
+        out.extend(w.push(b">x</a>", false));
+        out.extend(w.push(b"", true));
+        assert_eq!(String::from_utf8(out).unwrap(), "1<a>yy</a><b/><a>yy</a>");
+    }
+
+    #[test]
+    fn mount_etags_fold_into_every_ancestor_only() {
+        let f = Folder {
+            root: "/remote.php/dav/files/Alice/".into(),
+            etags: vec![("Work/Shared".into(), "e1".into())],
+        };
+        let resp = |href: &str| {
+            format!("<d:response><d:href>{href}</d:href><d:getetag>&quot;own&quot;</d:getetag></d:response>")
+                .into_bytes()
+        };
+        let root = String::from_utf8(f.fold(resp("/remote.php/dav/files/Alice/"))).unwrap();
+        let work = String::from_utf8(f.fold(resp("/remote.php/dav/files/Alice/Work/"))).unwrap();
+        assert!(root.contains("&quot;own-"), "{root}");
+        assert_eq!(
+            between(&root, "own-", "&quot;"),
+            between(&work, "own-", "&quot;")
+        );
+        let other = resp("/remote.php/dav/files/Alice/Other/");
+        assert_eq!(f.fold(other.clone()), other);
+        // The mount root itself keeps its own (the owner's) ETag.
+        let mount = resp("/remote.php/dav/files/Alice/Work/Shared/");
+        assert_eq!(f.fold(mount.clone()), mount);
+        let changed = Folder {
+            root: f.root.clone(),
+            etags: vec![("Work/Shared".into(), "e2".into())],
+        };
+        let root2 = String::from_utf8(changed.fold(resp("/remote.php/dav/files/Alice/"))).unwrap();
+        assert_ne!(root, root2);
+    }
+
+    #[test]
+    fn responses_are_found_across_chunks() {
+        let mut buf = Vec::new();
+        let f = |b: Vec<u8>| b.to_ascii_uppercase();
+        let mut out = Vec::new();
+        for chunk in [
+            "<ms><d:resp",
+            "onse>a</d:res",
+            "ponse><d:response>b</d:response></ms>",
+        ] {
+            buf.extend_from_slice(chunk.as_bytes());
+            out.extend(drain_responses(&mut buf, &f));
+        }
+        out.extend(buf);
+        assert_eq!(
+            String::from_utf8(out).unwrap(),
+            "<ms><D:RESPONSE>A</D:RESPONSE><D:RESPONSE>B</D:RESPONSE></ms>"
+        );
+    }
+
+    #[test]
+    fn hrefs_map_into_the_callers_tree() {
+        let m = mount("/Work/Shared (2)", true, "viewer");
+        let rules = rules_for("Alice", &m);
+        let mut w = Rewriter {
+            keep: rules.iter().map(|r| r.from.len()).max().unwrap() - 1,
+            rules,
+            carry: Vec::new(),
+        };
+        let out = w.push(
+            b"<d:href>/remote.php/dav/files/Alice/</d:href><oc:owner-id>Alice</oc:owner-id>              <d:href>/remote.php/dav/files/Alice/in.txt</d:href>",
+            true,
+        );
+        let out = String::from_utf8(out).unwrap();
+        assert!(
+            out.contains("<d:href>/remote.php/dav/files/Alice/Work/Shared%20%282%29/</d:href>")
+        );
+        assert!(
+            out.contains(
+                "<d:href>/remote.php/dav/files/Alice/Work/Shared%20%282%29/in.txt</d:href>"
+            )
+        );
+        assert!(out.contains("<oc:owner-id>bob</oc:owner-id>"));
+    }
+}
