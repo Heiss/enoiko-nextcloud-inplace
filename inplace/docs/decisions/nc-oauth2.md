@@ -61,7 +61,7 @@ server of its own.
   with the reference's error bodies.
 * **Clients** are managed by admins over `/api/admin/nextcloud/oauth2-clients`
   (list, create with the secret shown once, delete, which also revokes the
-  app passwords of its grants). An admin page in the SPA follows.
+  app passwords of its grants). The admin card sits in the SPA admin, OIDC tab (`OAuth2ClientsCard.svelte`).
 * **Taking over from Nextcloud.** Nextcloud keeps the client secret as
   `HMAC-SHA512(secret)` keyed with `sha512(instance secret . "a")`, and a
   grant's code or refresh token as `sha512(code)`. Both are stored as they
@@ -99,3 +99,4 @@ server of its own.
 2. The importer's part (`src/inplace/import/oauth.rs`), pinned by
    `inplace/tests/nc-import`. Done.
 3. Admin page in the SPA.
+2. The importer's part (clients and grants).
