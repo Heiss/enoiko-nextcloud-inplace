@@ -14,6 +14,7 @@ pub mod ical;
 pub mod import;
 pub mod legacy_webdav;
 pub mod links;
+pub mod mount_transfer;
 pub mod multistatus;
 pub mod nc_etags;
 pub mod nc_profile;

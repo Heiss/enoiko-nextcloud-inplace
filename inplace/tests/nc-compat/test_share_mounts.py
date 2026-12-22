@@ -40,8 +40,9 @@ def _token(target, uid):
     return {"Authorization": f"Bearer {r.json()['access_token']}"}
 
 
-def _share(target, owner, recipient, name):
-    """Share the owner's root folder ``name`` with ``recipient`` as editor.
+def _share(target, owner, recipient, name, editor=True):
+    """Share the owner's root folder ``name`` with ``recipient`` (editor, or
+    viewer with ``editor=False``).
 
     Over OCS on the reference. On Enoiko an app password may not write
     shares (``sharing`` is read-only for app passwords, a decision still
@@ -53,7 +54,7 @@ def _share(target, owner, recipient, name):
         r = s.post(f"{base}/ocs/v2.php/apps/files_sharing/api/v1/shares?format=json",
                    headers=OCS, data={"path": f"/{name}", "shareType": 0,
                                       "shareWith": target["users"][recipient]["login"],
-                                      "permissions": 31})
+                                      "permissions": 31 if editor else 1})
         assert r.status_code == 200, r.text
         return
     h = _token(target, owner)
@@ -64,7 +65,8 @@ def _share(target, owner, recipient, name):
     who = requests.get(f"{base}/api/auth/me", headers=_token(target, recipient)).json()["full"]["user"]["id"]
     r = requests.post(f"{base}/api/grants", headers=h, json={
         "subject": {"type": "user", "id": who},
-        "resource": {"type": "folder", "id": folder}, "role": "editor"})
+        "resource": {"type": "folder", "id": folder},
+        "role": "editor" if editor else "viewer"})
     assert r.status_code in (200, 201), r.text
 
 
@@ -246,3 +248,71 @@ def test_group_share_is_mounted_for_each_member(target):
     finally:
         bob.request("DELETE", bf)
         drop_group()
+
+
+def test_move_and_copy_across_a_share_boundary(target):
+    """MOVE and COPY between the recipient's own tree and a mounted share.
+
+    Regression it would catch: the first mount steps answered 403 to every
+    transfer that crossed a mount's boundary, so a desktop client that moved
+    a file into a shared folder (or out of it) failed the sync and kept
+    retrying. Measured on the reference: into and out of an editable share
+    works and the item belongs to the owner afterwards; a read-only share
+    refuses anything that would change it, but copying out of it works.
+    """
+    base = target["base_url"]
+    alice, alice_login = _session(target, "Alice")
+    bob, bob_login = _session(target, "bob")
+    tag = uuid.uuid4().hex[:6]
+    rw, ro = f"xrw{tag}", f"xro{tag}"
+    for name, editor in ((rw, True), (ro, False)):
+        assert alice.request("MKCOL", f"{base}/remote.php/dav/files/{alice_login}/{name}").status_code == 201
+        alice.put(f"{base}/remote.php/dav/files/{alice_login}/{name}/inner.txt", data=b"inner")
+        _share(target, "Alice", "bob", name, editor=editor)
+
+    def url(path):
+        return f"{base}/remote.php/dav/files/{bob_login}/{path}"
+
+    def transfer(method, src, dst, **headers):
+        return bob.request(method, url(src), headers={"Destination": url(dst), **headers})
+
+    def alice_has(path):
+        r = alice.request("PROPFIND", f"{base}/remote.php/dav/files/{alice_login}/{path}",
+                          headers={"Depth": "0"}, data=PROPS)
+        return r.status_code == 207
+
+    bob.put(url(f"own{tag}.txt"), data=b"own")
+    assert bob.request("MKCOL", url(f"ownd{tag}")).status_code == 201
+    bob.put(url(f"ownd{tag}/a.txt"), data=b"a")
+    bob.put(url(f"c{tag}.txt"), data=b"c")
+
+    # Into the editable share: the owner sees the items, under the new names.
+    r = transfer("MOVE", f"own{tag}.txt", f"{rw}/moved.txt")
+    assert r.status_code == 201, r.text
+    assert r.headers.get("etag")
+    assert transfer("MOVE", f"ownd{tag}", f"{rw}/movedd").status_code == 201
+    assert transfer("COPY", f"c{tag}.txt", f"{rw}/c.txt").status_code == 201
+    assert alice_has(f"{rw}/moved.txt") and alice_has(f"{rw}/movedd/a.txt") and alice_has(f"{rw}/c.txt")
+    assert bob.get(url(f"own{tag}.txt")).status_code == 404
+    assert bob.get(url(f"c{tag}.txt")).status_code == 200
+    # Overwrite: F onto an existing item is a precondition failure.
+    assert transfer("COPY", f"c{tag}.txt", f"{rw}/c.txt", Overwrite="F").status_code == 412
+    # The moved file now belongs to the share's owner.
+    r = alice.request("PROPFIND", f"{base}/remote.php/dav/files/{alice_login}/{rw}/moved.txt",
+                      headers={"Depth": "0"}, data=PROPS)
+    assert _value(r.text, "oc:owner-id") == target["users"]["Alice"]["stored_uid"], r.text
+
+    # Out of it again.
+    assert transfer("COPY", f"{rw}/inner.txt", f"copied{tag}.txt").status_code == 201
+    assert transfer("MOVE", f"{rw}/inner.txt", f"out{tag}.txt").status_code == 201
+    assert bob.get(url(f"out{tag}.txt")).content == b"inner"
+    assert not alice_has(f"{rw}/inner.txt")
+
+    # A read-only share: nothing that changes it, but a copy out is fine.
+    bob.put(url(f"r{tag}.txt"), data=b"r")
+    assert transfer("MOVE", f"r{tag}.txt", f"{ro}/r.txt").status_code == 403
+    assert transfer("COPY", f"r{tag}.txt", f"{ro}/r.txt").status_code == 403
+    assert transfer("MOVE", f"{ro}/inner.txt", f"r_out{tag}.txt").status_code == 403
+    assert transfer("COPY", f"{ro}/inner.txt", f"r_copy{tag}.txt").status_code == 201
+    assert alice_has(f"{ro}/inner.txt") and not alice_has(f"{ro}/r.txt")
+    assert bob.get(url(f"r{tag}.txt")).status_code == 200

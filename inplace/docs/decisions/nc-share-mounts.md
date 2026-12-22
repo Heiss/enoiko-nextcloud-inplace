@@ -46,8 +46,11 @@ compatibility gap.
   remainder, so the authorization engine checks the recipient's grant as
   it does on every other path. Hrefs, and the `Destination` of a MOVE or
   COPY inside the same mount, are mapped between the two path spaces.
-  A transfer that crosses a mount boundary goes through the layer as a
-  copy, plus a delete for MOVE.
+  A transfer that crosses a mount boundary is run by the layer
+  (`src/inplace/mount_transfer.rs`): each side is resolved in its own chroot,
+  then upstream's by-id move, rename and copy services run, so the grant is
+  checked on both ends. A MOVE is a real move into the owner's drive, not a
+  copy plus a delete: the file keeps its id, versions and tags.
 * **The mount root itself** is never forwarded for `DELETE` or `MOVE`.
   `DELETE` revokes the recipient's grant, or hides it for a group share,
   and `MOVE` rewrites the target. A bug here must not be able to reach the
@@ -67,8 +70,11 @@ compatibility gap.
   would otherwise never notice a change inside a share. Enoiko's folder
   ETags move asynchronously (upstream's tree-ETag queue, about a second),
   and so does a fold built on them.
-* Transfers across a mount boundary answer 403 until step 3. Nextcloud
-  performs them as a cross-storage copy.
+* Transfers across a mount boundary work as on the reference, measured
+  with an editable and a read-only share: into and out of an editable share
+  works, the item belongs to the share's owner afterwards, and a read-only
+  share refuses MOVE in, COPY in and MOVE out with 403, while COPY out
+  works. Replacing a mount root itself by a transfer is refused (403).
 * Chunked uploads (`/remote.php/dav/uploads/`) whose final `MOVE` lands
   inside a mount are not routed yet (step 2).
 * Group shares are mounted for every member, nested groups included. A

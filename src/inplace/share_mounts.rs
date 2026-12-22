@@ -25,8 +25,10 @@
 //! * Every folder above a mount gets the mount's ETag folded into its own,
 //!   so a change inside a share reaches the recipient's root.
 //!
-//! Not yet (the decision's later steps): transfers across a mount boundary
-//! (refused with 403), chunked uploads into a mount.
+//! * `MOVE` and `COPY` across a mount boundary are run by
+//!   [`crate::inplace::mount_transfer`].
+//!
+//! Not yet (the decision's later steps): chunked uploads into a mount.
 
 use std::sync::Arc;
 
@@ -365,8 +367,16 @@ pub async fn enter(
         .and_then(|d| extract_nc_subpath_from_dest(d, &session.raw_username));
     let dest_mount = dest.as_deref().and_then(|d| find(&mounts, d));
     let Some((mount, rest)) = find(&mounts, &subpath) else {
-        if dest_mount.is_some() {
-            return Ok(Entered::Done(refuse_transfer()));
+        if let Some((dm, dest_rest)) = &dest_mount {
+            return cross(
+                state,
+                &session,
+                transfer_of(&req),
+                (None, &subpath),
+                (Some(dm), dest_rest),
+            )
+            .await
+            .map(Entered::Done);
         }
         let folder = subpath.trim_matches('/').to_owned();
         let below: Vec<Mount> = mounts
@@ -404,20 +414,41 @@ pub async fn enter(
             _ => {}
         }
     }
-    // A transfer may stay inside this mount; anything else crosses a
-    // storage boundary, which the layer does not do yet.
+    // A transfer inside this mount is upstream's; one that leaves it
+    // crosses a storage boundary (src/inplace/mount_transfer.rs).
     let mut req = req;
-    if dest.is_some() {
-        match dest_mount {
+    if let Some(dest) = dest.as_deref() {
+        match &dest_mount {
             Some((dm, dest_rest))
                 if dm.resource_id == mount.resource_id && !dest_rest.is_empty() =>
             {
-                let inner = nc_href(&session.raw_username, &dest_rest);
+                let inner = nc_href(&session.raw_username, dest_rest);
                 if let Ok(v) = HeaderValue::from_str(&inner) {
                     req.headers_mut().insert("destination", v);
                 }
             }
-            _ => return Ok(Entered::Done(refuse_transfer())),
+            Some((dm, dest_rest)) => {
+                return cross(
+                    state,
+                    &session,
+                    transfer_of(&req),
+                    (Some(&mount), &rest),
+                    (Some(dm), dest_rest),
+                )
+                .await
+                .map(Entered::Done);
+            }
+            None => {
+                return cross(
+                    state,
+                    &session,
+                    transfer_of(&req),
+                    (Some(&mount), &rest),
+                    (None, dest),
+                )
+                .await
+                .map(Entered::Done);
+            }
         }
     }
     let (chroot, inner_sub) = mount_chroot(state, &session, &mount).await?;
@@ -441,16 +472,83 @@ fn depth_one(req: &Request<Body>) -> bool {
         .is_some_and(|d| d.trim() == "1")
 }
 
+/// Replacing a mount root by a transfer would overwrite the owner's shared
+/// item as a whole; Nextcloud refuses it too.
 fn refuse_transfer() -> Response<Body> {
-    tracing::debug!(
-        target: "oxicloud::inplace",
-        "transfer across a share mount boundary refused (not implemented yet)"
-    );
     let mut r = Response::new(Body::from(
-        "Moving or copying across a shared folder's boundary is not supported yet",
+        "A shared item cannot be replaced by moving or copying onto it",
     ));
     *r.status_mut() = StatusCode::FORBIDDEN;
     r
+}
+
+/// The chroot and subpath one side of a transfer resolves in: a mount's
+/// (with the path below it), or the caller's own.
+async fn side(
+    state: &Arc<AppState>,
+    session: &NcSession,
+    mount: Option<&Mount>,
+    sub: &str,
+) -> Result<(FolderDto, String), AppError> {
+    let Some(m) = mount else {
+        return Ok((session.require_chroot()?.clone(), sub.to_owned()));
+    };
+    match mount_chroot(state, session, m).await? {
+        (chroot, Some(file_name)) if sub.is_empty() => Ok((chroot, file_name)),
+        (_, Some(_)) => Err(AppError::not_found("Resource not found")),
+        (chroot, None) => Ok((chroot, sub.to_owned())),
+    }
+}
+
+/// `MOVE`/`COPY` whose source and destination are in different storages.
+/// The kind of transfer and its `Overwrite` header (default `T`); read
+/// before any await, as the request is not `Sync`.
+fn transfer_of(req: &Request<Body>) -> Option<(crate::inplace::mount_transfer::Kind, bool)> {
+    use crate::inplace::mount_transfer::Kind;
+    let kind = match req.method().as_str() {
+        "MOVE" => Kind::Move,
+        "COPY" => Kind::Copy,
+        _ => return None,
+    };
+    let overwrite = !req
+        .headers()
+        .get("overwrite")
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.trim().eq_ignore_ascii_case("F"));
+    Some((kind, overwrite))
+}
+
+async fn cross(
+    state: &Arc<AppState>,
+    session: &NcSession,
+    what: Option<(crate::inplace::mount_transfer::Kind, bool)>,
+    from: (Option<&Mount>, &str),
+    to: (Option<&Mount>, &str),
+) -> Result<Response<Body>, AppError> {
+    use crate::inplace::mount_transfer::{Side, transfer};
+    let Some((kind, overwrite)) = what else {
+        return Err(AppError::bad_request("Unexpected Destination header"));
+    };
+    if to.0.is_some() && to.1.is_empty() {
+        return Ok(refuse_transfer());
+    }
+    let (src_root, src_sub) = side(state, session, from.0, from.1).await?;
+    let (dst_root, dst_sub) = side(state, session, to.0, to.1).await?;
+    transfer(
+        state,
+        session.user.id,
+        kind,
+        Side {
+            chroot: &src_root,
+            subpath: &src_sub,
+        },
+        Side {
+            chroot: &dst_root,
+            subpath: &dst_sub,
+        },
+        overwrite,
+    )
+    .await
 }
 
 /// The chroot to serve a mount from: the shared folder itself, or a shared
