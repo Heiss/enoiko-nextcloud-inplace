@@ -79,7 +79,8 @@ fn files_sharing() -> Value {
         "default_permissions": 31,
         "exclude_reshare_from_edit": false,
         "resharing": false,
-        "group_sharing": false,
+        // Shares with groups are role grants (`super::shares`).
+        "group_sharing": true,
         "public": {
             "enabled": true,
             "multiple_links": true,
@@ -92,8 +93,9 @@ fn files_sharing() -> Value {
             "upload_files_drop": false,
             "custom_tokens": false,
         },
-        "user": { "send_mail": false, "expire_date": off() },
-        "group": { "enabled": false, "expire_date": off() },
+        // User and group shares take an expiry date.
+        "user": { "send_mail": false, "expire_date": { "enabled": true } },
+        "group": { "enabled": true, "expire_date": { "enabled": true } },
         "federation": {
             "outgoing": false,
             "incoming": false,

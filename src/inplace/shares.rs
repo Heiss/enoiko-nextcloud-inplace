@@ -9,8 +9,8 @@
 //! changes and deletion go through `ShareService`, which authorizes
 //! (`Permission::Share` on the item, ownership of the link).
 //!
-//! Public links (`shareType=3`) go through `ShareService`; user shares
-//! (`shareType=0`) are upstream's role grants and go through upstream's
+//! Public links (`shareType=3`) go through `ShareService`; user and group
+//! shares (`shareType=0`, `1`) are upstream's role grants and go through upstream's
 //! grant handlers (`grant_handler::create_grant`, `set_role`,
 //! `revoke_grant`), so drive policies, external-sharing rules, the
 //! recipient's notification and the audit lines are upstream's. Group
@@ -66,7 +66,7 @@ const V2_SHARE: &str = "/ocs/v2.php/apps/files_sharing/api/v1/shares/{id}";
 const SHARE_TYPE_LINK: i64 = 3;
 /// `shareType` of a share with one user.
 const SHARE_TYPE_USER: i64 = 0;
-/// A share with a group (`shareType=1`); only listed here, as incoming.
+/// A share with a group (`shareType=1`): a role grant to an upstream group.
 const SHARE_TYPE_GROUP: i64 = 1;
 /// Nextcloud permission bits: read and share, what a read-only link carries.
 const PERM_READ_SHARE: i64 = 1 | 16;
@@ -212,10 +212,10 @@ fn parse_expire(s: &str) -> Option<DateTime<Utc>> {
         .map(|t| t.with_timezone(&Utc))
 }
 
-/// Nextcloud's `expiration` value: the day the link last works.
+/// Nextcloud's `expiration` value: the last second the link works.
 fn format_expire(t: DateTime<Utc>) -> String {
     let day = (t - chrono::Duration::seconds(1)).date_naive();
-    format!("{} 00:00:00", day.format("%Y-%m-%d"))
+    format!("{} 23:59:59", day.format("%Y-%m-%d"))
 }
 
 // ───────────────────────────── extra metadata ──────────────────────
@@ -637,7 +637,27 @@ impl Ctx {
     }
 
     fn render_user(&self, g: &UserShare, item: &Item) -> Value {
-        let mut m = self.base(&g.id.to_string(), SHARE_TYPE_USER, g.granted_at, item);
+        let kind = if g.group {
+            SHARE_TYPE_GROUP
+        } else {
+            SHARE_TYPE_USER
+        };
+        let mut m = self.base(&g.id.to_string(), kind, g.granted_at, item);
+        if g.group {
+            m.insert(
+                "permissions".into(),
+                nc_permissions(&g.permissions, item.is_file).into(),
+            );
+            m.insert("expiration".into(), json!(g.expires_at.map(format_expire)));
+            m.insert("token".into(), Value::Null);
+            m.insert("password".into(), Value::Null);
+            m.insert("share_with".into(), g.uid.clone().into());
+            m.insert(
+                "share_with_displayname".into(),
+                g.display_name.clone().into(),
+            );
+            return Value::Object(m);
+        }
         let extra = json!({
             "permissions": nc_permissions(&g.permissions, item.is_file),
             "expiration": g.expires_at.map(format_expire),
@@ -696,6 +716,9 @@ impl Ctx {
 /// A user share: one role grant on a file or folder, made by the caller.
 struct UserShare {
     id: Uuid,
+    /// A share with a group (`shareType=1`): `uid` and `display_name` are
+    /// then the group's name, which is Nextcloud's group id.
+    group: bool,
     is_folder: bool,
     item_id: Uuid,
     permissions: Vec<Permission>,
@@ -814,12 +837,24 @@ impl Ctx {
                     ResourceKind::Folder => true,
                     _ => continue,
                 };
-                for g in r.grants.into_iter().filter(|g| g.subject_type == "user") {
-                    let (uid, display_name) = self
-                        .person(g.subject_id, Some(g.subject_display.clone()))
-                        .await;
+                for g in r.grants {
+                    let group = match g.subject_type.as_str() {
+                        "user" => false,
+                        "group" => true,
+                        _ => continue,
+                    };
+                    let (uid, display_name) = if group {
+                        let Some(name) = self.group_name(g.subject_id).await else {
+                            continue;
+                        };
+                        (name.clone(), name)
+                    } else {
+                        self.person(g.subject_id, Some(g.subject_display.clone()))
+                            .await
+                    };
                     out.push(UserShare {
                         id: g.grant_id,
+                        group,
                         is_folder,
                         item_id: r.resource_id,
                         permissions: g.permissions,
@@ -843,8 +878,16 @@ impl Ctx {
         use crate::application::ports::authorization_ports::AuthorizationEngine;
         let authz = &self.state.authorization;
         let (subject, resource, granter) = authz.find_grant_full_by_id(id).await.ok()??;
-        let (Subject::User(recipient), true) = (subject, granter == self.session.user.id) else {
+        if granter != self.session.user.id {
             return None;
+        }
+        let (group, (uid, display_name)) = match subject {
+            Subject::User(recipient) => (false, self.person(recipient, None).await),
+            Subject::Group(g) => {
+                let name = self.group_name(g).await?;
+                (true, (name.clone(), name))
+            }
+            _ => return None,
         };
         let (is_folder, item_id) = match resource {
             Resource::File(f) => (false, f),
@@ -857,9 +900,9 @@ impl Ctx {
             .ok()?
             .into_iter()
             .find(|g| g.id == id)?;
-        let (uid, display_name) = self.person(recipient, None).await;
         Some(UserShare {
             id,
+            group,
             is_folder,
             item_id,
             permissions: grant.role.expand().to_vec(),
@@ -870,10 +913,61 @@ impl Ctx {
         })
     }
 
+    /// The name of group `id`, Nextcloud's group id.
+    async fn group_name(&self, id: Uuid) -> Option<String> {
+        let svc = self.state.subject_group_service.as_ref()?;
+        svc.get_by_id(id).await.ok().map(|g| g.name.to_string())
+    }
+
+    /// The group named `name` (case-insensitive, as Nextcloud's group ids).
+    async fn group_named(&self, name: &str) -> Option<Uuid> {
+        let svc = self.state.subject_group_service.as_ref()?;
+        svc.search_for_share(name, 50)
+            .await
+            .ok()?
+            .into_iter()
+            .find(|g| g.name.eq_ignore_ascii_case(name))
+            .map(|g| g.id)
+    }
+
     async fn render_user_share(&self, g: &UserShare) -> Option<Value> {
         let item = self.item_by(g.is_folder, &g.item_id.to_string()).await?;
         Some(self.render_user(g, &item))
     }
+}
+
+/// `POST shares` with `shareType=1`: a role grant for the group
+/// `shareWith` (its name) through upstream's grant handler, which decides
+/// whether the caller may share with it.
+async fn create_group_share(
+    ctx: &Ctx,
+    auth: AuthUser,
+    uri: &Uri,
+    p: &HashMap<String, String>,
+    item_id: &str,
+    item: &Item,
+) -> Response {
+    let invalid = || ocs_error(uri, StatusCode::NOT_FOUND, "Please specify a valid group");
+    let Some(with) = p
+        .get("shareWith")
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+    else {
+        return invalid();
+    };
+    let Some(group) = ctx.group_named(with).await else {
+        return invalid();
+    };
+    grant_share(
+        ctx,
+        auth,
+        uri,
+        p,
+        item_id,
+        item,
+        SubjectInputDto::Group { id: group },
+    )
+    .await
 }
 
 /// `POST shares` with `shareType=0`: a role grant for the user `shareWith`
@@ -921,6 +1015,29 @@ async fn create_user_share(
     if recipient == ctx.session.user.id {
         return ocs_error(uri, StatusCode::BAD_REQUEST, "You cannot share to yourself");
     }
+    grant_share(
+        ctx,
+        auth,
+        uri,
+        p,
+        item_id,
+        item,
+        SubjectInputDto::User { id: recipient },
+    )
+    .await
+}
+
+/// The grant behind a user or group share, with `permissions` and
+/// `expireDate` from the request.
+async fn grant_share(
+    ctx: &Ctx,
+    auth: AuthUser,
+    uri: &Uri,
+    p: &HashMap<String, String>,
+    item_id: &str,
+    item: &Item,
+    subject: SubjectInputDto,
+) -> Response {
     let default_bits = if item.is_file { 19 } else { 31 };
     let bits = p
         .get("permissions")
@@ -947,7 +1064,7 @@ async fn create_user_share(
         );
     };
     let dto = CreateGrantDto {
-        subject: SubjectInputDto::User { id: recipient },
+        subject,
         resource: ResourceDto {
             kind: if item.is_file {
                 ResourceTypeDto::File
@@ -1017,10 +1134,7 @@ async fn update_user_share(
         );
     };
     let dto = UpdateGrantRoleDto {
-        subject: SubjectDto {
-            kind: SubjectTypeDto::User,
-            id: recipient,
-        },
+        subject: recipient,
         resource: ResourceDto {
             kind: if g.is_folder {
                 ResourceTypeDto::Folder
@@ -1043,7 +1157,7 @@ async fn update_user_share(
     // that now exists for this recipient and item.
     let fresh = ctx.all_user_shares().await.ok().and_then(|all| {
         all.into_iter()
-            .find(|s| s.item_id == g.item_id && s.uid == g.uid)
+            .find(|s| s.item_id == g.item_id && s.group == g.group && s.uid == g.uid)
     });
     match fresh {
         Some(f) => match ctx.render_user_share(&f).await {
@@ -1062,7 +1176,7 @@ async fn update_user_share(
     }
 }
 
-async fn recipient_of(ctx: &Ctx, id: Uuid) -> Option<Uuid> {
+async fn recipient_of(ctx: &Ctx, id: Uuid) -> Option<SubjectDto> {
     match ctx
         .state
         .authorization
@@ -1070,7 +1184,14 @@ async fn recipient_of(ctx: &Ctx, id: Uuid) -> Option<Uuid> {
         .await
         .ok()??
     {
-        (Subject::User(u), _, _) => Some(u),
+        (Subject::User(u), _, _) => Some(SubjectDto {
+            kind: SubjectTypeDto::User,
+            id: u,
+        }),
+        (Subject::Group(g), _, _) => Some(SubjectDto {
+            kind: SubjectTypeDto::Group,
+            id: g,
+        }),
         _ => None,
     }
 }
@@ -1206,14 +1327,18 @@ async fn create(
         .get("shareType")
         .and_then(|s| s.parse().ok())
         .unwrap_or(-1);
-    if share_type != SHARE_TYPE_LINK
-        && share_type != SHARE_TYPE_USER
-        && share_type != share_mail::SHARE_TYPE_MAIL
+    if ![
+        SHARE_TYPE_LINK,
+        SHARE_TYPE_USER,
+        SHARE_TYPE_GROUP,
+        share_mail::SHARE_TYPE_MAIL,
+    ]
+    .contains(&share_type)
     {
         return ocs_error(
             &uri,
             StatusCode::BAD_REQUEST,
-            "Only user shares, public links and shares by mail are supported on this server",
+            "Only user, group, link and mail shares are supported on this server",
         );
     }
     let (item_id, item) = match ctx.resolve(path).await {
@@ -1222,6 +1347,9 @@ async fn create(
     };
     if share_type == SHARE_TYPE_USER {
         return create_user_share(&ctx, auth, &uri, &p, &item_id, &item).await;
+    }
+    if share_type == SHARE_TYPE_GROUP {
+        return create_group_share(&ctx, auth, &uri, &p, &item_id, &item).await;
     }
     // A share by mail is a link that remembers its recipient.
     let mail = if share_type == share_mail::SHARE_TYPE_MAIL {
@@ -1589,12 +1717,14 @@ mod tests {
     }
 
     /// Nextcloud's `expireDate=2030-01-31` means the link works through
-    /// that day, and `expiration` echoes the same day back.
+    /// that day, and `expiration` echoes the same day back with its last
+    /// second, as Nextcloud 35 shows it (00:00:00 was a mismatch the share
+    /// sheets displayed).
     #[test]
     fn expire_date_round_trips_as_the_last_valid_day() {
         let t = parse_expire("2030-01-31").unwrap();
         assert_eq!(t.to_rfc3339(), "2030-02-01T00:00:00+00:00");
-        assert_eq!(format_expire(t), "2030-01-31 00:00:00");
+        assert_eq!(format_expire(t), "2030-01-31 23:59:59");
         assert!(parse_expire("31.01.2030").is_none());
     }
 

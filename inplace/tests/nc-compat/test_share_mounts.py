@@ -189,27 +189,59 @@ def _group_with(target, members):
         who = requests.get(f"{base}/api/auth/me", headers=_token(target, uid)).json()["full"]["user"]["id"]
         r = requests.post(f"{base}/api/groups/{group}/members", headers=h, json={"user_id": who})
         assert r.status_code in (200, 201, 204), r.text
-    return group, lambda: requests.delete(f"{base}/api/groups/{group}", headers=h)
+    # The group's name is its Nextcloud group id.
+    return gid, lambda: requests.delete(f"{base}/api/groups/{group}", headers=h)
 
 
-def _share_with_group(target, owner, group, name):
+def _share_with_group(target, owner, group, name, permissions=1):
+    s, _ = _session(target, owner)
+    r = s.post(f"{target['base_url']}/ocs/v2.php/apps/files_sharing/api/v1/shares?format=json",
+               headers=OCS, data={"path": f"/{name}", "shareType": 1,
+                                  "shareWith": group, "permissions": permissions})
+    assert r.status_code == 200, r.text
+    return r.json()["ocs"]["data"]
+
+
+def test_group_share_over_the_share_api(target):
+    """A share with a group is made, listed, changed and removed over OCS.
+
+    Regression it would catch: ``POST shares`` refused ``shareType=1`` with
+    400, so typing a group into the apps' share sheet failed although
+    Enoiko can share with groups. Measured on the reference: an unknown
+    group is 404 "Please specify a valid group"; the share lists as type 1
+    with the group id as recipient.
+    """
     base = target["base_url"]
-    if target.get("target") != "enoiko":
-        s, _ = _session(target, owner)
-        r = s.post(f"{base}/ocs/v2.php/apps/files_sharing/api/v1/shares?format=json",
-                   headers=OCS, data={"path": f"/{name}", "shareType": 1,
-                                      "shareWith": group, "permissions": 1})
+    bob, bob_login = _session(target, "bob")
+    api = f"{base}/ocs/v2.php/apps/files_sharing/api/v1/shares"
+    name = f"pin-gshare-{uuid.uuid4().hex[:6]}"
+    bf = f"{base}/remote.php/dav/files/{bob_login}/{name}"
+    group, drop_group = _group_with(target, ["Alice"])
+    try:
+        assert bob.request("MKCOL", bf).status_code == 201
+        r = bob.post(f"{api}?format=json", headers=OCS, data={
+            "path": f"/{name}", "shareType": 1, "shareWith": f"no-such-{group}"})
+        assert r.status_code == 404
+        assert r.json()["ocs"]["meta"]["message"] == "Please specify a valid group"
+
+        d = _share_with_group(target, "bob", group, name, permissions=1)
+        assert (d["share_type"], d["share_with"], d["share_with_displayname"]) == (1, group, group)
+        assert d["permissions"] == 1 and d["token"] is None and d["path"] == f"/{name}"
+
+        r = bob.get(f"{api}?format=json&path=/{name}", headers=OCS)
+        listed = [x for x in r.json()["ocs"]["data"] if x["id"] == d["id"]]
+        assert len(listed) == 1 and listed[0]["share_type"] == 1
+
+        r = bob.put(f"{api}/{d['id']}?format=json", headers=OCS, data={"permissions": 31})
         assert r.status_code == 200, r.text
-        return
-    h = _token(target, owner)
-    home = requests.get(f"{base}/api/folders", headers=h).json()[0]["id"]
-    items = requests.get(f"{base}/api/folders/{home}/resources", headers=h).json()["items"]
-    folder = next(i["resource"]["id"] for i in items
-                  if i["resource_type"] == "folder" and i["resource"]["name"] == name)
-    r = requests.post(f"{base}/api/grants", headers=h, json={
-        "subject": {"type": "group", "id": group},
-        "resource": {"type": "folder", "id": folder}, "role": "viewer"})
-    assert r.status_code in (200, 201), r.text
+        assert r.json()["ocs"]["data"]["permissions"] & 2
+
+        assert bob.delete(f"{api}/{d['id']}?format=json", headers=OCS).status_code == 200
+        r = bob.get(f"{api}?format=json&path=/{name}", headers=OCS)
+        assert not [x for x in r.json()["ocs"]["data"] if x["id"] == d["id"]]
+    finally:
+        bob.request("DELETE", bf)
+        drop_group()
 
 
 def test_group_share_is_mounted_for_each_member(target):
