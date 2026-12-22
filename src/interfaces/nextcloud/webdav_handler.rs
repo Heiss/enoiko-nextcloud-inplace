@@ -271,6 +271,10 @@ pub async fn handle_nc_webdav(
     // surface as a 500 immediately rather than re-checking inside each
     // handler.
     session.require_chroot()?;
+    // inplace seam: lock checks upstream's arms below skip.
+    if let Some(locked) = crate::inplace::files::lock_refusal(&state, &req, &session, &subpath)? {
+        return Ok(locked);
+    }
     let method = req.method().clone();
     match method.as_str() {
         "OPTIONS" => handle_options(),
@@ -289,6 +293,10 @@ pub async fn handle_nc_webdav(
         "MOVE" => handle_move(state, req, &session, &subpath).await,
         // inplace seam: COPY forwarded to the native /webdav/ implementation.
         "COPY" => crate::inplace::files::handle_copy(state, req, &session, &subpath).await,
+        // inplace seam: LOCK/UNLOCK forwarded to the native /webdav/ implementation.
+        "LOCK" | "UNLOCK" => {
+            crate::inplace::files::forward_lock(state, req, &session, &subpath).await
+        }
         "HEAD" => handle_head(state, &session, &subpath).await,
         "PROPPATCH" => handle_proppatch(state, req, &session, &subpath).await,
         "REPORT" | "SEARCH" => {
@@ -318,11 +326,9 @@ fn handle_options() -> Result<Response<Body>, AppError> {
     // the implementation.
     Ok(Response::builder()
         .status(StatusCode::OK)
-        .header(HEADER_DAV, "1, 3")
-        .header(
-            header::ALLOW,
-            "OPTIONS, GET, HEAD, PUT, PATCH, DELETE, MKCOL, MOVE, PROPFIND, PROPPATCH, REPORT, SEARCH",
-        )
+        // inplace seam: class 2, LOCK/UNLOCK and COPY are served (src/inplace/files.rs).
+        .header(HEADER_DAV, crate::inplace::files::NC_DAV_CLASSES)
+        .header(header::ALLOW, crate::inplace::files::NC_ALLOW)
         .body(Body::empty())
         .unwrap())
 }

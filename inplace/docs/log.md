@@ -1,6 +1,7 @@
 # Update Log
 
 ## 2026-12-22
+* **Update**: `/remote.php/dav/files/` is WebDAV class 2 like Nextcloud: LOCK and UNLOCK are forwarded to native WebDAV (lock root rewritten to the Nextcloud URL), and DELETE, MOVE (both ends), PROPPATCH and MKCOL check the shared lock store, as PUT and PATCH already did. litmus `locks` expected to match; pinned by `test_locks.py`.
 * **Creation**: Decision [X-OC-Mtime follows Nextcloud's lower bound on the Nextcloud surface](decisions/nc-client-mtime.md): mtimes after 1970-01-02 (integer or decimal) are accepted as Nextcloud 35 does, measured on the reference; constraint relaxed in layer schema step 8. Pinned by `inplace::files` tests and upstream's Hurl D1/D1b.
 * **Update**: Dead properties on `/remote.php/dav/files/` are written in the `d:` prefix the document declares; upstream's shared writer used `D:`, an undeclared prefix that made strict XML parsers reject any PROPFIND answer on a file with a dead property (litmus `props`: 9 failures). Pinned in `inplace::props` tests and by litmus.
 * **Creation**: Decision [File versions are kept by a trigger and counted as blob references](decisions/nc-file-versions.md): `/remote.php/dav/versions/` (list, read, restore, label, delete) over `inplace.nc_file_versions` (layer schema step 7), with Nextcloud's automatic expiry; the blob handler's reference registry counts the table (seam in `common/di.rs`). `files.versions` matches, pinned by `test_versions.py`.

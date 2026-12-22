@@ -25,6 +25,111 @@ use crate::interfaces::nextcloud::webdav_handler::{
     extract_nc_subpath_from_dest, nc_resolve_or_fallback, nc_to_internal_path,
 };
 
+/// `DAV` and `Allow` of OPTIONS on the Nextcloud files surface (seam in
+/// upstream's `handle_options`).
+pub const NC_DAV_CLASSES: &str = "1, 2, 3";
+pub const NC_ALLOW: &str = "OPTIONS, GET, HEAD, PUT, PATCH, DELETE, MKCOL, COPY, MOVE, LOCK, UNLOCK, PROPFIND, PROPPATCH, REPORT, SEARCH";
+
+/// The answer to a write that an active lock forbids, if any: 423 when the
+/// resource (or a depth-infinity ancestor) is locked and the `If` header
+/// does not present the token, 412 when the `If` header is false. PUT and
+/// PATCH are checked by upstream already, COPY by the native surface it is
+/// forwarded to.
+pub fn lock_refusal(
+    state: &AppState,
+    req: &Request<Body>,
+    session: &NcSession,
+    subpath: &str,
+) -> Result<Option<Response<Body>>, AppError> {
+    use crate::interfaces::api::handlers::webdav_handler::enforce_native_lock;
+    let method = req.method().as_str();
+    if !matches!(method, "DELETE" | "MOVE" | "PROPPATCH" | "MKCOL") {
+        return Ok(None);
+    }
+    let chroot = session.require_chroot()?;
+    let if_header = req.headers().get("if").and_then(|v| v.to_str().ok());
+    let store = &state.webdav_lock_store;
+    let mut paths = vec![nc_to_internal_path(chroot, subpath)?];
+    if method == "MOVE"
+        && let Some(dest) = req
+            .headers()
+            .get("destination")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|d| extract_nc_subpath_from_dest(d, &session.raw_username))
+    {
+        paths.push(nc_to_internal_path(chroot, &dest)?);
+    }
+    Ok(paths
+        .iter()
+        .find_map(|p| enforce_native_lock(store, if_header, p.trim_end_matches('/'), None)))
+}
+
+/// LOCK or UNLOCK `subpath` on the native surface, with the lock root's
+/// href rewritten back to the Nextcloud URL.
+pub async fn forward_lock(
+    state: Arc<AppState>,
+    req: Request<Body>,
+    session: &NcSession,
+    subpath: &str,
+) -> Result<Response<Body>, AppError> {
+    let chroot = session.require_chroot()?;
+    let internal = nc_to_internal_path(chroot, subpath)?;
+    let (parts, body) = req.into_parts();
+    let body = axum::body::to_bytes(body, MAX_LOCK_BODY)
+        .await
+        .map_err(|_| AppError::payload_too_large("LOCK body too large"))?;
+    let mut inner = Request::builder()
+        .method(parts.method.clone())
+        .uri(format!("/webdav/{}", delegate::encode_path(&internal)));
+    for name in ["depth", "timeout", "if", "lock-token", "content-type"] {
+        if let Some(v) = parts.headers.get(name) {
+            inner = inner.header(name, v);
+        }
+    }
+    let inner = inner
+        .body(Body::from(body))
+        .map_err(|_| AppError::bad_request("Invalid path"))?;
+    let resp = delegate::send(&state, Upstream::Web, inner, Some(&session.user)).await;
+    if parts.method.as_str() != "LOCK" {
+        return Ok(resp);
+    }
+    let (mut head, body) = resp.into_parts();
+    let bytes = axum::body::to_bytes(body, MAX_LOCK_BODY)
+        .await
+        .map_err(|_| AppError::internal_error("LOCK response too large"))?;
+    let text = String::from_utf8_lossy(&bytes);
+    let href =
+        crate::interfaces::nextcloud::webdav_handler::nc_href(&session.raw_username, subpath);
+    let rewritten = rewrite_lockroot(&text, &href);
+    head.headers.remove(axum::http::header::CONTENT_LENGTH);
+    Ok(Response::from_parts(head, Body::from(rewritten)))
+}
+
+const MAX_LOCK_BODY: usize = 64 * 1024;
+
+/// Replace the `D:lockroot` href of a native LOCK answer, keeping a
+/// collection's trailing slash.
+fn rewrite_lockroot(xml: &str, nc_href: &str) -> String {
+    const OPEN: &str = "<D:lockroot><D:href>";
+    let Some(start) = xml.find(OPEN).map(|i| i + OPEN.len()) else {
+        return xml.to_owned();
+    };
+    let Some(len) = xml[start..].find("</D:href>") else {
+        return xml.to_owned();
+    };
+    let old = &xml[start..start + len];
+    let mut href = nc_href.trim_end_matches('/').to_owned();
+    if old.ends_with('/') {
+        href.push('/');
+    }
+    format!(
+        "{}{}{}",
+        &xml[..start],
+        super::dav::xml::escape(&href),
+        &xml[start + len..]
+    )
+}
+
 /// Largest MKCOL body read to tell "empty" from "has a body".
 const MAX_MKCOL_BODY: usize = 4096;
 
@@ -224,6 +329,21 @@ mod tests {
         assert_eq!(
             validate_nc_mtime(NOW + 3_601, NOW),
             Err(NcMtimeRejection::TooFarFuture)
+        );
+    }
+
+    #[test]
+    fn lockroot_points_back_at_the_nextcloud_url() {
+        let native = "<D:prop><D:lockdiscovery><D:activelock><D:lockroot><D:href>/webdav/admin/a%20b/</D:href></D:lockroot></D:activelock></D:lockdiscovery></D:prop>";
+        let out = rewrite_lockroot(native, "/remote.php/dav/files/admin/a%20b");
+        assert!(
+            out.contains("<D:lockroot><D:href>/remote.php/dav/files/admin/a%20b/</D:href>"),
+            "{out}"
+        );
+        let file = "<D:lockroot><D:href>/webdav/admin/f&amp;g</D:href></D:lockroot>";
+        assert_eq!(
+            rewrite_lockroot(file, "/remote.php/dav/files/admin/f&g"),
+            "<D:lockroot><D:href>/remote.php/dav/files/admin/f&amp;g</D:href></D:lockroot>"
         );
     }
 
