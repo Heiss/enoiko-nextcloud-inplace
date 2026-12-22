@@ -19,6 +19,7 @@ mod album_upload;
 pub(in crate::inplace) mod albums;
 mod calendars;
 mod collection;
+pub mod comments;
 pub(crate) mod delegate;
 pub(in crate::inplace) mod photos;
 mod places;
@@ -108,6 +109,7 @@ pub fn routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
             "/remote.php/dav/systemtags-relations/{*rest}",
             any(systemtags::handle_relations),
         )
+        .route("/remote.php/dav/comments/{*rest}", any(comments::handle))
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
             crate::interfaces::middleware::policy::policy_gate_layer,

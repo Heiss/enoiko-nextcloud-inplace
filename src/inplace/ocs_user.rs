@@ -42,7 +42,7 @@ const PROFILE_FIELDS: &[(&str, &str)] = &[
 
 /// Fill `data` with every key Nextcloud answers that upstream left out.
 /// Keys upstream set are never overwritten.
-fn complete(data: &mut Map<String, Value>, first_login: i64, last_login: i64) {
+pub(super) fn complete(data: &mut Map<String, Value>, first_login: i64, last_login: i64) {
     let mut put = |k: &str, v: Value| {
         data.entry(k.to_owned()).or_insert(v);
     };

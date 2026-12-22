@@ -78,6 +78,7 @@
 	} from '$lib/api/endpoints/admin';
 	import { createDrive } from '$lib/api/endpoints/drives';
 	import { seedUser } from '$lib/api/endpoints/users';
+	import OAuth2ClientsCard from '$lib/inplace/OAuth2ClientsCard.svelte';
 	import { resolveOwnerName } from '$lib/utils/ownerName';
 	import { useOwnerCache } from '$lib/composables/useOwnerCache.svelte';
 	import {
@@ -2838,6 +2839,7 @@
 				</form>
 			{/if}
 		</div>
+		<OAuth2ClientsCard {copyText} />
 	{:else if tab === 'storage'}
 		<!-- ══════════════════════════════════════════════════════════════
 		     STORAGE TAB — rewritten for the multi-entry model

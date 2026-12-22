@@ -56,9 +56,11 @@ pub struct ClientProfile {
 /// every pairing regardless of what is ticked here. That is a pre-existing
 /// limit of the credential kind, not something this preselection can fix.
 fn files_and_sharing() -> ScopeSet {
+    // inplace seam: `sharing:rw`, as a Nextcloud client's share dialog
+    // creates shares and links (inplace/docs/decisions/nc-app-password-sharing.md).
     ScopeSet::empty()
         .with(Scope::Files, Access::ReadWrite)
-        .with(Scope::Sharing, Access::ReadOnly)
+        .with(Scope::Sharing, Access::ReadWrite)
 }
 
 /// A CalDAV/CardDAV client: calendars and contacts, and no files at all.

@@ -11,10 +11,7 @@
 # Recorded 2026-12-20 against upstream Enoiko 9f321bb.
 
 ["core.capabilities"]
-reason = "capability blocks of apps the fork does not have (activity, circles, password_policy, ...); notes and files_sharing match"
+reason = "capability blocks of apps the fork does not have (circles, password_policy, ...); notes, files_sharing, sharebymail (except link uploads), activity, downloadlimit, user_status and files.locking match"
 item = 5
 
-["sharing.public-link"]
-reason = "creating a link needs sharing:rw, which app passwords do not carry (decision pending)"
-item = 5
 

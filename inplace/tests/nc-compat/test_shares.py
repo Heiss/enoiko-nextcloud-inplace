@@ -10,7 +10,6 @@ sheet failed.
 
 from __future__ import annotations
 
-import pytest
 import requests
 
 UID = "Alice"
@@ -45,19 +44,17 @@ def test_public_link_round_trip(target):
         r = s.post(f"{base}{V2}", params={"format": "json"},
                    data={"path": "/pin-share/a.txt", "shareType": 3, "label": "Team",
                          "expireDate": "2030-01-31"})
-        if r.status_code == 403:
-            pytest.skip("app passwords lack sharing:rw (decision pending)")
         assert r.status_code == 200, r.text
         share = r.json()["ocs"]["data"]
         sid = share["id"]
         assert (share["share_type"], share["path"], share["item_type"]) == (3, "/pin-share/a.txt", "file")
-        assert share["label"] == "Team" and share["expiration"] == "2030-01-31 00:00:00"
+        assert share["label"] == "Team" and share["expiration"] == "2030-01-31 23:59:59"
         assert share["password"] is None and share["url"].endswith(share["token"])
 
-        # Group shares are refused, not pretended.
+        # A group that does not exist, as on Nextcloud.
         r = s.post(f"{base}{V2}", params={"format": "json"},
-                   data={"path": "/pin-share/a.txt", "shareType": 1, "shareWith": "admin"})
-        assert r.status_code == 400
+                   data={"path": "/pin-share/a.txt", "shareType": 1, "shareWith": "no-such-group-x"})
+        assert r.status_code == 404
 
         # path filter, and subfiles of the folder.
         r = s.get(f"{base}{V2}", params={"format": "json", "path": "/pin-share/a.txt"})
@@ -100,8 +97,6 @@ def test_user_share_round_trip(target):
     try:
         r = s.post(f"{base}{V2}", params={"format": "json"},
                    data={"path": "/pin-ushare", "shareType": 0, "shareWith": bob, "permissions": 31})
-        if r.status_code == 403:
-            pytest.skip("app passwords lack sharing:rw (decision pending)")
         assert r.status_code == 200, r.text
         share = r.json()["ocs"]["data"]
         sid = share["id"]

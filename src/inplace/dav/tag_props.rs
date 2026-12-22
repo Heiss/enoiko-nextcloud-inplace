@@ -39,9 +39,14 @@ use crate::interfaces::nextcloud::session::NcSession;
 /// Upstream's limit for a PROPFIND or REPORT body.
 const BODY_LIMIT: usize = 64 * 1024;
 
-/// A request that asked for `nc:system-tags`.
+/// A request that asked for `nc:system-tags` or the `nc:lock*`
+/// properties (`super::super::file_locks`).
 pub struct TagProps {
-    admin: bool,
+    /// `Some(admin)` when the tags were asked for.
+    tags: Option<bool>,
+    locks: bool,
+    /// The caller, when `oc:comments-*` were asked for.
+    comments: Option<Uuid>,
 }
 
 /// Seam: read the body of a PROPFIND or REPORT on the files tree and put it
@@ -57,12 +62,19 @@ pub async fn requested(
     let bytes = body::to_bytes(b, BODY_LIMIT)
         .await
         .map_err(|e| AppError::bad_request(format!("Failed to read body: {e}")))?;
-    let asked = names_element(&bytes, "system-tags");
+    let tags = names_element(&bytes, "system-tags").then(|| is_admin(caller));
+    let locks = names_element(&bytes, "lock");
+    let comments = ["comments-count", "comments-unread", "comments-href"]
+        .iter()
+        .any(|n| names_element(&bytes, n))
+        .then_some(caller.id);
     let req = Request::from_parts(parts, Body::from(bytes));
     Ok((
         req,
-        asked.then(|| TagProps {
-            admin: is_admin(caller),
+        (tags.is_some() || locks || comments.is_some()).then_some(TagProps {
+            tags,
+            locks,
+            comments,
         }),
     ))
 }
@@ -99,13 +111,29 @@ impl TagProps {
     /// Add `nc:system-tags` to every response of a 207 that has an
     /// `oc:fileid`.
     pub fn apply(self, state: &AppState, r: Response<Body>) -> Response<Body> {
+        let r = if self.locks {
+            crate::inplace::file_locks::decorate(state, r)
+        } else {
+            r
+        };
+        let r = match (self.comments, state.db_pool.clone()) {
+            (Some(user), Some(pool)) if r.status() == StatusCode::MULTI_STATUS => {
+                map_response_batches(r, move |blocks| {
+                    let pool = pool.clone();
+                    async move { decorate_comments(&pool, user, blocks).await }
+                })
+            }
+            _ => r,
+        };
+        let Some(admin) = self.tags else {
+            return r;
+        };
         let Some(pool) = state.db_pool.clone() else {
             return r;
         };
         if r.status() != StatusCode::MULTI_STATUS {
             return r;
         }
-        let admin = self.admin;
         map_response_batches(r, move |blocks| {
             let pool = pool.clone();
             async move { decorate(&pool, admin, blocks).await }
@@ -151,7 +179,52 @@ async fn decorate(pool: &PgPool, admin: bool, blocks: Vec<Vec<u8>>) -> Vec<Vec<u
         .collect()
 }
 
-fn file_id(block: &[u8]) -> Option<i64> {
+/// `oc:comments-count`, `oc:comments-href` and the real
+/// `oc:comments-unread` (upstream's extras write a constant `0`) on every
+/// response with an `oc:fileid` (`super::comments`).
+async fn decorate_comments(pool: &PgPool, user: Uuid, blocks: Vec<Vec<u8>>) -> Vec<Vec<u8>> {
+    let ids: Vec<Option<i64>> = blocks.iter().map(|b| file_id(b)).collect();
+    let wanted: Vec<i64> = ids.iter().flatten().copied().collect();
+    let counts = if wanted.is_empty() {
+        HashMap::new()
+    } else {
+        match super::comments::counts(pool, user, &wanted).await {
+            Ok(c) => c,
+            Err(e) => {
+                tracing::warn!(target: "oxicloud::nc", "comment counts lookup failed: {e}");
+                return blocks;
+            }
+        }
+    };
+    blocks
+        .into_iter()
+        .zip(ids)
+        .map(|(b, id)| match id {
+            Some(id) => with_comments(b, id, counts.get(&id).copied().unwrap_or((0, 0))),
+            None => b,
+        })
+        .collect()
+}
+
+fn with_comments(block: Vec<u8>, nc_id: i64, (count, unread): (i64, i64)) -> Vec<u8> {
+    const UNREAD: &[u8] = b"<oc:comments-unread>0</oc:comments-unread>";
+    let mut block = block;
+    if let Some(at) = find_bytes(&block, UNREAD) {
+        let real = format!("<oc:comments-unread>{unread}</oc:comments-unread>");
+        block.splice(at..at + UNREAD.len(), real.into_bytes());
+    }
+    let Some(at) = find_bytes(&block, b"</d:prop>") else {
+        return block;
+    };
+    let props = format!(
+        "<oc:comments-count>{count}</oc:comments-count><oc:comments-href>{}</oc:comments-href>",
+        escape(&super::comments::href_for(nc_id))
+    );
+    block.splice(at..at, props.into_bytes());
+    block
+}
+
+pub(crate) fn file_id(block: &[u8]) -> Option<i64> {
     const OPEN: &[u8] = b"<oc:fileid>";
     let start = find_bytes(block, OPEN)? + OPEN.len();
     let len = find_bytes(&block[start..], b"<")?;
