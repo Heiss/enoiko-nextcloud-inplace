@@ -37,6 +37,7 @@
 * [Nextcloud OAuth2 clients keep working against the fork](nc-oauth2.md) - authorize and token endpoints of the oauth2 app, measured on the reference; every grant is backed by an Enoiko app password.
 * [App passwords may create shares and public links, as on Nextcloud](nc-app-password-sharing.md) - Nextcloud pairings carry sharing:rw; hand-made app passwords keep sharing:ro.
 * [Activity app, recorded from the file tables](nc-activity.md) - the activity API, filled from triggers on the file tables and fanned out per user.
+* [Dashboard API with the widgets the layer can fill](nc-dashboard.md) - activity, favourite files and recent statuses widgets; layout and statuses.
 * [File locks like Nextcloud's files_lock](nc-files-lock.md) - user locks over WebDAV and OCS, nc:lock properties, 423 for everyone but the owner.
 * [Download limits of public links over files_downloadlimit](nc-download-limit.md) - Nextcloud's download-limit API over Enoiko's per-link cap.
 * [Shares by mail as upstream links that remember their recipient](nc-share-by-mail.md) - sharebymail (shareType 4) over Enoiko's links.

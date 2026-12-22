@@ -560,11 +560,70 @@ struct Listed {
 }
 
 const LISTED: &str = "SELECT coalesce(n.nc_uid, u.username) AS uid, s.user_id, s.status,
-        s.status_at, s.is_user_defined, s.message, s.message_id, s.icon, s.clear_at
+        s.status_at, s.is_user_defined, s.message, s.message_id, s.icon, s.clear_at,
+        s.message_at
    FROM inplace.nc_user_status s
    JOIN auth.users u ON u.id = s.user_id
    LEFT JOIN inplace.nc_uids n ON n.user_id = s.user_id
   WHERE u.active AND u.is_external = FALSE";
+
+/// One entry of the dashboard's "Recent statuses".
+pub(super) struct Recent {
+    pub user_id: Uuid,
+    pub uid: String,
+    pub icon: Option<String>,
+    pub message: Option<String>,
+    pub at: i64,
+}
+
+#[derive(sqlx::FromRow)]
+struct RecentRow {
+    uid: String,
+    message_at: i64,
+    #[sqlx(flatten)]
+    row: Row,
+}
+
+/// Others' latest chosen statuses and messages, newest first, as
+/// Nextcloud's widget lists them: a message, an icon, or a status other
+/// than online, away and offline. Empty for callers who may not look.
+pub(super) async fn recent(
+    pool: &PgPool,
+    user: &AuthUser,
+    since: Option<i64>,
+    limit: i64,
+) -> Result<Vec<Recent>, sqlx::Error> {
+    if !may_look(user) {
+        return Ok(Vec::new());
+    }
+    let rows: Vec<RecentRow> = sqlx::query_as(&format!(
+        "SELECT q.* FROM ({LISTED}) q
+          WHERE q.user_id <> $1 AND q.message_at <> 0 AND q.message_at > $2
+            AND (q.status NOT IN ('online', 'away', 'offline')
+                 OR q.message_id IS NOT NULL OR q.icon IS NOT NULL OR q.message IS NOT NULL)
+          ORDER BY q.message_at DESC LIMIT $3"
+    ))
+    .bind(user.id)
+    .bind(since.unwrap_or(0))
+    .bind(limit)
+    .fetch_all(pool)
+    .await?;
+    let now = Utc::now().timestamp();
+    Ok(rows
+        .into_iter()
+        .map(|mut r| {
+            r.row.expire_message(now);
+            let (message, icon) = r.row.spelled_out();
+            Recent {
+                user_id: r.row.user_id,
+                uid: r.uid,
+                icon,
+                message,
+                at: r.message_at,
+            }
+        })
+        .collect())
+}
 
 async fn statuses(
     State(state): State<Arc<AppState>>,

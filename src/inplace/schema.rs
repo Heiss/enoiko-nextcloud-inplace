@@ -724,6 +724,37 @@ const STEPS: &[(i32, &str)] = &[
          CREATE TRIGGER inplace_nc_push_deleted BEFORE DELETE ON notif.notifications
              FOR EACH ROW EXECUTE FUNCTION inplace.nc_push_gone();",
     ),
+    (
+        21,
+        // The dashboard (decision nc-dashboard.md): an account's widget
+        // layout and the statuses it shows, and when a user status last
+        // changed what others see (the "Recent statuses" widget sorts by
+        // it, like Nextcloud's status_message_timestamp): a message, its
+        // icon, or a status the person chose; not the heartbeat's
+        // automatic online/away. Kept by a trigger, so every writer of the
+        // status table keeps it right.
+        "CREATE TABLE inplace.nc_dashboard (
+            user_id  UUID PRIMARY KEY REFERENCES auth.users (id) ON DELETE CASCADE,
+            layout   TEXT[],
+            statuses TEXT[]
+         );
+         ALTER TABLE inplace.nc_user_status ADD COLUMN message_at BIGINT NOT NULL DEFAULT 0;
+         CREATE FUNCTION inplace.nc_user_status_message_at() RETURNS trigger
+         LANGUAGE plpgsql AS $$
+         BEGIN
+             IF TG_OP = 'INSERT'
+                OR (NEW.is_user_defined AND NEW.status IS DISTINCT FROM OLD.status)
+                OR NEW.message IS DISTINCT FROM OLD.message
+                OR NEW.message_id IS DISTINCT FROM OLD.message_id
+                OR NEW.icon IS DISTINCT FROM OLD.icon THEN
+                 NEW.message_at := extract(epoch FROM clock_timestamp())::bigint;
+             END IF;
+             RETURN NEW;
+         END $$;
+         CREATE TRIGGER inplace_nc_user_status_message_at
+             BEFORE INSERT OR UPDATE ON inplace.nc_user_status
+             FOR EACH ROW EXECUTE FUNCTION inplace.nc_user_status_message_at();",
+    ),
     // 100-199: the Nextcloud importer (src/inplace/import/).
     (
         100,

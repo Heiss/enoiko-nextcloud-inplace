@@ -10,6 +10,7 @@ mod admin_password;
 pub mod capabilities;
 #[cfg(all(test, feature = "integration_tests"))]
 mod chunk_order_tests;
+mod dashboard;
 pub mod dav;
 mod direct_editing;
 pub mod download_limit;
@@ -60,6 +61,7 @@ pub fn routes(
 ) -> axum::Router<Arc<crate::common::di::AppState>> {
     axum::Router::new()
         .merge(activity::routes(state.clone()))
+        .merge(dashboard::routes(state.clone()))
         .merge(dav::routes(state.clone()))
         .merge(direct_editing::routes(state.clone()))
         .merge(file_locks::routes(state.clone()))
@@ -79,6 +81,7 @@ pub fn routes(
 /// `interfaces/api/policy_declarations.rs`).
 pub fn declare_policies(reg: &mut crate::application::services::scope_table::PolicyRegistry) {
     activity::declare_policies(reg);
+    dashboard::declare_policies(reg);
     dav::declare_policies(reg);
     direct_editing::declare_policies(reg);
     file_locks::declare_policies(reg);
@@ -97,6 +100,7 @@ pub fn declare_policies(reg: &mut crate::application::services::scope_table::Pol
 pub fn non_spec_ops() -> Vec<crate::application::ports::scope_ports::Op> {
     let mut ops = dav::non_spec_ops();
     ops.extend(activity::non_spec_ops());
+    ops.extend(dashboard::non_spec_ops());
     ops.extend(direct_editing::non_spec_ops());
     ops.extend(file_locks::non_spec_ops());
     ops.extend(download_limit::non_spec_ops());
