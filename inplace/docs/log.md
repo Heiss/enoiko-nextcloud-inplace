@@ -1,6 +1,7 @@
 # Update Log
 
 ## 2026-12-22
+* **Decision** (draft, Peter chose "like Nextcloud"): [app passwords may create shares and links](decisions/nc-app-password-sharing.md). Ceiling up to `sharing:rw`, pairings ask for it, earlier pairings widened by layer schema step 13; `sharing.public-link` leaves the known gaps.
 * **Decision** (draft): [OAuth2 clients](decisions/nc-oauth2.md). The reference's authorize, token and Bearer behaviour is measured, and every grant is proposed to be backed by an app password.
 * **Progress**: OAuth2 clients implemented (layer schema step 12, `src/inplace/oauth2.rs`, consent page `/oauth2/authorize`, Bearer seam in the Nextcloud auth middleware); `test_oauth2.py` passes on the reference and on Enoiko.
 * **Update**: [TOTP](decisions/nc-totp.md) step 2, the SPA. The login page asks for the code after `TotpRequired`, and the account page enrols and disables TOTP and shows the backup codes. Layer code of the SPA lives in `frontend/src/lib/inplace/`, which the seam check treats like `src/inplace/`.

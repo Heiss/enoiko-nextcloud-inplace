@@ -1333,6 +1333,35 @@ async fn remove(
 mod tests {
     use super::*;
 
+    /// Regression it would catch: app passwords were clamped to
+    /// `sharing:ro`, so a Nextcloud client's share dialog could not create
+    /// a share or link (403), unlike on Nextcloud. Pairings ask for `:rw`
+    /// and the ceiling lets them; a hand-made app password still defaults
+    /// to `:ro` (decision nc-app-password-sharing.md).
+    #[test]
+    fn nextcloud_pairings_may_create_shares() {
+        use crate::application::ports::scope_ports::{Access, CredentialKind, Scope};
+        use crate::application::services::nextcloud_client_profile::suggested_scopes;
+        let ap = CredentialKind::AppPassword;
+        assert!(ap.ceiling().allows(Scope::Sharing, Access::ReadWrite));
+        assert!(
+            !ap.default_scopes()
+                .allows(Scope::Sharing, Access::ReadWrite)
+        );
+        for ua in [
+            "Mozilla/5.0 (Linux) mirall/3.15.0 (Nextcloud, ubuntu-6.8 ClientArchitecture: x86_64)",
+            "Mozilla/5.0 (Android) Nextcloud-android/30.0.0",
+        ] {
+            let granted = ap
+                .effective(Some(&suggested_scopes(Some(ua)).to_wire()))
+                .unwrap();
+            assert!(granted.allows(Scope::Sharing, Access::ReadWrite), "{ua}");
+        }
+        // Security and admin stay out of reach.
+        assert!(!ap.ceiling().allows(Scope::Security, Access::ReadOnly));
+        assert!(!ap.ceiling().allows(Scope::Admin, Access::ReadOnly));
+    }
+
     #[test]
     fn v1_answers_100_inside_http_200() {
         let v1: Uri = "/ocs/v1.php/apps/files_sharing/api/v1/shares"

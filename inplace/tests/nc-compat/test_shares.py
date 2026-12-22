@@ -10,7 +10,6 @@ sheet failed.
 
 from __future__ import annotations
 
-import pytest
 import requests
 
 UID = "Alice"
@@ -45,8 +44,6 @@ def test_public_link_round_trip(target):
         r = s.post(f"{base}{V2}", params={"format": "json"},
                    data={"path": "/pin-share/a.txt", "shareType": 3, "label": "Team",
                          "expireDate": "2030-01-31"})
-        if r.status_code == 403:
-            pytest.skip("app passwords lack sharing:rw (decision pending)")
         assert r.status_code == 200, r.text
         share = r.json()["ocs"]["data"]
         sid = share["id"]
@@ -100,8 +97,6 @@ def test_user_share_round_trip(target):
     try:
         r = s.post(f"{base}{V2}", params={"format": "json"},
                    data={"path": "/pin-ushare", "shareType": 0, "shareWith": bob, "permissions": 31})
-        if r.status_code == 403:
-            pytest.skip("app passwords lack sharing:rw (decision pending)")
         assert r.status_code == 200, r.text
         share = r.json()["ocs"]["data"]
         sid = share["id"]
