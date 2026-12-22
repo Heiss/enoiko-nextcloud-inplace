@@ -485,3 +485,82 @@ def test_the_same_albums_on_the_photo_page(target):
         call("Alice", "DELETE", f"/{album}")
         alice.delete(f"{af}/{hers}")
         bob.delete(f"{bf}/{his}")
+
+
+def _drop_uploads(s, files, stem):
+    r = s.request("PROPFIND", f"{files}/Photos/", headers={"Depth": "1"})
+    for href in re.findall(r"<d:href>([^<]*)", r.text):
+        if stem in href:
+            s.delete(f"{files}/Photos/{href.rsplit('/', 1)[1]}")
+
+
+def test_an_upload_into_an_album_is_a_file_and_a_photo(target):
+    s, files, photos = _session(target, "Alice")
+    stem = f"up-{uuid.uuid4().hex[:8]}"
+    album = f"{photos}/albums/{stem}"
+    stored = []
+
+    def put(name, data=FIXTURE, **headers):
+        r = s.put(f"{album}/{name}", data=data, headers=headers)
+        if r.status_code == 201:
+            stored.append(r.headers["OC-FileId"])
+        return r
+
+    def listed():
+        return {p["fileid"]: (h, p) for h, p, _ in _list(s, album)[1:]}
+
+    try:
+        assert put(f"{stem}.png").status_code == 404
+        assert s.request("MKCOL", album).status_code == 201
+        assert s.put(f"{photos}/albums/{stem}.png", data=FIXTURE).status_code == 403
+
+        # The file is in the folder Photos and in the album.
+        r = put(f"{stem}.png")
+        assert (r.status_code, bool(r.headers.get("ETag"))) == (201, True)
+        # A taken name gets a number: an upload never replaces another photo.
+        assert put(f"{stem}.png", FIXTURE + b"2").status_code == 201
+        assert put(f"{stem}.png", **{"If-None-Match": "*"}).status_code == 201
+        seen = listed()
+        assert list(seen) == stored
+        paths = [p["photos-collection-file-original-filename"] for _, p in seen.values()]
+        assert paths == [f"/Photos/{stem}{n}.png" for n in ("", " (2)", " (3)")]
+        assert s.get(f"{files}{paths[1]}").content == FIXTURE + b"2"
+
+        # The name the album lists a photo under is the photo.
+        first = target["base_url"] + seen[stored[0]][0]
+        assert s.put(first, data=b"new").status_code == 204
+        assert s.get(f"{files}{paths[0]}").content == b"new"
+        assert s.put(first, data=b"no", headers={"If-Match": '"other"'}).status_code == 412
+        # Its number with another name is not: that is the client's own file.
+        r = put(f"{stored[0]}-{stem}-beach.png", b"beach")
+        assert (r.status_code, len(listed())) == (201, 4)
+        assert s.get(first).content == b"new"
+        assert put(f"{stem}-part.png", **{"Content-Range": "bytes 0-3/9"}).status_code == 400
+    finally:
+        s.delete(album)
+        _drop_uploads(s, files, stem)
+
+
+def test_an_upload_into_someone_elses_album_stays_the_uploaders(target):
+    alice, af, aphotos = _session(target, "Alice")
+    bob, bf, bphotos = _session(target, "bob")
+    owner, guest = (target["users"][u]["login"] for u in ("Alice", "bob"))
+    stem = f"upsh-{uuid.uuid4().hex[:8]}"
+    own = f"{aphotos}/albums/{stem}"
+    seen = f"{bphotos}/sharedalbums/{stem}%20({owner})"
+    try:
+        assert alice.request("MKCOL", own).status_code == 201
+        assert alice.put(f"{own}/{stem}-a.png", data=FIXTURE).status_code == 201
+        assert " 200 " in _share(alice, own, (guest, 0)).text
+        assert bob.put(f"{seen}/{stem}-b.png", data=FIXTURE).status_code == 201
+        assert bob.get(f"{bf}/Photos/{stem}-b.png").status_code == 200
+        assert alice.get(f"{af}/Photos/{stem}-b.png").status_code == 404
+        assert _names(alice, own) == {f"{stem}-a.png", f"{stem}-b.png"}
+        # The reference answers 500 here. Nothing changes on either.
+        [hers] = [h for h, p, _ in _list(bob, seen)[1:] if p["file-name"] == f"{stem}-a.png"]
+        assert bob.put(target["base_url"] + hers, data=b"over").status_code in (403, 500)
+        assert alice.get(f"{af}/Photos/{stem}-a.png").content == FIXTURE
+    finally:
+        alice.delete(own)
+        _drop_uploads(alice, af, stem)
+        _drop_uploads(bob, bf, stem)
