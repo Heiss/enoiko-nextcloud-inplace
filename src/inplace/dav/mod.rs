@@ -23,6 +23,7 @@ pub(in crate::inplace) mod uris;
 pub(in crate::inplace) mod vcal_header;
 pub(crate) mod vcard;
 pub mod versions;
+mod webcal;
 pub mod xml;
 
 use std::sync::Arc;

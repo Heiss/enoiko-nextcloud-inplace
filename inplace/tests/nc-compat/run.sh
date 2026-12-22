@@ -87,6 +87,8 @@ set -a
 source "$COMMON/server.env"
 OXICLOUD_SERVER_PORT=$PORT
 OXICLOUD_STORAGE_PATH="$HERE/storage"
+# The suite serves its own calendar feed.
+ENOIKO_NEXTCLOUD_ALLOW_LOCAL_FEEDS=true
 set +a
 
 # shellcheck source=../../../tests/common/wipe-storage.sh

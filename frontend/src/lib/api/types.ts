@@ -753,6 +753,8 @@ export type {
 /** Canonical kind slugs — mirror `domain::entities::notification::kind`. */
 export const NOTIFICATION_KIND = {
 	SHARE_GRANTED: 'share_granted',
+	/** inplace seam: a Nextcloud file reminder that is due. */
+	FILE_REMINDER: 'file_reminder',
 	NEW_LOGIN_FROM_NEW_DEVICE: 'new_login_from_new_device',
 	JOB_COMPLETED_FOR_YOU: 'job_completed_for_you',
 	STORAGE_QUOTA_THRESHOLD: 'storage_quota_threshold'

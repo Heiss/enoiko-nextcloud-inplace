@@ -1,6 +1,9 @@
 # Update Log
 
 ## 2026-12-22
+* **Creation**: Decision [file reminders](decisions/nc-file-reminders.md): the `files_reminders` API, reminders sent as Enoiko notifications, and a Nextcloud notification list with real entries. Pinned by `test_reminders.py`.
+* **Creation**: Decision [calendar subscriptions](decisions/nc-calendar-subscriptions.md): clients create calendars, task lists and webcal subscriptions; the server fetches feeds. Pinned by `test_calendar_create.py`.
+* **Update**: The importer brings file reminders and calendar subscriptions. Reminders on files shared with an account come with `enoiko nextcloud shares`.
 * **Update**: The importer brings system tags (`src/inplace/import/tags.rs`).
 * **Update**: The importer reads files from S3 primary storage (`src/inplace/import/store.rs`), tested against a Nextcloud 35.0.4 on an S3 server (`NC_IMPORT_STORAGE=s3`).
 * **Creation**: Decision [Unchanged files keep the ETag they had in Nextcloud](decisions/nc-etags-kept.md): a desktop client switched to an imported account downloads nothing again.

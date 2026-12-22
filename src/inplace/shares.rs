@@ -126,7 +126,7 @@ fn is_v1(uri: &Uri) -> bool {
     uri.path().contains("/ocs/v1.php/")
 }
 
-fn ocs(uri: &Uri, status: StatusCode, message: &str, data: Value) -> Response {
+pub(super) fn ocs(uri: &Uri, status: StatusCode, message: &str, data: Value) -> Response {
     let ok = status.is_success();
     let (http, code) = if is_v1(uri) {
         (StatusCode::OK, if ok { 100 } else { status.as_u16() })
@@ -146,7 +146,7 @@ fn ocs(uri: &Uri, status: StatusCode, message: &str, data: Value) -> Response {
     (http, axum::Json(body)).into_response()
 }
 
-fn ocs_error(uri: &Uri, status: StatusCode, message: &str) -> Response {
+pub(super) fn ocs_error(uri: &Uri, status: StatusCode, message: &str) -> Response {
     ocs(uri, status, message, json!([]))
 }
 
@@ -165,7 +165,7 @@ fn ocs_from(uri: &Uri, e: AppError) -> Response {
 
 /// Parameters from the query string and the body, form-encoded or JSON —
 /// clients use all three. The body wins on a clash.
-fn params(uri: &Uri, headers: &HeaderMap, body: &[u8]) -> HashMap<String, String> {
+pub(super) fn params(uri: &Uri, headers: &HeaderMap, body: &[u8]) -> HashMap<String, String> {
     let mut out: HashMap<String, String> =
         url::form_urlencoded::parse(uri.query().unwrap_or("").as_bytes())
             .into_owned()
