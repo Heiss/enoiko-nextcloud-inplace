@@ -58,3 +58,29 @@ def test_item_type_is_required(target):
     r = _search(target, search="a")
     assert r.status_code == 400
     assert r.json()["ocs"]["meta"]["message"] == "Missing itemType"
+
+
+def test_contacts_are_offered_by_name_and_address(target):
+    import uuid
+
+    cred = target["users"]["bob"]
+    s = requests.Session()
+    s.auth = (cred["login"], cred["app_password"])
+    tag = uuid.uuid4().hex[:8]
+    email = f"zed-{tag}@example.org"
+    card = f"{target['base_url']}/remote.php/dav/addressbooks/users/{cred['login']}/contacts/pin-{tag}.vcf"
+    vcard = (f"BEGIN:VCARD\r\nVERSION:3.0\r\nUID:pin-{tag}\r\nFN:Zed Q{tag}\r\n"
+             f"N:Q{tag};Zed;;;\r\nEMAIL;TYPE=HOME:{email}\r\nEND:VCARD\r\n")
+    r = s.put(card, data=vcard.encode(), headers={"Content-Type": "text/vcard; charset=utf-8"})
+    assert r.status_code in (201, 204), r.text
+    try:
+        d = _search(target, search=f"Q{tag}", itemType="file").json()["ocs"]["data"]
+        found = [e for e in d["emails"] if e["value"]["shareWith"] == email]
+        assert len(found) == 1, d["emails"]
+        assert found[0]["label"] == f"Zed Q{tag} ({email})"
+        assert found[0]["value"]["shareType"] == 4
+        d = _search(target, search=email, itemType="file").json()["ocs"]["data"]
+        assert [e["value"]["shareWith"] for e in d["exact"]["emails"]] == [email]
+        assert d["exact"]["emails"][0]["name"] == f"Zed Q{tag}"
+    finally:
+        s.delete(card)

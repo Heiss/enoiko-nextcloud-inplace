@@ -106,7 +106,9 @@ Measured on the reference (35.0.4, activity 8.0.0):
   `shares` step. Those on calendars, contacts, tags and security are
   counted in the report and left behind: the stream has no such kinds.
 * Measured: a move that also renames the item names the item itself as
-  `{newfile}`, not the folder it went to; `link` is URL-encoded.
+  `{newfile}`, not the folder it went to. Upstream moves and renames one
+  after the other, so the worker joins the two when they follow within a
+  second; `link` is URL-encoded.
 
 # Consequences
 

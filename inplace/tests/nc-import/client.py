@@ -222,6 +222,17 @@ class Client:
                                headers={"Depth": "1"}, body=propfind_body(*keys))
         return [[prop(p, k) or "" for k in keys] for p in multistatus(data).values()]
 
+    def status(self, **change) -> dict | None:
+        """The account's online status; `status=…` or a message sets it first."""
+        url = "/ocs/v2.php/apps/user_status/api/v1/user_status"
+        kind = {"statusType": "/status", "message": "/message/custom", "messageId": "/message/predefined"}
+        for key, value in change.items():
+            self.request("PUT", url + kind[key], ok=(200,), headers={"Content-Type": "application/json"},
+                         body=json.dumps({key: value, "statusIcon": "🎄", "clearAt": 4_000_000_000}
+                                         if key == "message" else {key: value}).encode())
+        status, data = self.request("GET", f"{url}?format=json", ok=(200, 404))
+        return json.loads(data)["ocs"]["data"] if status == 200 else None
+
     def activities(self) -> list[dict]:
         """The stream on files and shares, newest first. One entry a page:
         Nextcloud folds neighbours into one."""

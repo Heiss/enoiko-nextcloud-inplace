@@ -111,11 +111,29 @@ pub fn capability() -> Value {
 pub async fn drain(pool: &PgPool) -> Result<u64, sqlx::Error> {
     let mut tx = pool.begin().await?;
     let taken: i64 = sqlx::query_scalar(
-        "WITH RECURSIVE q AS (
+        "WITH RECURSIVE taken AS (
              DELETE FROM inplace.nc_activity_queue
               WHERE id IN (SELECT id FROM inplace.nc_activity_queue
                             ORDER BY id LIMIT $1 FOR UPDATE SKIP LOCKED)
              RETURNING *
+         ),
+         -- A client moves an item and gives it a new name in one request;
+         -- upstream does one after the other. Nextcloud has one entry.
+         pair AS (
+             SELECT m.id AS moved, r.id AS renamed, r.name
+               FROM taken m, LATERAL (
+                    SELECT n.* FROM taken n
+                     WHERE n.object_id = m.object_id AND n.id > m.id
+                     ORDER BY n.id LIMIT 1) r
+              WHERE m.kind = 'moved' AND r.kind = 'renamed' AND r.old_name = m.name
+                AND r.actor IS NOT DISTINCT FROM m.actor
+                AND r.at - m.at < interval '1 second'
+         ), q AS (
+             SELECT t.id, t.object_kind, t.object_id, t.kind, t.actor, t.drive_id,
+                    coalesce(p.name, t.name) AS name, t.dir, t.old_name, t.old_dir,
+                    t.dest_folder, t.parent, t.subject_type, t.subject_id, t.at
+               FROM taken t LEFT JOIN pair p ON p.moved = t.id
+              WHERE t.id NOT IN (SELECT renamed FROM pair)
          ), placed AS (
              SELECT q.*, d.default_for_user AS owner,
                     concat_ws('/', nullif(q.dir, ''), q.name) AS p
@@ -231,7 +249,7 @@ pub async fn drain(pool: &PgPool) -> Result<u64, sqlx::Error> {
               ORDER BY pl.id
              RETURNING 1
          )
-         SELECT count(*) FROM q",
+         SELECT count(*) FROM taken",
     )
     .bind(BATCH)
     .fetch_one(&mut *tx)

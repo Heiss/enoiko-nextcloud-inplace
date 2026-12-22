@@ -11,6 +11,8 @@
 //!   `shareWith`; the caller never; an exact match under `exact`;
 //! * groups by name (Nextcloud's group id);
 //! * a typed address as a share by mail, under `exact.emails`;
+//! * addresses from the caller's own address books, by name or address,
+//!   as shares by mail;
 //! * `shareType[]` narrows, a missing `itemType` is 400.
 //!
 //! Only internal, active accounts are offered, the same people upstream's
@@ -100,6 +102,56 @@ fn group_entry(name: &str) -> Value {
     json!({ "label": name, "value": { "shareType": GROUP, "shareWith": name } })
 }
 
+/// An address from one of the caller's address books.
+#[derive(Debug, Clone, sqlx::FromRow)]
+struct Contact {
+    uid: String,
+    name: String,
+    email: String,
+}
+
+impl Contact {
+    fn entry(&self) -> Value {
+        let label = if self.name.is_empty() {
+            self.email.clone()
+        } else {
+            format!("{} ({})", self.name, self.email)
+        };
+        json!({
+            "label": label,
+            "uuid": self.uid,
+            "name": self.name,
+            "type": "",
+            "value": { "shareType": share_mail::SHARE_TYPE_MAIL, "shareWith": self.email },
+        })
+    }
+}
+
+async fn contacts(state: &AppState, owner: Uuid, search: &str, limit: i64) -> Vec<Contact> {
+    let Some(pool) = state.db_pool.as_deref() else {
+        return Vec::new();
+    };
+    sqlx::query_as::<_, Contact>(
+        "SELECT c.uid, coalesce(c.full_name, '') AS name, e.value->>'email' AS email
+           FROM carddav.contacts c
+           JOIN carddav.address_books b ON b.id = c.address_book_id
+           CROSS JOIN LATERAL jsonb_array_elements(c.email) e
+          WHERE b.owner_id = $1 AND coalesce(e.value->>'email', '') <> ''
+            AND (c.full_name ILIKE $2 OR e.value->>'email' ILIKE $2)
+          ORDER BY lower(coalesce(c.full_name, '')), lower(e.value->>'email')
+          LIMIT $3",
+    )
+    .bind(owner)
+    .bind(like_pattern(search))
+    .bind(limit)
+    .fetch_all(pool)
+    .await
+    .unwrap_or_else(|e| {
+        tracing::warn!(target: "oxicloud::inplace", error = %e, "contact search failed");
+        Vec::new()
+    })
+}
+
 fn mail_entry(email: &str) -> Value {
     json!({
         "label": email,
@@ -184,7 +236,13 @@ async fn groups(state: &AppState, search: &str, limit: u32) -> Vec<String> {
 }
 
 /// The answer, split into exact and partial matches as Nextcloud does.
-fn answer(q: &Query, caller: Uuid, people: &[Person], groups: &[String]) -> Value {
+fn answer(
+    q: &Query,
+    caller: Uuid,
+    people: &[Person],
+    groups: &[String],
+    contacts: &[Contact],
+) -> Value {
     let (mut exact_users, mut users) = (Vec::new(), Vec::new());
     if q.wants(USER) {
         for p in people.iter().filter(|p| p.id != caller) {
@@ -205,12 +263,18 @@ fn answer(q: &Query, caller: Uuid, people: &[Person], groups: &[String]) -> Valu
             }
         }
     }
-    let mut exact_emails = Vec::new();
-    if q.wants(share_mail::SHARE_TYPE_MAIL)
-        && share_mail::valid(&q.search)
-        && exact_users.is_empty()
-    {
-        exact_emails.push(mail_entry(&q.search));
+    let (mut exact_emails, mut emails) = (Vec::new(), Vec::new());
+    if q.wants(share_mail::SHARE_TYPE_MAIL) {
+        for c in contacts {
+            if c.email.eq_ignore_ascii_case(&q.search) {
+                exact_emails.push(c.entry());
+            } else {
+                emails.push(c.entry());
+            }
+        }
+        if share_mail::valid(&q.search) && exact_users.is_empty() && exact_emails.is_empty() {
+            exact_emails.push(mail_entry(&q.search));
+        }
     }
     json!({
         "exact": {
@@ -226,7 +290,7 @@ fn answer(q: &Query, caller: Uuid, people: &[Person], groups: &[String]) -> Valu
         "groups": partial_groups,
         "remotes": [],
         "remote_groups": [],
-        "emails": [],
+        "emails": emails,
         "lookup": [],
         "circles": [],
         "rooms": [],
@@ -251,11 +315,16 @@ pub async fn search(State(state): State<Arc<AppState>>, user: AuthUser, uri: Uri
     } else {
         Vec::new()
     };
+    let contacts = if q.wants(share_mail::SHARE_TYPE_MAIL) {
+        contacts(&state, user.id, &q.search, q.per_page).await
+    } else {
+        Vec::new()
+    };
     ocs(
         &uri,
         StatusCode::OK,
         "",
-        answer(&q, user.id, &people, &groups),
+        answer(&q, user.id, &people, &groups, &contacts),
     )
 }
 
@@ -303,7 +372,13 @@ mod tests {
             share_types: vec![],
             per_page: 200,
         };
-        let v = answer(&q, me.id, &[alice, admin, me.clone()], &["admins".into()]);
+        let v = answer(
+            &q,
+            me.id,
+            &[alice, admin, me.clone()],
+            &["admins".into()],
+            &[],
+        );
         assert_eq!(v["exact"]["users"][0]["value"]["shareWith"], "Alice");
         assert_eq!(v["exact"]["users"][0]["label"], "Alice Uppercase");
         assert_eq!(
@@ -331,7 +406,7 @@ mod tests {
             share_types: vec![],
             per_page: 200,
         };
-        let v = answer(&q, Uuid::new_v4(), &[], &[]);
+        let v = answer(&q, Uuid::new_v4(), &[], &[], &[]);
         assert_eq!(
             v["exact"]["emails"][0]["value"],
             json!({"shareType": 4, "shareWith": "carol@example.com"})
@@ -341,11 +416,45 @@ mod tests {
             ..q
         };
         assert!(
-            answer(&q, Uuid::new_v4(), &[], &[])["exact"]["emails"]
+            answer(&q, Uuid::new_v4(), &[], &[], &[])["exact"]["emails"]
                 .as_array()
                 .unwrap()
                 .is_empty()
         );
+    }
+
+    /// Addresses from the caller's address books, as the reference lists
+    /// them: "Name (address)", exact when the whole address was typed.
+    #[test]
+    fn contacts_are_shares_by_mail() {
+        let leon = Contact {
+            uid: "c1".into(),
+            name: "Leon Green".into(),
+            email: "leon@example.com".into(),
+        };
+        let q = |search: &str| Query {
+            search: search.into(),
+            item_type: Some("file".into()),
+            share_types: vec![],
+            per_page: 200,
+        };
+        let v = answer(
+            &q("leon"),
+            Uuid::new_v4(),
+            &[],
+            &[],
+            std::slice::from_ref(&leon),
+        );
+        assert_eq!(v["emails"][0]["label"], "Leon Green (leon@example.com)");
+        assert_eq!(v["emails"][0]["uuid"], "c1");
+        assert_eq!(
+            v["emails"][0]["value"],
+            json!({"shareType": 4, "shareWith": "leon@example.com"})
+        );
+        let v = answer(&q("leon@example.com"), Uuid::new_v4(), &[], &[], &[leon]);
+        assert_eq!(v["exact"]["emails"].as_array().unwrap().len(), 1);
+        assert_eq!(v["exact"]["emails"][0]["name"], "Leon Green");
+        assert!(v["emails"].as_array().unwrap().is_empty());
     }
 
     #[test]

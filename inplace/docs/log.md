@@ -1,11 +1,14 @@
 # Update Log
 
 ## 2026-12-22
-* **Update**: the importer brings the [activity stream](decisions/nc-activity.md) and [comments](decisions/nc-comments.md) with their read marks (`src/inplace/import/{activity,comments}.rs`, layer schema step 108); imported app passwords with file access may share ([decision](decisions/nc-app-password-sharing.md)).
+* **Update**: the importer brings the [activity stream](decisions/nc-activity.md) and [comments](decisions/nc-comments.md) with their read marks and the [online status](decisions/nc-user-status.md) (`src/inplace/import/`, layer schema step 108); imported app passwords with file access may share ([decision](decisions/nc-app-password-sharing.md)).
 * **Update**: `enoiko nextcloud shares` brings whom [photo albums](decisions/nc-photo-albums.md) are shared with and who added which photo (schema step 107).
 * **Update**: Enoiko's photo page has a tab "Albums" (`/api/photos/albums`): create, fill, rename, share and leave [photo albums](decisions/nc-photo-albums.md).
 * **Update**: [photo albums](decisions/nc-photo-albums.md) can be shared with accounts, groups and by public link (`nc:collaborators`, `sharedalbums/`, schema step 202), measured on the reference and pinned by `test_photo_albums.py`. Only a file one may share goes into an album, and the policies of a drive hold in albums.
 * **Update**: The photo catalogue's default models fit a small machine and understand search sentences in German and some fifty other languages: 242 MB instead of 646 MB ([decision](decisions/photo-ml-in-rust.md), "Small machines").
+* **Sharees** also offer addresses from the caller's address books; capabilities `systemtags` and `bruteforce` as on the reference.
+* **Decision** (draft): [online status](decisions/nc-user-status.md), the user_status API over layer step 18, scopeless like the notifications. `test_user_status.py` passes on both targets.
+* **Capabilities**: `files.delete_from_trash` and Nextcloud's forbidden-filename lists (the names the clients refuse locally; upstream refuses `/`, `\` and NUL and takes the rest).
 * **Decision** (draft): [comments](decisions/nc-comments.md) on files and folders (layer step 17, `/remote.php/dav/comments`, `oc:comments-*` props, mention notifications; seam: the comments path in the DAV files area). `test_comments.py` passes on both targets.
 * **Decision** (draft): [sharees](decisions/nc-sharees.md), the share sheet's recipient search with Nextcloud uids, display names, groups and typed addresses (seam in the Nextcloud routes). `test_sharees.py` passes on both targets.
 * **Shares**: group shares are made, changed and removed over the share API (`shareType=1`, group name = Nextcloud group id, through upstream's grant handler); `group_sharing` and the user/group expiry capabilities on; `expiration` shows the day's last second (`23:59:59`) as Nextcloud 35 does. Pinned in `test_share_mounts.py` on both targets.

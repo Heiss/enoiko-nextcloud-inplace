@@ -33,8 +33,9 @@ Measured on the reference (35.0.4):
   Users come from the layer's uid and display-name tables over upstream's
   accounts, offering the same people upstream's share picker does:
   internal, active accounts. Groups come from upstream's group search.
-* Not done: federated `remotes`, and address-book contacts under
-  `emails`. Enoiko has no federation; contacts may follow.
+* Addresses from the caller's own address books come under `emails`
+  (`Name (address)`), exact when the whole address was typed.
+* Not done: federated `remotes`; Enoiko has no federation.
 
 # Consequences
 

@@ -445,6 +445,13 @@ class Seeder:
             raise SystemExit(f"enabling TOTP: {on}")
         self.expected["users"]["Alice"]["totp"] = {"secret": secret, "used": codes[0], "codes": codes[1:]}
 
+    def statuses(self):
+        """Alice's own words, bob's from Nextcloud's list, nothing for the rest."""
+        for uid, change in {"Alice": {"statusType": "dnd", "message": "Zurück im Januar"},
+                            "bob": {"messageId": "vacationing"}, "Carol.Smith": {}}.items():
+            u = self.expected["users"][uid]
+            u["status"] = Client(self.base, uid, u["app_passwords"][0]).status(**change)
+
     def events(self):
         """Entries for the activity stream, one of each kind, on items that
         are gone afterwards: nothing else the accounts have changes."""
@@ -594,6 +601,7 @@ def main():
         for u, got in zip(active, pool.map(s.fill, active)):
             s.expected["users"][u["uid"]] = got
     s.oidc_accounts()
+    s.statuses()
     s.events()
     s.shares()
     s.oauth()

@@ -232,6 +232,8 @@ def compare(base: str, uid: str, want: dict):
     for path, due in want.get("reminders", {}).items():
         same(c.reminder(want["tree"][path]["fileid"]), due, f"{uid}: reminder on {path}")
     same(c.subscriptions(), want.get("subscriptions", {}), f"{uid}: calendar subscriptions")
+    if "status" in want:
+        same(c.status(), want["status"], f"{uid}: online status")
     same(c.albums(), want.get("albums", {}), f"{uid}: photo albums")
 
     # ── calendars and contacts ───────────────────────────────────────────

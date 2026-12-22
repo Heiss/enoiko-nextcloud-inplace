@@ -178,6 +178,7 @@ pub async fn import(
     two_factor::import(src, dst, &acc.uid, id, &mut rep).await?;
     files::import(src, dst, &acc.uid, id, &drive.drive, &mut rep).await?;
     pim::import(src, dst, &acc.uid, id, &mut rep).await?;
+    online_status(src, dst, &acc.uid, id).await?;
     comments::import(src, dst, &acc.uid, id, &mut rep).await?;
     activities(src, dst, &acc.uid, id, &mut rep).await?;
     left_behind(src, &acc, &mut rep).await?;
@@ -493,6 +494,41 @@ fn token_scopes(default: ScopeSet, scope: Option<&str>) -> ScopeSet {
             .filter(|(s, _)| !matches!(s, Scope::Files | Scope::Sharing))
             .fold(ScopeSet::empty(), |set, (s, a)| set.with(s, a))
     }
+}
+
+/// The online status and its message (decision `nc-user-status.md`). Not the
+/// one Nextcloud sets aside, under another name, during a call.
+async fn online_status(src: &Source, dst: &Target, uid: &str, user: Uuid) -> Result<(), String> {
+    if !src.has_table("user_status").await? {
+        return Ok(());
+    }
+    let rows = src
+        .rows(
+            "SELECT status, int(status_timestamp) AS at, bool(is_user_defined) AS chosen, message_id, \
+                    custom_icon, custom_message, int(clear_at) AS clear_at \
+             FROM {user_status} WHERE user_id = ?",
+            &[Arg::S(uid)],
+        )
+        .await?;
+    if let Some(r) = rows.first() {
+        sqlx::query(
+            "INSERT INTO inplace.nc_user_status
+                    (user_id, status, status_at, is_user_defined, message, message_id, icon, clear_at)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+        )
+        .bind(user)
+        .bind(r.text("status"))
+        .bind(r.int("at"))
+        .bind(r.int("chosen") != 0)
+        .bind(r.opt("custom_message"))
+        .bind(r.opt("message_id"))
+        .bind(r.opt("custom_icon"))
+        .bind(r.opt_int("clear_at"))
+        .execute(dst.pool.as_ref())
+        .await
+        .map_err(|e| format!("Enoiko database: {e}"))?;
+    }
+    Ok(())
 }
 
 async fn activities(
