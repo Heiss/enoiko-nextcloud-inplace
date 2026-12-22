@@ -19,6 +19,7 @@ mod collection;
 pub(crate) mod delegate;
 mod principal;
 pub mod systemtags;
+pub mod tag_props;
 pub(in crate::inplace) mod uris;
 pub(in crate::inplace) mod vcal_header;
 pub(crate) mod vcard;

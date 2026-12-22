@@ -150,6 +150,11 @@ pub(in crate::inplace) async fn find_object(
     })
 }
 
+/// An admin sees and assigns every tag, as in Nextcloud.
+pub(super) fn is_admin(caller: &CurrentCaller) -> bool {
+    caller.kind.is_internal() && caller.kind.role().at_least(UserRole::Admin)
+}
+
 /// The tag operations, each authorised for `caller`.
 struct SystemTags<'a> {
     state: &'a Arc<AppState>,
@@ -159,7 +164,7 @@ struct SystemTags<'a> {
 
 impl SystemTags<'_> {
     fn is_admin(&self) -> bool {
-        self.caller.kind.is_internal() && self.caller.kind.role().at_least(UserRole::Admin)
+        is_admin(self.caller)
     }
 
     fn can_see(&self, t: &Tag) -> bool {
