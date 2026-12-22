@@ -29,8 +29,10 @@ faces, tags and search ([decision](../decisions/photo-ml-in-rust.md)).
 
 The first scan runs in the background, new uploads first. One core does
 about two photos a second with faces. `enoiko photos status` shows how far
-it is. Memory: about 1.7 GB while three photos are analysed at once, given back
-when idle. When the queue is empty, faces are grouped; a person needs at least
+it is. Memory: about 1.7 GB for the server while three photos are analysed at
+once. The models are dropped after five idle minutes; the memory goes back with
+`MIMALLOC_PURGE_DELAY=0`, which the images set. When the queue is empty, faces
+are grouped; a person needs at least
 three photos.
 
 # Use it

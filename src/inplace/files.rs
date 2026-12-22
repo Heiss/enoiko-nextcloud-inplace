@@ -140,6 +140,11 @@ pub async fn handle_copy(
     session: &NcSession,
     subpath: &str,
 ) -> Result<Response<Body>, AppError> {
+    if let Some(added) =
+        super::dav::photos::add_by_copy(&state, req.headers(), session, subpath).await?
+    {
+        return Ok(added);
+    }
     let chroot = session.require_chroot()?;
     let destination = req
         .headers()

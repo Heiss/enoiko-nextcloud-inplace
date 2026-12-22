@@ -21,6 +21,7 @@ x-inplace-upstream: https://github.com/Enoiko/enoiko
 * [Nextcloud app passwords keep working](decisions/nc-app-passwords-keep-working.md) - Imported app passwords hold Nextcloud's token digest and are checked with its secret.
 * [Contacts are read back as they were written](decisions/nc-vcards-as-written.md) - The Nextcloud DAV front answers with the stored vCard, 4.0 converted to 3.0 on demand.
 * [Photo ML runs as pure-Rust inference in the binary](decisions/photo-ml-in-rust.md) - Face recognition and semantic search run inside the static binary by default; an external ML worker is optional by config.
+* [Photo albums are lists of files in the layer's own tables](decisions/nc-photo-albums.md) - Albums under /remote.php/dav/photos, authorized on every read; what differs from Nextcloud and what is missing.
 * [Decisions and progress are written in OKF v0.3](decisions/okf-for-decisions-and-progress.md) - Conventions this bundle follows: types, lifecycle, who verifies.
 
 # Progress

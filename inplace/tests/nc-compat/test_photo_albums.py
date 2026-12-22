@@ -1,0 +1,169 @@
+"""Photo albums: ``/remote.php/dav/photos/<uid>/``.
+
+The mobile apps and the Photos app keep albums here. Upstream has none, so
+every request answered 404 before the layer added them. The answers pinned
+below are the Nextcloud 35.0.4 reference's; the file passes against both
+(``--target-file .work/nextcloud.json``).
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import uuid
+from html import unescape
+
+import requests
+
+FIXTURE = bytes.fromhex(
+    "89504e470d0a1a0a0000000d4948445200000001000000010802000000907753de"
+    "0000000c49444154789c63f8cfc0000003010100c9fe92ef0000000049454e44ae426082"
+)
+NS = ('xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns" '
+      'xmlns:nc="http://nextcloud.org/ns"')
+PROPS = (f"<d:propfind {NS}><d:prop><d:resourcetype/><d:getetag/><d:getcontentlength/>"
+         "<nc:nbItems/><nc:last-photo/><nc:location/><nc:dateRange/><nc:collaborators/>"
+         "<nc:photos-album-file-origin/><nc:file-name/><oc:fileid/><oc:favorite/>"
+         "<oc:permissions/></d:prop></d:propfind>")
+
+
+def _session(target, uid):
+    cred = target["users"][uid]
+    s = requests.Session()
+    s.auth = (cred["login"], cred["app_password"])
+    dav = f"{target['base_url']}/remote.php/dav"
+    return s, f"{dav}/files/{cred['login']}", f"{dav}/photos/{cred['login']}"
+
+
+def _list(s, url, depth="1"):
+    r = s.request("PROPFIND", url, data=PROPS, headers={"Depth": depth})
+    assert r.status_code == 207, r.text
+    out = []
+    for body in re.findall(r"<d:response>(.*?)</d:response>", r.text, re.S):
+        found = "".join(p for p in re.findall(r"<d:propstat>(.*?)</d:propstat>", body, re.S)
+                        if " 200 " in p)
+        props = {k: unescape(v) for k, v in
+                 re.findall(r"<(?:d|nc|oc):([\w-]+)>([^<]*)</", found)}
+        out.append((re.search(r"<d:href>([^<]*)", body).group(1), props, found))
+    return out
+
+
+def _patch(s, url, prop):
+    body = f"<d:propertyupdate {NS}><d:set><d:prop>{prop}</d:prop></d:set></d:propertyupdate>"
+    return s.request("PROPPATCH", url, data=body)
+
+
+def test_home_has_albums_places_and_shared_albums(target):
+    s, _, photos = _session(target, "Alice")
+    home = _list(s, photos + "/")
+    assert home[0][1]["nbItems"] == "3"
+    assert len(home) == 4
+    for empty in ("places", "sharedalbums"):
+        [(_, props, _)] = _list(s, f"{photos}/{empty}/")
+        assert props["nbItems"] == "0"
+    # Nothing but albums can be created, and nobody else's home is there.
+    assert s.request("MKCOL", photos + "/foo").status_code == 403
+    _, _, other = _session(target, "bob")
+    assert s.request("PROPFIND", other + "/albums/", headers={"Depth": "0"}).status_code in (403, 404)
+
+
+def test_an_album_from_creation_to_deletion(target):
+    s, files, photos = _session(target, "Alice")
+    stem = f"pin-{uuid.uuid4().hex[:8]}"
+    albums = f"{photos}/albums"
+    album, renamed = f"{albums}/{stem}", f"{albums}/{stem} & mehr"
+    first, second = f"{stem}-1.png", f"{stem}-2.png"
+
+    def copy(name, to):
+        return s.request("COPY", f"{files}/{name}", headers={"Destination": to}).status_code
+
+    try:
+        for name in (first, second):
+            assert s.put(f"{files}/{name}", data=FIXTURE).status_code == 201
+        assert s.request("MKCOL", album).status_code == 201
+        assert s.request("MKCOL", album).status_code == 405
+        assert s.request("MKCOL", f"{albums}/{stem}-none/sub").status_code == 409
+        [(href, props, found)] = _list(s, album, "0")
+        assert href.endswith(f"/albums/{stem}/")
+        assert "<d:collection/>" in found
+        assert props["nbItems"] == "0"
+        assert props["last-photo"] == "-1"
+        assert json.loads(props["dateRange"]) == {"start": None, "end": None}
+
+        # A file is in an album once, whatever name the client gives it.
+        assert copy(first, f"{album}/{first}") == 201
+        assert copy(first, f"{album}/other.png") == 409
+        assert copy(second, f"{album}/{second}") == 201
+        assert copy(first, f"{albums}/{stem}-none/{first}") == 409
+        assert s.request("COPY", files + "/", headers={
+            "Destination": f"{album}/folder"}).status_code == 403
+
+        entries = _list(s, album)
+        assert entries[0][1]["nbItems"] == "2"
+        dates = json.loads(entries[0][1]["dateRange"])
+        assert dates["start"] <= dates["end"]
+        items = {p["file-name"]: (h, p, f) for h, p, f in entries[1:]}
+        assert set(items) == {first, second}
+        href, props, found = items[first]
+        assert href.endswith(f"/albums/{stem}/{props['fileid']}-{first}")
+        assert props["getcontentlength"] == str(len(FIXTURE))
+        assert props["photos-album-file-origin"] == "user"
+        assert props["permissions"] == "GDNVW"
+        assert props["favorite"] == "0"
+        assert not props["getetag"].startswith('"')
+        assert "<d:resourcetype/>" in found
+        assert entries[0][1]["last-photo"] == items[second][1]["fileid"]
+
+        photo = target["base_url"] + href
+        r = s.get(photo)
+        assert (r.status_code, r.content) == (200, FIXTURE)
+        r = s.get(photo, headers={"Range": "bytes=0-3"})
+        assert (r.status_code, r.content) == (206, FIXTURE[:4])
+
+        # A favourite set here is a favourite of the file.
+        assert _patch(s, photo, "<oc:favorite>1</oc:favorite>").status_code == 207
+        assert _list(s, photo, "0")[0][1]["favorite"] == "1"
+        assert _list(s, f"{files}/{first}", "0")[0][1]["favorite"] == "1"
+
+        assert " 200 " in _patch(s, album, "<nc:location>M&#252;nster</nc:location>").text
+        r = s.request("MOVE", album, headers={"Destination": renamed.replace(" ", "%20")
+                                              .replace("&", "%26")})
+        assert r.status_code == 201
+        assert s.request("PROPFIND", album, headers={"Depth": "0"}).status_code == 404
+        [(_, props, _)] = _list(s, renamed.replace("&", "%26"), "0")
+        assert props["location"] == "Münster"
+        album = renamed.replace("&", "%26")
+
+        # Out of the album is not out of the files; out of the files is out
+        # of the album.
+        assert s.delete(photo.replace(f"/{stem}/", f"/{stem}%20%26%20mehr/")).status_code == 204
+        assert s.get(f"{files}/{first}").status_code == 200
+        assert s.delete(f"{album}/nope").status_code == 404
+        assert _list(s, album)[0][1]["nbItems"] == "1"
+        assert s.delete(f"{files}/{second}").status_code == 204
+        assert len(_list(s, album)) == 1
+
+        assert s.delete(albums).status_code == 403
+        assert s.delete(album).status_code == 204
+        assert s.get(f"{files}/{first}").status_code == 200
+    finally:
+        s.delete(album)
+        for name in (first, second):
+            s.delete(f"{files}/{name}")
+
+
+def test_an_album_shows_only_what_its_owner_may_read(target):
+    """Someone else's file cannot be put into an album."""
+    s, _, photos = _session(target, "Alice")
+    bob, bobs, _ = _session(target, "bob")
+    name = f"pin-{uuid.uuid4().hex[:8]}"
+    album = f"{photos}/albums/{name}"
+    assert bob.put(f"{bobs}/{name}.png", data=FIXTURE).status_code == 201
+    try:
+        assert s.request("MKCOL", album).status_code == 201
+        r = s.request("COPY", f"{bobs}/{name}.png", headers={"Destination": f"{album}/x.png"})
+        assert r.status_code in (403, 404)
+        assert len(_list(s, album)) == 1
+    finally:
+        s.delete(album)
+        bob.delete(f"{bobs}/{name}.png")
