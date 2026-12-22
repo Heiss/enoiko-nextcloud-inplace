@@ -35,6 +35,7 @@ APPS=(
   "notes    v6.1.2  f5ecc32c73f2f2ec9fff9e6246aea23a1b426dbd6436d22955d38e849a40ba59"
   "calendar v6.7.1  8fcbbf54ef7a7965e28f090bb2e3605f9f130e5714d1f15c3d85745ddda2fe3c"
   "contacts v8.10.2 6f38ac5ab51bcab300def212b9cf71d72cdc99e83282ce928b15f812a7922e0e"
+  "files_automatedtagging v6.0.1 1e0f3a86b44be79a0dba7a6ab94f219244e14b7135f731f74fdb4b4344d0f489"
 )
 # nextcloud_announcements posts a notification into every new account, which
 # would make the notifications listing depend on the image, not the protocol.

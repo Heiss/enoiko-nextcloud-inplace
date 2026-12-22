@@ -79,6 +79,7 @@
 	import { createDrive } from '$lib/api/endpoints/drives';
 	import { seedUser } from '$lib/api/endpoints/users';
 	import OAuth2ClientsCard from '$lib/inplace/OAuth2ClientsCard.svelte';
+	import TagRulesCard from '$lib/inplace/TagRulesCard.svelte';
 	import { resolveOwnerName } from '$lib/utils/ownerName';
 	import { useOwnerCache } from '$lib/composables/useOwnerCache.svelte';
 	import {
@@ -4720,6 +4721,8 @@
 		<!-- Self-contained: loads its own defaults and findings, so there is
 		     no `loaded[tab]` dispatch entry for it. -->
 		<AdminDrivePoliciesPanel />
+		<!-- inplace seam: rules that tag files. -->
+		<TagRulesCard scope="everyone" />
 	{:else if tab === 'jobs'}
 		<AdminJobsPanel />
 	{:else if !pluginsAvailable}

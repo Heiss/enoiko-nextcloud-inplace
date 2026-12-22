@@ -352,23 +352,12 @@ impl SystemTags<'_> {
 
     async fn assign(&self, nc_id: i64, object: Object, tag_id: i64) -> Result<(), AppError> {
         let tag = self.assignable(nc_id, object, tag_id).await?;
-        let (file, folder) = object.columns();
         let mut tx = self.pool.begin().await.map_err(db_error)?;
-        let inserted = sqlx::query(
-            "INSERT INTO inplace.nc_systemtag_objects (tag_id, file_id, folder_id)
-             VALUES ($1, $2, $3) ON CONFLICT DO NOTHING",
-        )
-        .bind(tag.id)
-        .bind(file)
-        .bind(folder)
-        .execute(&mut *tx)
-        .await
-        .map_err(db_error)?
-        .rows_affected();
-        if inserted == 0 {
+        let set = attach(&mut tx, object, &[tag.id]).await.map_err(db_error)?;
+        if set.is_empty() {
             return Err(AppError::conflict("PUT is not allowed on non-files."));
         }
-        bump(&mut tx, tag.id).await?;
+        touch(&mut tx, &set).await.map_err(db_error)?;
         tx.commit().await.map_err(db_error)
     }
 
@@ -400,19 +389,59 @@ impl SystemTags<'_> {
         if deleted == 0 {
             return Err(not_present());
         }
-        bump(&mut tx, tag.id).await?;
+        touch(&mut tx, &[tag.id]).await.map_err(db_error)?;
         tx.commit().await.map_err(db_error)
     }
 }
 
-/// Move the tag's ETag: its set of objects changed.
-async fn bump(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, tag_id: i64) -> Result<(), AppError> {
-    sqlx::query("UPDATE inplace.nc_systemtags SET revision = revision + 1 WHERE id = $1")
-        .bind(tag_id)
-        .execute(&mut **tx)
-        .await
-        .map_err(db_error)?;
-    Ok(())
+/// Put tags on a file or folder; returns the ones it did not have yet. A
+/// tag or an item that is gone by now is left out. The caller [`touch`]es
+/// what comes back before it commits.
+pub(in crate::inplace) async fn attach(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    object: Object,
+    tags: &[i64],
+) -> sqlx::Result<Vec<i64>> {
+    let (file, folder) = object.columns();
+    sqlx::query_scalar(
+        "WITH file AS (
+             SELECT id FROM storage.files WHERE id = $2 FOR KEY SHARE
+         ), folder AS (
+             SELECT id FROM storage.folders WHERE id = $3 FOR KEY SHARE
+         ), item AS (
+             SELECT id AS file_id, NULL::uuid AS folder_id FROM file
+             UNION ALL SELECT NULL, id FROM folder
+         ), tag AS (
+             SELECT id FROM inplace.nc_systemtags WHERE id = ANY($1) ORDER BY id FOR KEY SHARE
+         )
+         INSERT INTO inplace.nc_systemtag_objects (tag_id, file_id, folder_id)
+         SELECT tag.id, item.file_id, item.folder_id FROM tag, item
+         ON CONFLICT DO NOTHING
+         RETURNING tag_id",
+    )
+    .bind(tags)
+    .bind(file)
+    .bind(folder)
+    .fetch_all(&mut **tx)
+    .await
+}
+
+/// Move the ETags of tags: their set of objects changed. In one order
+/// everywhere, because items with the same tags are tagged at the same time
+/// all the time.
+pub(in crate::inplace) async fn touch(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    tags: &[i64],
+) -> sqlx::Result<()> {
+    sqlx::query(
+        "UPDATE inplace.nc_systemtags SET revision = revision + 1
+          WHERE id IN (SELECT id FROM inplace.nc_systemtags
+                        WHERE id = ANY($1) ORDER BY id FOR NO KEY UPDATE)",
+    )
+    .bind(tags)
+    .execute(&mut **tx)
+    .await
+    .map(|_| ())
 }
 
 // ─── DAV ─────────────────────────────────────────────────────────────────

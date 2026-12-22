@@ -31,6 +31,7 @@
 * [File versions are kept by a trigger and counted as blob references](nc-file-versions.md) - /remote.php/dav/versions/ over inplace.nc_file_versions; the old content becomes a version in the overwrite's transaction; the reference registry counts the table.
 * [X-OC-Mtime follows Nextcloud's lower bound on the Nextcloud surface](nc-client-mtime.md) - mtimes after 1970-01-02, integer or decimal, accepted on /remote.php/dav; upstream's 2000 floor stays on REST.
 * [System tags live in the layer's own tables, measured against the reference](nc-system-tags.md) - /remote.php/dav/systemtags and systemtags-relations; assignments cascade with their file or folder; admin-only edits.
+* [Rules that tag files, as Nextcloud's automated tagging](nc-flow.md) - files_automatedtagging and the nine conditions of workflowengine, run from a queue the file tables fill.
 * [File reminders end in an Enoiko notification that Nextcloud clients read too](nc-file-reminders.md) - The files_reminders API, how due reminders are sent, and the Nextcloud notification list.
 * [A subscribed web calendar is an Enoiko calendar the server keeps up to date](nc-calendar-subscriptions.md) - Creating calendars and webcal subscriptions over DAV; feeds are fetched from public addresses only.
 * [Shared calendars and address books keep their Nextcloud address](nc-shared-collections.md) - `<uri>_shared_by_<owner>` in the recipient's home, with their own name and colour; removing one hides it for them only.

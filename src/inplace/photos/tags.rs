@@ -14,6 +14,7 @@ use super::config::TagLanguage;
 use super::ml::MlError;
 use super::ml::vocabulary::{LABELS, Label, matching};
 use super::store;
+use crate::inplace::dav::systemtags::{Object, attach, touch};
 
 pub struct Tagger {
     language: TagLanguage,
@@ -131,29 +132,10 @@ pub async fn apply(pool: &PgPool, file: Uuid, hash: &str, names: &[&str]) -> sql
         .rows_affected()
             > 0;
         if first_time {
-            let set = sqlx::query(
-                "INSERT INTO inplace.nc_systemtag_objects (tag_id, file_id)
-                 VALUES ($1, $2) ON CONFLICT DO NOTHING",
-            )
-            .bind(tag)
-            .bind(file)
-            .execute(&mut *tx)
-            .await?;
-            if set.rows_affected() > 0 {
-                changed.push(tag);
-            }
+            changed.extend(attach(&mut tx, Object::File(file), &[tag]).await?);
         }
     }
-    // In one order everywhere: two photos with the same tags are tagged at
-    // the same time all the time.
-    sqlx::query(
-        "UPDATE inplace.nc_systemtags SET revision = revision + 1
-          WHERE id IN (SELECT id FROM inplace.nc_systemtags
-                        WHERE id = ANY($1) ORDER BY id FOR NO KEY UPDATE)",
-    )
-    .bind(&changed)
-    .execute(&mut *tx)
-    .await?;
+    touch(&mut tx, &changed).await?;
     tx.commit().await
 }
 
