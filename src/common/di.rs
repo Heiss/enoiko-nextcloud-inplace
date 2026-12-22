@@ -592,7 +592,11 @@ impl AppServiceFactory {
                 db_pool.clone(),
                 maintenance_pool.clone(),
             )
-            .with_blob_lifecycle(blob_lifecycle),
+            .with_blob_lifecycle(blob_lifecycle)
+            // inplace seam: the reference registry also counts Nextcloud file versions.
+            .with_reference_registry(
+                crate::inplace::dav::versions::reference_registry(db_pool.clone()),
+            ),
         );
         blob_handler.initialize().await?;
 

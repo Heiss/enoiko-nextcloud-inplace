@@ -21,6 +21,7 @@ mod principal;
 pub(in crate::inplace) mod uris;
 pub(in crate::inplace) mod vcal_header;
 pub(crate) mod vcard;
+pub mod versions;
 pub mod xml;
 
 use std::sync::Arc;
@@ -79,6 +80,10 @@ pub fn routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
         .route(
             "/remote.php/dav/addressbooks/users/{user}/{*rest}",
             any(addressbooks::handle),
+        )
+        .route(
+            "/remote.php/dav/versions/{user}/{*rest}",
+            any(versions::handle),
         )
         .route_layer(middleware::from_fn_with_state(
             state.clone(),

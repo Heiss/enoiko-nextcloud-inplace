@@ -62,6 +62,12 @@ jobs:
         run: bash inplace/tests/nc-import/run.sh
         env:
           BUILD_TARGET: ci
+      - name: litmus output
+        if: always()
+        run: |
+          for f in inplace/tests/nc-compat/.work/litmus-*.out; do
+            [ -f "$f" ] && { echo "── $f"; grep -vE '^ *$' "$f" | grep -vE '\.\.\. pass$'; }
+          done || true
       - name: Server log tail on failure
         if: failure()
         run: tail -n 100 inplace/tests/nc-compat/.work/server.log inplace/tests/nc-import/.work/server.log || true

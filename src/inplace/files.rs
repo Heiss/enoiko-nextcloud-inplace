@@ -6,6 +6,12 @@
 //! overlap rules of #906). The Nextcloud path maps 1:1 onto the native one
 //! through the session's chroot, so the request is forwarded there instead
 //! of re-implementing COPY.
+//!
+//! MKCOL: upstream's handler checks only for an existing FOLDER, so MKCOL on
+//! a file's path created a folder of the same name beside it — two resources
+//! under one URL. It also ignored the request body. [`mkcol_refusal`] runs
+//! first and answers what Nextcloud answers for both (litmus
+//! `mkcol_over_plain`, `mkcol_with_body`).
 
 use std::sync::Arc;
 
@@ -16,8 +22,116 @@ use crate::common::di::AppState;
 use crate::interfaces::errors::AppError;
 use crate::interfaces::nextcloud::session::NcSession;
 use crate::interfaces::nextcloud::webdav_handler::{
-    extract_nc_subpath_from_dest, nc_to_internal_path,
+    extract_nc_subpath_from_dest, nc_resolve_or_fallback, nc_to_internal_path,
 };
+
+/// `DAV` and `Allow` of OPTIONS on the Nextcloud files surface (seam in
+/// upstream's `handle_options`).
+pub const NC_DAV_CLASSES: &str = "1, 2, 3";
+pub const NC_ALLOW: &str = "OPTIONS, GET, HEAD, PUT, PATCH, DELETE, MKCOL, COPY, MOVE, LOCK, UNLOCK, PROPFIND, PROPPATCH, REPORT, SEARCH";
+
+/// The answer to a write that an active lock forbids, if any: 423 when the
+/// resource (or a depth-infinity ancestor) is locked and the `If` header
+/// does not present the token, 412 when the `If` header is false. PUT and
+/// PATCH are checked by upstream already, COPY by the native surface it is
+/// forwarded to.
+pub fn lock_refusal(
+    state: &AppState,
+    req: &Request<Body>,
+    session: &NcSession,
+    subpath: &str,
+) -> Result<Option<Response<Body>>, AppError> {
+    use crate::interfaces::api::handlers::webdav_handler::enforce_native_lock;
+    let method = req.method().as_str();
+    if !matches!(method, "DELETE" | "MOVE" | "PROPPATCH" | "MKCOL") {
+        return Ok(None);
+    }
+    let chroot = session.require_chroot()?;
+    let if_header = req.headers().get("if").and_then(|v| v.to_str().ok());
+    let store = &state.webdav_lock_store;
+    let mut paths = vec![nc_to_internal_path(chroot, subpath)?];
+    if method == "MOVE"
+        && let Some(dest) = req
+            .headers()
+            .get("destination")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|d| extract_nc_subpath_from_dest(d, &session.raw_username))
+    {
+        paths.push(nc_to_internal_path(chroot, &dest)?);
+    }
+    Ok(paths
+        .iter()
+        .find_map(|p| enforce_native_lock(store, if_header, p.trim_end_matches('/'), None)))
+}
+
+/// LOCK or UNLOCK `subpath` on the native surface, with the lock root's
+/// href rewritten back to the Nextcloud URL.
+pub async fn forward_lock(
+    state: Arc<AppState>,
+    req: Request<Body>,
+    session: &NcSession,
+    subpath: &str,
+) -> Result<Response<Body>, AppError> {
+    let chroot = session.require_chroot()?;
+    let internal = nc_to_internal_path(chroot, subpath)?;
+    let (parts, body) = req.into_parts();
+    let body = axum::body::to_bytes(body, MAX_LOCK_BODY)
+        .await
+        .map_err(|_| AppError::payload_too_large("LOCK body too large"))?;
+    let mut inner = Request::builder()
+        .method(parts.method.clone())
+        .uri(format!("/webdav/{}", delegate::encode_path(&internal)));
+    for name in ["depth", "timeout", "if", "lock-token", "content-type"] {
+        if let Some(v) = parts.headers.get(name) {
+            inner = inner.header(name, v);
+        }
+    }
+    let inner = inner
+        .body(Body::from(body))
+        .map_err(|_| AppError::bad_request("Invalid path"))?;
+    let resp = delegate::send(&state, Upstream::Web, inner, Some(&session.user)).await;
+    if parts.method.as_str() != "LOCK" {
+        return Ok(resp);
+    }
+    let (mut head, body) = resp.into_parts();
+    let bytes = axum::body::to_bytes(body, MAX_LOCK_BODY)
+        .await
+        .map_err(|_| AppError::internal_error("LOCK response too large"))?;
+    let text = String::from_utf8_lossy(&bytes);
+    let href =
+        crate::interfaces::nextcloud::webdav_handler::nc_href(&session.raw_username, subpath);
+    let rewritten = rewrite_lockroot(&text, &href);
+    head.headers.remove(axum::http::header::CONTENT_LENGTH);
+    Ok(Response::from_parts(head, Body::from(rewritten)))
+}
+
+const MAX_LOCK_BODY: usize = 64 * 1024;
+
+/// Replace the `D:lockroot` href of a native LOCK answer, keeping a
+/// collection's trailing slash.
+fn rewrite_lockroot(xml: &str, nc_href: &str) -> String {
+    const OPEN: &str = "<D:lockroot><D:href>";
+    let Some(start) = xml.find(OPEN).map(|i| i + OPEN.len()) else {
+        return xml.to_owned();
+    };
+    let Some(len) = xml[start..].find("</D:href>") else {
+        return xml.to_owned();
+    };
+    let old = &xml[start..start + len];
+    let mut href = nc_href.trim_end_matches('/').to_owned();
+    if old.ends_with('/') {
+        href.push('/');
+    }
+    format!(
+        "{}{}{}",
+        &xml[..start],
+        super::dav::xml::escape(&href),
+        &xml[start + len..]
+    )
+}
+
+/// Largest MKCOL body read to tell "empty" from "has a body".
+const MAX_MKCOL_BODY: usize = 4096;
 
 /// COPY `subpath` to the `Destination` header, both on the Nextcloud surface.
 pub async fn handle_copy(
@@ -66,6 +180,115 @@ pub async fn handle_copy(
     Ok(resp)
 }
 
+/// The answer to a MKCOL that must not reach upstream's handler, if any.
+///
+/// Nextcloud (sabre/dav) answers 415 to a MKCOL with a body (RFC 4918
+/// §9.3: extended MKCOL is not supported) and 405 when ANY resource exists
+/// at the URL, file or folder. Consumes the body, which upstream's MKCOL
+/// does not read. Existence is probed without an authz check, as upstream's
+/// own folder probe does: the path is inside the caller's chroot.
+pub async fn mkcol_refusal(
+    state: &Arc<AppState>,
+    req: Request<Body>,
+    session: &NcSession,
+    subpath: &str,
+) -> Result<Option<Response<Body>>, AppError> {
+    let body = axum::body::to_bytes(req.into_body(), MAX_MKCOL_BODY)
+        .await
+        .map_err(|_| AppError::unsupported_media_type("MKCOL request body is not supported"))?;
+    if !body.is_empty() {
+        return Ok(Some(status(StatusCode::UNSUPPORTED_MEDIA_TYPE)));
+    }
+    let chroot = session.require_chroot()?;
+    let path = nc_to_internal_path(chroot, subpath)?;
+    if !subpath.trim_matches('/').is_empty()
+        && nc_resolve_or_fallback(state, &path, chroot.drive_id)
+            .await
+            .is_some()
+    {
+        return Ok(Some(status(StatusCode::METHOD_NOT_ALLOWED)));
+    }
+    Ok(None)
+}
+
+fn status(code: StatusCode) -> Response<Body> {
+    let mut resp = Response::new(Body::empty());
+    *resp.status_mut() = code;
+    resp
+}
+
+/// Nextcloud refuses a modification time within the first day of the epoch
+/// ("must be a valid positive unix timestamp greater than one day").
+pub const NC_MTIME_FLOOR_EXCLUSIVE: i64 = 86_400;
+
+/// `X-OC-Mtime` as Nextcloud reads it: integer seconds, or decimal seconds
+/// rounded down. `None` for anything else (upstream then ignores the
+/// header).
+pub fn parse_nc_mtime(raw: &str) -> Option<i64> {
+    let raw = raw.trim();
+    if let Ok(secs) = raw.parse::<i64>() {
+        return Some(secs);
+    }
+    let (int, frac) = raw.split_once('.')?;
+    if int.is_empty() || !frac.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let secs = int.parse::<i64>().ok()?;
+    // Rounded toward negative infinity, as PHP's (int) of a positive float
+    // truncates and anything not positive is refused anyway.
+    Some(if secs < 0 && frac.bytes().any(|b| b != b'0') {
+        secs - 1
+    } else {
+        secs
+    })
+}
+
+/// Why a Nextcloud-surface mtime is refused. `reason` keys are stable.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NcMtimeRejection {
+    /// Not after 1970-01-02T00:00:00Z: zero, negative or uninitialised
+    /// clocks, refused by Nextcloud too.
+    WithinFirstDay,
+    /// Upstream's one-hour future slack, kept (Nextcloud has none).
+    TooFarFuture,
+}
+
+impl NcMtimeRejection {
+    pub fn reason(self) -> &'static str {
+        match self {
+            Self::WithinFirstDay => "mtime_within_first_day",
+            Self::TooFarFuture => {
+                crate::application::dtos::timestamp_helpers::ClientMtimeRejection::TooFarFuture
+                    .reason()
+            }
+        }
+    }
+
+    pub fn message(self) -> &'static str {
+        match self {
+            Self::WithinFirstDay => {
+                "X-OC-Mtime must be a valid positive unix timestamp greater than one day"
+            }
+            Self::TooFarFuture => {
+                crate::application::dtos::timestamp_helpers::ClientMtimeRejection::TooFarFuture
+                    .message()
+            }
+        }
+    }
+}
+
+/// Nextcloud's lower bound, upstream's upper bound.
+pub fn validate_nc_mtime(secs: i64, now_secs: i64) -> Result<i64, NcMtimeRejection> {
+    use crate::application::dtos::timestamp_helpers::CLIENT_MTIME_FUTURE_SLACK_SECS;
+    if secs <= NC_MTIME_FLOOR_EXCLUSIVE {
+        return Err(NcMtimeRejection::WithinFirstDay);
+    }
+    if secs > now_secs + CLIENT_MTIME_FUTURE_SLACK_SECS {
+        return Err(NcMtimeRejection::TooFarFuture);
+    }
+    Ok(secs)
+}
+
 /// Mirror `ETag` into `OC-ETag` where upstream set only the former.
 ///
 /// Nextcloud sends `OC-ETag` on every file GET and HEAD, and its desktop
@@ -81,4 +304,57 @@ pub async fn oc_etag(mut resp: Response) -> Response {
         headers.insert("oc-etag", etag);
     }
     resp
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const NOW: i64 = 1_797_897_600;
+
+    /// Regression: upstream refused every mtime before 2000 with 400, so an
+    /// old file could not be synced; Nextcloud 35 takes anything after the
+    /// first day of 1970 and refuses the rest.
+    #[test]
+    fn nc_mtime_bounds_follow_nextcloud() {
+        assert_eq!(validate_nc_mtime(631_152_000, NOW), Ok(631_152_000)); // 1990
+        assert_eq!(validate_nc_mtime(86_401, NOW), Ok(86_401));
+        for bad in [86_400, 1, 0, -5] {
+            assert_eq!(
+                validate_nc_mtime(bad, NOW),
+                Err(NcMtimeRejection::WithinFirstDay)
+            );
+        }
+        assert_eq!(validate_nc_mtime(NOW + 3_600, NOW), Ok(NOW + 3_600));
+        assert_eq!(
+            validate_nc_mtime(NOW + 3_601, NOW),
+            Err(NcMtimeRejection::TooFarFuture)
+        );
+    }
+
+    #[test]
+    fn lockroot_points_back_at_the_nextcloud_url() {
+        let native = "<D:prop><D:lockdiscovery><D:activelock><D:lockroot><D:href>/webdav/admin/a%20b/</D:href></D:lockroot></D:activelock></D:lockdiscovery></D:prop>";
+        let out = rewrite_lockroot(native, "/remote.php/dav/files/admin/a%20b");
+        assert!(
+            out.contains("<D:lockroot><D:href>/remote.php/dav/files/admin/a%20b/</D:href>"),
+            "{out}"
+        );
+        let file = "<D:lockroot><D:href>/webdav/admin/f&amp;g</D:href></D:lockroot>";
+        assert_eq!(
+            rewrite_lockroot(file, "/remote.php/dav/files/admin/f&g"),
+            "<D:lockroot><D:href>/remote.php/dav/files/admin/f&amp;g</D:href></D:lockroot>"
+        );
+    }
+
+    #[test]
+    fn nc_mtime_parses_integers_and_decimals() {
+        assert_eq!(parse_nc_mtime("1767225600"), Some(1_767_225_600));
+        assert_eq!(parse_nc_mtime("1767225600.7"), Some(1_767_225_600));
+        assert_eq!(parse_nc_mtime(" 42 "), Some(42));
+        assert_eq!(parse_nc_mtime("-5.5"), Some(-6));
+        for bad in ["abc", "", ".5", "1.x", "1e9"] {
+            assert_eq!(parse_nc_mtime(bad), None, "{bad}");
+        }
+    }
 }

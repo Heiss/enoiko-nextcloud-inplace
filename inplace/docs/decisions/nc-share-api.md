@@ -30,11 +30,25 @@ user shares as role grants under `/api/grants`, but no OCS share API.
   set.
 * OCS v1 answers `statuscode` 100 inside HTTP 200; v2 uses the HTTP status.
 * Policy: `sharing` area, read to list, write to change, as upstream's
-  `/api/shares` declares.
+  `/api/shares` and `/api/grants` declare.
 
-Public links (`shareType=3`) are the first step. User and group shares
-(role grants) and `shared_with_me` are the next. Until then a user share
-is refused with OCS 400, and `shared_with_me` answers an empty list.
+User shares (`shareType=0`) are upstream's role grants. They are created,
+changed and revoked through upstream's grant handlers
+(`create_grant`, `set_role`, `revoke_grant`), so drive policies, the
+external-sharing rules, the recipient's notification and the audit lines
+are upstream's. The recipient is looked up with upstream's profile
+visibility rules (`expose_system_users`), and an unknown or invisible
+user is "not found", as Nextcloud answers. Nextcloud's permission bits
+map to the smallest role that covers them:
+
+* any of update or delete → editor;
+* create alone → contributor;
+* otherwise → viewer.
+
+Resharing stays off. Group shares are refused with OCS 400.
+`shared_with_me` answers an empty list, because items shared with a user
+do not appear in that user's Nextcloud file tree yet. That is a design
+question of its own.
 
 Known limits: an expiry date can be set and changed but not removed,
 because `UpdateShareDto` has no way to clear it.
