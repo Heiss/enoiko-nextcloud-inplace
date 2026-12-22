@@ -1,5 +1,13 @@
 # Update Log
 
+## 2026-12-22
+* **Update**: upstream's WebDAV dedup test asserted that an overwrite drops the old blob to one reference. With versions it stays at two (the kept version) until the file is purged; the test now pins both counts (seam registered).
+* **Update**: `/remote.php/dav/files/` is WebDAV class 2 like Nextcloud: LOCK and UNLOCK are forwarded to native WebDAV (lock root rewritten to the Nextcloud URL), and DELETE, MOVE (both ends), PROPPATCH and MKCOL check the shared lock store, as PUT and PATCH already did. litmus `locks` expected to match; pinned by `test_locks.py`.
+* **Creation**: Decision [X-OC-Mtime follows Nextcloud's lower bound on the Nextcloud surface](decisions/nc-client-mtime.md): mtimes after 1970-01-02 (integer or decimal) are accepted as Nextcloud 35 does, measured on the reference; constraint relaxed in layer schema step 8. Pinned by `inplace::files` tests and upstream's Hurl D1/D1b.
+* **Update**: Dead properties on `/remote.php/dav/files/` are written in the `d:` prefix the document declares; upstream's shared writer used `D:`, an undeclared prefix that made strict XML parsers reject any PROPFIND answer on a file with a dead property (litmus `props`: 9 failures). Pinned in `inplace::props` tests and by litmus.
+* **Creation**: Decision [File versions are kept by a trigger and counted as blob references](decisions/nc-file-versions.md): `/remote.php/dav/versions/` (list, read, restore, label, delete) over `inplace.nc_file_versions` (layer schema step 7), with Nextcloud's automatic expiry; the blob handler's reference registry counts the table (seam in `common/di.rs`). `files.versions` matches, pinned by `test_versions.py`.
+* **Update**: MKCOL on `/remote.php/dav/files/` answers 405 over an existing file (upstream created a same-named folder beside it) and 415 to a request body, via `inplace::files::mkcol_refusal` (seam in the Nextcloud WebDAV dispatch); litmus `basic` expected to match, pinned by `test_mkcol.py`. CI now prints the litmus output, which an xfailed suite otherwise hides.
+
 ## 2026-12-21
 * **Update**: The OCS share API also creates, changes and revokes user shares (`shareType=0`) through upstream's grant handlers; [decision](decisions/nc-share-api.md) updated, pinned by `test_shares.py`. `shared_with_me` stays empty until shared items appear in the recipient's Nextcloud tree.
 * **Update**: Capabilities advertise the layer's Notes API (`notes.api_version` 1.3) and the OCS share API (`files_sharing.api_enabled`, public links on, the rest explicitly off), via one seam in `ocs_handler.rs`; pinned by `test_capabilities.py`. `core.capabilities` now differs only in apps the fork does not have.

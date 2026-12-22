@@ -271,6 +271,10 @@ pub async fn handle_nc_webdav(
     // surface as a 500 immediately rather than re-checking inside each
     // handler.
     session.require_chroot()?;
+    // inplace seam: lock checks upstream's arms below skip.
+    if let Some(locked) = crate::inplace::files::lock_refusal(&state, &req, &session, &subpath)? {
+        return Ok(locked);
+    }
     let method = req.method().clone();
     match method.as_str() {
         "OPTIONS" => handle_options(),
@@ -278,11 +282,21 @@ pub async fn handle_nc_webdav(
         "GET" => handle_get(state, &session, &subpath, req.headers()).await,
         "PUT" => handle_put(state, req, &session, &subpath).await,
         "PATCH" => handle_patch(state, req, &session, &subpath).await,
-        "MKCOL" => handle_mkcol(state, &session, &subpath).await,
+        // inplace seam: body and existing-file refusals before upstream's MKCOL.
+        "MKCOL" => {
+            match crate::inplace::files::mkcol_refusal(&state, req, &session, &subpath).await? {
+                Some(refused) => Ok(refused),
+                None => handle_mkcol(state, &session, &subpath).await,
+            }
+        }
         "DELETE" => handle_delete(state, &session, &subpath).await,
         "MOVE" => handle_move(state, req, &session, &subpath).await,
         // inplace seam: COPY forwarded to the native /webdav/ implementation.
         "COPY" => crate::inplace::files::handle_copy(state, req, &session, &subpath).await,
+        // inplace seam: LOCK/UNLOCK forwarded to the native /webdav/ implementation.
+        "LOCK" | "UNLOCK" => {
+            crate::inplace::files::forward_lock(state, req, &session, &subpath).await
+        }
         "HEAD" => handle_head(state, &session, &subpath).await,
         "PROPPATCH" => handle_proppatch(state, req, &session, &subpath).await,
         "REPORT" | "SEARCH" => {
@@ -312,11 +326,9 @@ fn handle_options() -> Result<Response<Body>, AppError> {
     // the implementation.
     Ok(Response::builder()
         .status(StatusCode::OK)
-        .header(HEADER_DAV, "1, 3")
-        .header(
-            header::ALLOW,
-            "OPTIONS, GET, HEAD, PUT, PATCH, DELETE, MKCOL, MOVE, PROPFIND, PROPPATCH, REPORT, SEARCH",
-        )
+        // inplace seam: class 2, LOCK/UNLOCK and COPY are served (src/inplace/files.rs).
+        .header(HEADER_DAV, crate::inplace::files::NC_DAV_CLASSES)
+        .header(header::ALLOW, crate::inplace::files::NC_ALLOW)
         .body(Body::empty())
         .unwrap())
 }
@@ -2241,7 +2253,8 @@ pub fn write_folder_response<W: std::io::Write>(
     xml.write_event(Event::End(BytesEnd::new("d:propstat")))
         .xml_err()?;
 
-    WebDavAdapter::write_dead_props_propstat(xml, dead_props).xml_err()?;
+    // inplace seam: dead props in the `d:` prefix this document declares.
+    crate::inplace::props::write_dead_props(xml, dead_props)?;
 
     xml.write_event(Event::End(BytesEnd::new("d:response")))
         .xml_err()?;
@@ -2400,7 +2413,8 @@ pub fn write_file_response<W: std::io::Write>(
     xml.write_event(Event::End(BytesEnd::new("d:propstat")))
         .xml_err()?;
 
-    WebDavAdapter::write_dead_props_propstat(xml, dead_props).xml_err()?;
+    // inplace seam: dead props in the `d:` prefix this document declares.
+    crate::inplace::props::write_dead_props(xml, dead_props)?;
 
     xml.write_event(Event::End(BytesEnd::new("d:response")))
         .xml_err()?;
