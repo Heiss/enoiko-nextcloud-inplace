@@ -365,6 +365,8 @@ impl CalendarEvent {
         let summary = event
             .as_ref()
             .and_then(|e| Self::prop_value(e, "SUMMARY"))
+            // inplace seam: SUMMARY and DTEND are optional (src/inplace/ical.rs).
+            .or_else(|| event.as_ref().map(|_| String::new()))
             .ok_or_else(|| {
                 DomainError::new(
                     ErrorKind::InvalidInput,
@@ -396,14 +398,7 @@ impl CalendarEvent {
         // read from DTEND itself — RFC 5545 allows the two to anchor
         // to different zones (e.g. a flight departing Europe/Paris,
         // arriving America/New_York).
-        let (dtend_value, _dtend_is_date, dtend_tzid) = Self::prop_value_date_tzid(&event, "DTEND")
-            .ok_or_else(|| {
-                DomainError::new(
-                    ErrorKind::InvalidInput,
-                    "CalendarEvent",
-                    "Missing DTEND in iCalendar data",
-                )
-            })?;
+        let dtend = Self::prop_value_date_tzid(&event, "DTEND");
 
         let start_time =
             Self::parse_ical_datetime(&dtstart_value, all_day, dtstart_tzid.as_deref()).map_err(
@@ -416,14 +411,21 @@ impl CalendarEvent {
                 },
             )?;
 
-        let end_time = Self::parse_ical_datetime(&dtend_value, all_day, dtend_tzid.as_deref())
-            .map_err(|e| {
+        let end_time = match dtend {
+            Some((value, _, tzid)) => Self::parse_ical_datetime(&value, all_day, tzid.as_deref())
+                .map_err(|e| {
                 DomainError::new(
                     ErrorKind::InvalidInput,
                     "CalendarEvent",
                     format!("Invalid DTEND: {}", e),
                 )
-            })?;
+            })?,
+            None => crate::inplace::ical::end_without_dtend(
+                start_time,
+                all_day,
+                Self::prop_value(&event, "DURATION").as_deref(),
+            ),
+        };
 
         // Extract optional fields
         let description = Self::prop_value(&event, "DESCRIPTION");

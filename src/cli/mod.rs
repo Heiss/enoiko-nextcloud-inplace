@@ -98,6 +98,11 @@ enum Domain {
         #[command(subcommand)]
         action: user::Action,
     },
+    /// Move accounts over from a Nextcloud installation.
+    Nextcloud {
+        #[command(subcommand)]
+        action: crate::inplace::import::Action,
+    },
 }
 
 /// Does `arg` name one of the subcommand domains?
@@ -138,6 +143,7 @@ pub fn run() -> u8 {
             Domain::Geoip { action } => geoip::run(action).await,
             Domain::Storage { action } => storage::run(action).await,
             Domain::User { action } => user::run(action).await,
+            Domain::Nextcloud { action } => crate::inplace::import::run(action).await,
         }
     })
 }

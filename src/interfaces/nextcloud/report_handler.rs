@@ -161,6 +161,9 @@ async fn handle_filter_files(
         }
     }
 
+    // inplace seam: Nextcloud's ETags while files are unchanged.
+    let files = crate::inplace::nc_etags::keep(&state, files).await;
+
     // Pass 2: resolve every oc:fileid in two batch queries (was one per item).
     let file_uuids: Vec<&str> = files.iter().map(|f| f.id.as_str()).collect();
     let folder_uuids: Vec<&str> = folders.iter().map(|f| f.id.as_str()).collect();
@@ -338,6 +341,8 @@ async fn handle_search(
     // Materialize DTOs, then resolve every oc:fileid in two batch queries
     // (was one INSERT round-trip per result).
     let files: Vec<FileDto> = results.files.iter().map(file_dto_from_search).collect();
+    // inplace seam: Nextcloud's ETags while files are unchanged.
+    let files = crate::inplace::nc_etags::keep(&state, files).await;
     let folders: Vec<FolderDto> = results.folders.iter().map(folder_dto_from_search).collect();
     let file_uuids: Vec<&str> = files.iter().map(|f| f.id.as_str()).collect();
     let folder_uuids: Vec<&str> = folders.iter().map(|f| f.id.as_str()).collect();
@@ -525,6 +530,8 @@ async fn handle_sync_collection(
         .collect();
     let sync_token = view.token.to_string();
     let (subfolders, files) = (view.subfolders, view.files);
+    // inplace seam: Nextcloud's ETags while files are unchanged.
+    let files = crate::inplace::nc_etags::keep(&state, files).await;
 
     let favorite_ids = if let Some(fav) = fav_svc {
         let mut items: Vec<(&str, &str)> = subfolders

@@ -1,0 +1,164 @@
+//! The Enoiko side: the same repositories and services the server uses,
+//! built without the server.
+//!
+//! Going through them, rather than writing tables, keeps the importer
+//! correct when upstream changes what a file or a calendar event consists
+//! of. SQL of our own is used only for what no upstream method can express
+//! (original timestamps, Nextcloud's file ids).
+
+use std::sync::Arc;
+
+use sqlx::PgPool;
+
+use crate::application::ports::blob_storage_ports::BlobStorageBackend;
+use crate::application::services::calendar_service::CalendarService;
+use crate::application::services::contact_service::ContactService;
+use crate::application::services::storage_usage_service::StorageUsageService;
+use crate::common::config::{AppConfig, StorageBackendType};
+use crate::infrastructure::adapters::calendar_storage_adapter::CalendarStorageAdapter;
+use crate::infrastructure::adapters::contact_storage_adapter::ContactStorageAdapter;
+use crate::infrastructure::db::create_database_pools;
+use crate::infrastructure::repositories::pg::{
+    AddressBookPgRepository, AppPasswordPgRepository, CalendarEventPgRepository,
+    CalendarPgRepository, CalendarTodoPgRepository, ContactGroupPgRepository, ContactPgRepository,
+    DrivePgRepository, FileBlobReadRepository, FileBlobWriteRepository, FolderDbRepository,
+    SharePgRepository, SubjectGroupPgRepository, UserPgRepository,
+};
+use crate::infrastructure::services::audio_metadata_service::AudioMetadataService;
+use crate::infrastructure::services::blob_handler::BlobHandler;
+use crate::infrastructure::services::entry_backend::{
+    ActiveEntry, build_entry_backend, resolve_active_entry,
+};
+use crate::infrastructure::services::local_blob_backend::LocalBlobBackend;
+use crate::infrastructure::services::media_metadata_service::MediaMetadataService;
+use crate::infrastructure::services::pg_acl_engine::PgAclEngine;
+use crate::infrastructure::services::retry_blob_backend::{RetryBlobBackend, RetryPolicy};
+
+pub struct Target {
+    pub config: AppConfig,
+    pub pool: Arc<PgPool>,
+    pub users: Arc<UserPgRepository>,
+    pub app_passwords: AppPasswordPgRepository,
+    pub drives: DrivePgRepository,
+    pub folders: Arc<FolderDbRepository>,
+    pub files: FileBlobWriteRepository,
+    pub blobs: Arc<BlobHandler>,
+    pub media: MediaMetadataService,
+    pub audio: AudioMetadataService,
+    pub calendars: CalendarService,
+    pub contacts: ContactService,
+    pub usage: StorageUsageService,
+    pub authz: Arc<PgAclEngine>,
+    pub groups: Arc<SubjectGroupPgRepository>,
+    pub links: SharePgRepository,
+}
+
+impl Target {
+    /// Connects like the server does, which also applies pending
+    /// migrations: the importer works on an empty database.
+    pub async fn open() -> Result<Self, String> {
+        let config = AppConfig::from_env();
+        let pools = create_database_pools(&config)
+            .await
+            .map_err(|e| format!("Enoiko database: {e}"))?;
+        let pool = Arc::new(pools.primary);
+        let maintenance = Arc::new(pools.maintenance);
+
+        let backend = backend(&config, &pool).await?;
+        // The same references as the server counts: without the versions table
+        // among them, content only a version needs would look unused.
+        let blobs = Arc::new(
+            BlobHandler::new(backend, pool.clone(), maintenance).with_reference_registry(
+                crate::inplace::dav::versions::reference_registry(pool.clone()),
+            ),
+        );
+        blobs
+            .initialize()
+            .await
+            .map_err(|e| format!("blob storage: {e}"))?;
+
+        let folders = Arc::new(FolderDbRepository::new(pool.clone()));
+        let reads = Arc::new(FileBlobReadRepository::new(
+            pool.clone(),
+            blobs.clone(),
+            folders.clone(),
+        ));
+        let files =
+            FileBlobWriteRepository::new(pool.clone(), blobs.clone(), reads.blob_hash_cache());
+        let groups = Arc::new(SubjectGroupPgRepository::new(pool.clone()));
+        let authz = Arc::new(PgAclEngine::new(
+            pool.clone(),
+            folders.clone(),
+            reads,
+            groups.clone(),
+            Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        ));
+        let users = Arc::new(UserPgRepository::new(pool.clone()));
+        let calendar_storage = Arc::new(CalendarStorageAdapter::new(
+            Arc::new(CalendarPgRepository::new(pool.clone())),
+            Arc::new(CalendarEventPgRepository::new(pool.clone())),
+            Arc::new(CalendarTodoPgRepository::new(pool.clone())),
+        ));
+        let contact_storage = Arc::new(ContactStorageAdapter::new(
+            Arc::new(AddressBookPgRepository::new(pool.clone())),
+            Arc::new(ContactPgRepository::new(pool.clone())),
+            Arc::new(ContactGroupPgRepository::new(pool.clone())),
+        ));
+        let temp = std::env::temp_dir();
+        Ok(Self {
+            users: users.clone(),
+            app_passwords: AppPasswordPgRepository::new(pool.clone()),
+            drives: DrivePgRepository::new(pool.clone()),
+            media: MediaMetadataService::new(pool.clone(), blobs.clone(), temp.clone()),
+            audio: AudioMetadataService::new(pool.clone(), blobs.clone(), temp),
+            calendars: CalendarService::new(calendar_storage, authz.clone()),
+            contacts: ContactService::new(contact_storage, authz.clone()),
+            usage: StorageUsageService::new(pool.clone(), users),
+            links: SharePgRepository::new(pool.clone()),
+            authz,
+            groups,
+            folders,
+            files,
+            blobs,
+            pool,
+            config,
+        })
+    }
+}
+
+/// The backend the server would boot on (`create_core_services`), without
+/// the read cache.
+async fn backend(config: &AppConfig, pool: &PgPool) -> Result<Arc<dyn BlobStorageBackend>, String> {
+    let entries = &config.storage_entries;
+    let (backend, kind): (Arc<dyn BlobStorageBackend>, _) = if entries.is_empty() {
+        if config.storage.backend != StorageBackendType::Local {
+            return Err("declare the storage backend in OXICLOUD_STORAGE_ENTRIES".into());
+        }
+        (
+            Arc::new(LocalBlobBackend::new(&config.storage_path)),
+            StorageBackendType::Local,
+        )
+    } else {
+        let entry = match resolve_active_entry(pool, entries).await? {
+            ActiveEntry::Explicit(e) => e,
+            ActiveEntry::Unset => &entries[0],
+        };
+        (
+            build_entry_backend(entry, &config.storage_path),
+            entry.backend.clone(),
+        )
+    };
+    let retry = &config.storage.retry;
+    if !retry.enabled || kind == StorageBackendType::Local {
+        return Ok(backend);
+    }
+    Ok(Arc::new(RetryBlobBackend::new(
+        backend,
+        RetryPolicy {
+            max_retries: retry.max_retries,
+            initial_backoff: std::time::Duration::from_millis(retry.initial_backoff_ms),
+            max_backoff: std::time::Duration::from_millis(retry.max_backoff_ms),
+            backoff_multiplier: retry.backoff_multiplier,
+        },
+    )))
+}

@@ -38,6 +38,8 @@ APPS=(
 )
 # nextcloud_announcements posts a notification into every new account, which
 # would make the notifications listing depend on the image, not the protocol.
+# One more "name version sha256" entry, for the importer suite.
+[[ -n "${NC_REF_EXTRA_APP:-}" ]] && APPS+=("$NC_REF_EXTRA_APP")
 DISABLE_APPS=(office firstrunwizard nextcloud_announcements)
 
 # Reference admin — NOT a real secret; matches fixtures/users.json.
@@ -54,8 +56,12 @@ up() {
     else
         docker rm -f "$CONTAINER" >/dev/null 2>&1 || true
         log "starting $IMAGE as $CONTAINER on :$PORT"
-        docker run -d --name "$CONTAINER" -p "$PORT:80" \
-            -e SQLITE_DATABASE=nextcloud \
+        # The importer suite (inplace/tests/nc-import/) runs the same
+        # reference on MariaDB; NC_REF_DOCKER_ARGS then replaces the SQLite
+        # setting with its network, volume and MYSQL_* arguments.
+        local db_args=(-e SQLITE_DATABASE=nextcloud)
+        [[ -n "${NC_REF_DOCKER_ARGS:-}" ]] && read -ra db_args <<<"$NC_REF_DOCKER_ARGS"
+        docker run -d --name "$CONTAINER" -p "$PORT:80" "${db_args[@]}" \
             -e NEXTCLOUD_ADMIN_USER="$ADMIN_USER" \
             -e NEXTCLOUD_ADMIN_PASSWORD="$ADMIN_PASSWORD" \
             -e NEXTCLOUD_TRUSTED_DOMAINS="localhost 127.0.0.1" \

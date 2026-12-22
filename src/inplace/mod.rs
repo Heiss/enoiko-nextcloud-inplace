@@ -6,10 +6,17 @@
 //! `inplace/docs/progress/seams.md`.
 
 pub mod capabilities;
+#[cfg(all(test, feature = "integration_tests"))]
+mod chunk_order_tests;
 pub mod dav;
 pub mod files;
+pub mod ical;
+pub mod import;
 pub mod legacy_webdav;
+pub mod links;
+pub mod nc_etags;
 pub mod nc_profile;
+pub mod nc_tokens;
 pub mod nc_uid;
 pub mod notes;
 pub mod ocs_user;
@@ -23,7 +30,7 @@ pub mod trash;
 use std::sync::Arc;
 
 /// Every route the layer adds beside upstream's Nextcloud surface (DAV
-/// front, Notes API, OCS share API) (one seam
+/// front, Notes API, OCS share API, old link addresses) (one seam
 /// in `interfaces/nextcloud/routes.rs`).
 pub fn routes(
     state: Arc<crate::common::di::AppState>,
@@ -32,6 +39,7 @@ pub fn routes(
         .merge(dav::routes(state.clone()))
         .merge(notes::routes(state.clone()))
         .merge(shares::routes(state))
+        .merge(links::routes())
 }
 
 /// Policy declarations for those routes (one seam in

@@ -524,7 +524,8 @@ pub(crate) async fn nc_resolve_or_fallback(
             .resolve_path_in_drive(internal_path, drive_id)
             .await
     {
-        return Some(r);
+        // inplace seam: Nextcloud's ETag while the file is unchanged.
+        return Some(crate::inplace::nc_etags::keep_resolved(state, r).await);
     }
     let folder_service = &state.applications.folder_service;
     if let Ok(folder) = folder_service
@@ -535,6 +536,8 @@ pub(crate) async fn nc_resolve_or_fallback(
     }
     let file_service = &state.applications.file_retrieval_service;
     if let Ok(file) = file_service.get_file_by_path(internal_path, drive_id).await {
+        // inplace seam: as above.
+        let file = crate::inplace::nc_etags::keep_one(state, file).await;
         return Some(ResolvedResource::File(file));
     }
     None
@@ -944,6 +947,11 @@ async fn handle_put(
         .get_file_by_path(&internal_path, chroot.drive_id)
         .await
         .ok();
+    // inplace seam: Nextcloud's ETag while the file is unchanged.
+    let existing = match existing {
+        Some(f) => Some(crate::inplace::nc_etags::keep_one(&state, f).await),
+        None => None,
+    };
     let current_etag = existing.as_ref().map(|f| f.etag.as_str());
 
     if let Some(value) = req
@@ -1198,6 +1206,9 @@ async fn handle_patch(
             )));
         }
     };
+
+    // inplace seam: Nextcloud's ETag while the file is unchanged.
+    let file = crate::inplace::nc_etags::keep_one(&state, file).await;
 
     // `get_file_by_path` performs no authorization check (see its own
     // doc comment) — mirrors the plain WebDAV surface's explicit
@@ -1704,6 +1715,8 @@ async fn handle_move(
             .get_file_by_path(&dest_internal, chroot.drive_id)
             .await
         {
+            // inplace seam: Nextcloud's ETag while the file is unchanged.
+            let moved = crate::inplace::nc_etags::keep_one(&state, moved).await;
             // Route through `FileDto::etag` so the MOVE response
             // matches what a subsequent PROPFIND on the destination
             // will return — `moved.id` (UUID) would differ from the
@@ -1988,6 +2001,8 @@ fn build_nc_streaming_propfind(
                     break;
                 }
                 let batch_len = batch.len();
+                // inplace seam: Nextcloud's ETags while files are unchanged.
+                let batch = crate::inplace::nc_etags::keep(&state, batch).await;
 
                 // Per-page enrichment: favorites + oc:fileids + dead props +
                 // content metadata — four independent reads over the same id

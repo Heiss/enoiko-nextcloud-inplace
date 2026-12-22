@@ -1,0 +1,410 @@
+#!/usr/bin/env python3
+"""Import the seeded Nextcloud account by account and compare what clients
+read from Enoiko with what they read from Nextcloud (`seed.py --out`).
+
+Runs every check and reports all failures; exit 1 if there is one.
+Standard library only.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import shlex
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+from email.utils import parsedate_to_datetime
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from client import Client, q  # noqa: E402
+
+CLI = os.environ["NC_IMPORT_CLI"]
+SOURCE = Path(os.environ["NC_IMPORT_SOURCE"])
+FAILED: list[str] = []
+
+
+def check(ok: bool, what: str, detail: str = ""):
+    if not ok:
+        FAILED.append(what)
+        print(f"  FAIL {what}" + (f"\n       {detail[:600]}" if detail else ""))
+
+
+def same(got, want, what: str):
+    check(got == want, what, f"got  {got!r}\n       want {want!r}")
+
+
+def cli(*args: str, env: dict | None = None) -> tuple[int, str]:
+    r = subprocess.run([CLI, "nextcloud", *args], capture_output=True, text=True,
+                       env={**os.environ, "RUST_LOG": "error", **(env or {})})
+    return r.returncode, r.stdout + r.stderr
+
+
+FROM = ["--config", str(SOURCE / "config/config.php"), "--data-dir", str(SOURCE / "data")]
+
+
+def imports(*args: str) -> tuple[int, str]:
+    code, out = cli("import", *FROM, *args)
+    print("    " + out.strip().replace("\n", "\n    "))
+    return code, out
+
+
+def take_away(uid: str, fileid: str):
+    """Remove the content of an account's archive.zip; returns the way back."""
+    bucket = os.environ.get("OBJECTSTORE_S3_BUCKET")
+    if not bucket:
+        file, away = SOURCE / f"data/{uid}/files/archive.zip", SOURCE / "data/taken.away"
+        file.rename(away)
+        return lambda: away.rename(file)
+    e = {k: os.environ[f"OBJECTSTORE_S3_{k}"] for k in ("HOST", "PORT", "KEY", "SECRET", "REGION")}
+    kept = SOURCE / "taken.away"
+
+    def curl(*args: str):
+        subprocess.run(["curl", "-sSf", "--aws-sigv4", f"aws:amz:{e['REGION']}:s3", "--user",
+                        f"{e['KEY']}:{e['SECRET']}", *args,
+                        f"http://{e['HOST']}:{e['PORT']}/{bucket}/urn%3Aoid%3A{fileid}"], check=True)
+
+    curl("-o", str(kept))
+    curl("-X", "DELETE")
+    return lambda: curl("-T", str(kept))
+
+
+class Server:
+    """The Enoiko under test. Imports run while it is up, as in real life."""
+
+    def __init__(self, base: str, config: str):
+        self.base, self.config, self.process = base, config, None
+
+    def start(self):
+        with open(os.environ["NC_IMPORT_SERVER_LOG"], "ab") as log:
+            self.process = subprocess.Popen([CLI, "--config", self.config], stdout=log, stderr=log,
+                                            start_new_session=True)
+        for _ in range(180):
+            if self.process.poll() is not None:
+                raise SystemExit("enoiko exited during startup")
+            try:
+                urllib.request.urlopen(f"{self.base}/ready", timeout=5).close()
+                return
+            except OSError:
+                time.sleep(0.5)
+        raise SystemExit("enoiko not ready within 90s")
+
+    def stop(self):
+        self.process.terminate()
+        self.process.wait(30)
+
+
+def sql(stmt: str) -> str:
+    r = subprocess.run([*shlex.split(os.environ["NC_IMPORT_PSQL"]), "-v", "ON_ERROR_STOP=1", "-qtA"],
+                       input=stmt, capture_output=True, text=True)
+    if r.returncode:
+        raise SystemExit(f"psql: {r.stderr}")
+    return r.stdout.strip()
+
+
+def login(base: str, user: str, password: str) -> int:
+    req = urllib.request.Request(f"{base}/api/auth/login", method="POST",
+                                 data=json.dumps({"username": user, "password": password}).encode(),
+                                 headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=60) as r:
+            return r.status
+    except urllib.error.HTTPError as e:
+        return e.code
+
+
+def lines(ics: str) -> list[str]:
+    """Property lines, unfolded, without what a server may add itself."""
+    text = re.sub(r"\r?\n[ \t]", "", ics)
+    return sorted(ln for ln in text.splitlines() if ln and not ln.startswith(("DTSTAMP", "REV:", "PRODID:")))
+
+
+def by_uid(objects: dict[str, str]) -> dict[str, str]:
+    return {f"{name.split('/')[0]}: {re.search(r'^UID:(.*?)\r?$', body, re.M).group(1)}": body
+            for name, body in objects.items()}
+
+
+def compare(base: str, uid: str, want: dict):
+    """One imported account, seen through the client it already had."""
+    print(f"  comparing {uid}")
+    c = Client(base, uid, want["app_passwords"][0])
+    status, body = c.request("GET", "/ocs/v2.php/cloud/user?format=json")
+    same(status, 200, f"{uid}: the old app password still signs in")
+    if status != 200:
+        return
+    data = json.loads(body)["ocs"]["data"]
+    same(data["id"], uid, f"{uid}: uid keeps its spelling")
+    same(data.get("display-name"), want["display_name"], f"{uid}: display name")
+    for i, token in enumerate(want["app_passwords"][1:]):
+        s, _ = Client(base, uid, token).request("GET", "/ocs/v2.php/cloud/user?format=json")
+        same(s, 200, f"{uid}: app password {i + 2} signs in")
+    s, _ = Client(base, uid, "x" * 72).request("GET", "/ocs/v2.php/cloud/user?format=json")
+    same(s, 401, f"{uid}: a wrong app password is refused")
+    if want["password"]:
+        same(login(base, uid, want["password"]), 200, f"{uid}: the login password still works")
+        check(login(base, uid, "Wrong" + want["password"]) in (401, 403), f"{uid}: a wrong password is refused")
+
+    # ── files: the same tree, ids, dates, sizes ──────────────────────────
+    got = c.tree()
+    same(sorted(got), sorted(want["tree"]), f"{uid}: same paths")
+    for path, w in want["tree"].items():
+        g = got.get(path)
+        if g is None:
+            continue
+        g, w = ({**x, "mtime": parsedate_to_datetime(x["mtime"]).timestamp()} for x in (g, w))
+        keys = ["dir", "fileid", "id", "favorite"] + ([] if w["dir"] else ["mtime", "size", "etag"])
+        for k in keys:
+            same(g[k], w[k], f"{uid}: {path or '(root)'}: {k}")
+        # Folder dates move when Enoiko touches the folder; the import alone
+        # must not have changed them. The root's is the account's activity.
+        if w["dir"] and path:
+            same(g["mtime"], w["mtime"], f"{uid}: {path}: folder mtime")
+    for path, digest in want["sha256"].items():
+        s, content = c.request("GET", f"{c.files}/{q(path)}")
+        same((s, hashlib.sha256(content).hexdigest()), (200, digest), f"{uid}: {path}: content")
+    # A client that asks with the ETag it remembers is not sent the file again.
+    etag = want["tree"]["archive.zip"]["etag"] if "archive.zip" in want["tree"] else None
+    if etag:
+        s, _ = c.request("GET", f"{c.files}/archive.zip", headers={"If-None-Match": etag})
+        same(s, 304, f"{uid}: the old ETag still counts")
+    same(c.versions(got), want["versions"], f"{uid}: old versions, their labels and content")
+    same(c.trash(), want["trash"], f"{uid}: trash")
+    # A second tag of one name gets a number in Enoiko, where names are unique.
+    numbered = {p: sorted([t[0] + (" (2)" if t[0] == "Wichtig 📌" and t[2] == "false" else ""), *t[1:]]
+                          for t in tags) for p, tags in want.get("tags", {}).items()}
+    same(c.tags(got), numbered, f"{uid}: tags")
+    if numbered:
+        plan = want["tree"]["Documents/plan.md"]["fileid"]
+        same(sql("SELECT t.name, t.user_visible FROM inplace.nc_systemtag_objects a"
+                 " JOIN inplace.nc_systemtags t ON t.id = a.tag_id"
+                 " JOIN storage.nextcloud_object_ids o ON o.object_id = a.file_id"
+                 f" WHERE o.id = {plan} AND NOT t.user_visible"), "Hidden|f", f"{uid}: the hidden tag stays hidden")
+
+    # ── calendars and contacts ───────────────────────────────────────────
+    cals = f"/remote.php/dav/calendars/{q(uid)}"
+    books = f"/remote.php/dav/addressbooks/users/{q(uid)}"
+    if want["calendars"]:  # else never signed in; Enoiko makes the defaults, as Nextcloud would
+        same(c.collections(cals, "calendar"), want["calendars"], f"{uid}: calendars")
+        same(c.collections(books, "addressbook"), want["addressbooks"], f"{uid}: address books")
+    for home, colls, objects in ((cals, want["calendars"], want["objects"]),
+                                 (books, want["addressbooks"], want["cards"])):
+        # Keyed by UID: Enoiko names every object after it.
+        # Nextcloud's generated collections are not imported, and are empty in
+        # Enoiko: birthdays, and the system address book.
+        got, wanted = ({k: v for k, v in by_uid(x).items()
+                        if not k.startswith(("contact_birthdays:", "z-"))}
+                       for x in (c.objects(home, colls), objects))
+        same(sorted(got), sorted(wanted), f"{uid}: objects in {home}")
+        for key in got.keys() & wanted.keys():
+            same(lines(got[key]), lines(wanted[key]), f"{uid}: {key}")
+
+
+def fetch(url: str, method="GET", body=None, headers=None) -> tuple[int, bytes, str]:
+    """Without an account; follows redirects and says where they led."""
+    req = urllib.request.Request(url, method=method, data=json.dumps(body).encode() if body else None,
+                                 headers={"Content-Type": "application/json", **(headers or {})})
+    try:
+        with urllib.request.urlopen(req, timeout=60) as r:
+            return r.status, r.read(), r.url
+    except urllib.error.HTTPError as e:
+        return e.code, e.read(), e.url
+
+
+GRANTS = """SELECT COALESCE(u.username, g.name) || ' ' || r.resource_type || ' ' ||
+  COALESCE(o.id::text, c.uri, b.uri) || ' ' || r.role || ' by ' || w.username
+  FROM storage.role_grants r JOIN auth.users w ON w.id = r.granted_by
+  LEFT JOIN auth.users u ON r.subject_type = 'user' AND u.id = r.subject_id
+  LEFT JOIN auth.subject_groups g ON r.subject_type = 'group' AND g.id = r.subject_id
+  LEFT JOIN storage.nextcloud_object_ids o ON o.object_id = r.resource_id
+  LEFT JOIN inplace.nc_calendars c ON c.calendar_id = r.resource_id
+  LEFT JOIN inplace.nc_address_books b ON b.address_book_id = r.resource_id
+  WHERE r.subject_type <> 'token' AND r.role <> 'owner' ORDER BY 1"""
+
+
+def shares(base: str, want: dict):
+    """The last step, once every account is there."""
+    users, made = want["users"], want["shares"]
+    ids = {s["path"]: s["fileid"] for s in made if s["by"] == "Alice"}
+    code, out = cli("shares", *FROM)
+    same(code, 0, "shares")
+    check("waiting" not in out, "nothing waits any more", out)
+    for note in ("only take uploads", "looking but not downloading", "let recipients delete"):
+        check(note in out, f"the report says: {note}", out)
+    same(sql(GRANTS).splitlines(), sorted([
+        f"bob folder {ids['/Documents']} viewer by alice",
+        f"bob folder {ids['/Empty folder']} editor by alice",
+        f"carol.smith folder {ids['/Empty folder']} viewer by bob",
+        f"family folder {ids['/Photos']} editor by alice",
+        "bob calendar work editor by alice",
+        "family address_book contacts viewer by alice",
+    ]), "who may do what")
+    same(sql("SELECT g.name, g.description, string_agg(u.username, ',' ORDER BY u.username)"
+             " FROM auth.subject_groups g JOIN auth.subject_group_members m ON m.group_id = g.id"
+             " JOIN auth.users u ON u.id = m.member_user_id GROUP BY 1, 2 ORDER BY 1"),
+         "Buero-2.-OG|Büro 2. OG|alice,bob\nfamily||bob,carol.smith", "groups and their members")
+    same(sql("SELECT u.username, o.id, t.target FROM inplace.nc_share_targets t"
+             " JOIN auth.users u ON u.id = t.recipient_id"
+             " JOIN storage.nextcloud_object_ids o ON o.object_id = t.resource_id ORDER BY 1, 2").splitlines(),
+         sorted([f"bob|{ids['/Documents']}|/Documents (2)", f"bob|{ids['/Photos']}|/Photos (2)",
+          f"bob|{ids['/Empty folder']}|/Empty folder (2)", f"carol.smith|{ids['/Photos']}|",
+          f"carol.smith|{ids['/Empty folder']}|/Empty folder (2)"], key=lambda x: (x.split("|")[0], int(x.split("|")[1]))),
+         "where recipients had what was shared with them")
+
+    print("  recipients reach what was shared with them, and nothing else")
+    folder = {p: sql(f"SELECT object_id FROM storage.nextcloud_object_ids WHERE id = {i}")
+              for p, i in ids.items()}
+    for uid, path, status in (("bob", "/Documents", 200), ("bob", "/Photos", 200), ("bob", "/a", 404),
+                              ("Carol.Smith", "/Photos", 200), ("Carol.Smith", "/Documents", 404)):
+        _, body, _ = fetch(f"{base}/api/auth/login", "POST",
+                           {"username": uid, "password": users[uid]["password"]})
+        # A running server remembers who is in which group for 30 seconds.
+        for _ in range(35):
+            s, _, _ = fetch(f"{base}/api/folders/{folder[path]}/resources",
+                            headers={"Authorization": f"Bearer {json.loads(body)['access_token']}"})
+            if s == status:
+                break
+            time.sleep(1)
+        same(s, status, f"{uid} opens Alice's {path}")
+
+    print("  links keep their address, password, expiry date and limit")
+    for s in (s for s in made if s["type"] == 3):
+        api, opens = f"{base}/api/s/{s['token']}", {"/Music": 401, "/dup": 404}.get(s["path"], 200)
+        same(fetch(api)[0], opens, f"link to {s['path']}")
+        if s["password"]:
+            same(fetch(f"{api}/verify", "POST", {"password": "Wrong-1!"})[0], 401, "wrong link password")
+            same(fetch(f"{api}/verify", "POST", {"password": s["password"]})[0], 200, "link password")
+        for old in (f"/index.php/s/{s['token']}", f"/s/{s['token']}/download"):
+            same(fetch(base + old)[2], f"{base}/s/{s['token']}", f"{old} leads to the link's page")
+    same(sql("SELECT item_name, max_downloads, download_count, m.label, m.note, to_char(r.expires_at"
+             " AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS') FROM storage.shares s"
+             " JOIN inplace.nc_share_meta m ON m.share_id = s.id"
+             " JOIN storage.role_grants r ON r.subject_id = s.id ORDER BY 1"),
+         "Music|||For the band||2099-12-31 23:59:59".replace("|||", "||0|")
+         + "\narchive.zip||0|||\nplan.md|3|1||Please read|", "links in detail")
+
+    print("  a second run changes nothing, also not what was changed in Enoiko")
+    sql(f"DELETE FROM storage.role_grants WHERE resource_id = '{folder['/Documents']}'")
+    before = sql(GRANTS)
+    code, out = cli("shares", *FROM)
+    same((code, sql(GRANTS)), (0, before), "second run")
+    check("0 shares, 0 public links" in out, "second run imports nothing", out)
+
+
+def scenario(server: Server, want: dict):
+    base, users = server.base, want["users"]
+
+    print("check: lists every account, names the one that cannot come over")
+    code, out = cli("check", *FROM)
+    same(code, 1, "check exits 1 when an account cannot be imported")
+    check("eve space" in out and "CANNOT" in out, "check names the refused account", out)
+    code, _ = cli("import", *FROM, "--user", "Alice", "--dry-run")
+    same((code, sql("SELECT COUNT(*) FROM auth.users WHERE username = 'alice'")), (0, "0"),
+         "a dry run writes nothing")
+
+    print("a wrong instance id is refused before anything is written")
+    code, out = cli("import", *FROM, "--user", "Alice", env={"OXICLOUD_NEXTCLOUD_INSTANCE_ID": "other"})
+    same((code, sql("SELECT COUNT(*) FROM auth.users WHERE username = 'alice'")), (2, "0"),
+         "instance id mismatch")
+
+    print("Alice alone, everyone else stays on Nextcloud")
+    code, _ = imports("--user", "Alice")
+    same(code, 0, "import of Alice")
+    compare(base, "Alice", users["Alice"])
+    same(sql("SELECT COUNT(*) FROM auth.users WHERE username IN ('bob','carol.smith','dave','frank')"),
+         "0", "nobody else was imported")
+    s, _ = Client(base, "bob", users["bob"]["app_passwords"][0]).request("GET", "/ocs/v2.php/cloud/user")
+    same(s, 401, "bob cannot sign in yet")
+
+    print("shares wait for the accounts they are for")
+    code, out = cli("shares", *FROM)
+    same(code, 0, "shares with only Alice")
+    check("3 public links" in out and "waiting" in out and "bob" in out, "links come, bob's shares wait", out)
+
+    print("a second import is refused; --replace starts over from stored content")
+    c = Client(base, "Alice", users["Alice"]["app_passwords"][0])
+    c.put_file("only in Enoiko.txt", b"new\n", 1_700_000_000)
+    new_id = c.tree()["only in Enoiko.txt"]["fileid"]
+    # Changed under the old ETag, as a client's upload does; then it has a new one.
+    old = users["Alice"]["tree"][".hidden"]["etag"]
+    for body, status in ((b"changed\n", 204), (b"again\n", 412)):
+        s, _ = c.request("PUT", f"{c.files}/.hidden", body=body, headers={"If-Match": old})
+        same(s, status, "an upload over the old ETag")
+    check(c.tree()[".hidden"]["etag"] != old, "a changed file has another ETag")
+    highest = max(int(v["fileid"]) for u in users.values() for v in u["tree"].values())
+    check(int(new_id) > highest + 1000, "ids of new files stay clear of Nextcloud's", new_id)
+    code, out = imports("--user", "Alice")
+    same(code, 1, "second import without --replace")
+    check("only in Enoiko.txt" in c.tree(), "a refused import changes nothing")
+    code, out = imports("--user", "Alice", "--replace")
+    same(code, 0, "import --replace")
+    m = re.search(r"(\d+) files in .*?(\d+) already stored\), (\d+) old versions", out)
+    check(bool(m) and int(m[1]) + int(m[3]) == int(m[2]), "no content is read twice", out)
+    server.stop()  # it still knows the deleted account (playbook)
+    server.start()
+
+    print("an account with missing content stays switched off until it is complete")
+    bring_back = take_away("bob", users["bob"]["tree"]["archive.zip"]["fileid"])
+    try:
+        code, out = imports("--user", "bob")
+        same(code, 1, "import with a missing file fails")
+        check("files/archive.zip: cannot read its content" in out, "the missing file is named", out)
+        same(sql("SELECT active FROM auth.users WHERE username = 'bob'"), "f", "bob is switched off")
+    finally:
+        bring_back()
+
+    print("the rest")
+    code, out = imports("--all")
+    same(code, 1, "--all reports the account that cannot come over")
+    for uid, w in users.items():
+        if not w.get("disabled"):
+            compare(base, uid, w)
+    same(sql("SELECT active FROM auth.users WHERE username = 'dave'"), "f", "dave stays disabled")
+    s, _ = Client(base, "dave", users["dave"]["app_passwords"][0]).request("GET", "/ocs/v2.php/cloud/user")
+    same(s, 401, "dave cannot sign in")
+    same(sql("SELECT federation_issuer || '|' || federation_subject || '|' || sso_pending"
+             " FROM auth.users WHERE username = 'frank'"),
+         f"{users['Frank']['issuer']}|{users['Frank']['sub']}|false", "Frank's SSO identity is linked")
+    same(sql("SELECT federation_subject IS NULL, sso_pending FROM auth.users WHERE username = 'gina'"),
+         "t|t", "Gina is matched at her first SSO sign-in")
+    same(sql("SELECT storage_quota_bytes FROM auth.users WHERE username = 'alice'"), str(5 << 30),
+         "Alice's quota")
+    # One reference too few and garbage collection deletes a live file's
+    # content; one too many and it is never freed.
+    same(sql("SELECT COUNT(*) FROM storage.chunk_manifests m WHERE ref_count <>"
+             " (SELECT COUNT(*) FROM storage.files f WHERE f.blob_hash = m.file_hash)"
+             " + (SELECT COUNT(*) FROM inplace.nc_file_versions v WHERE v.blob_hash = m.file_hash)"),
+         "0", "every stored content is referenced once per file and version")
+    same(sql("SELECT COUNT(*) FROM inplace.nc_file_versions v JOIN storage.files f ON f.id = v.file_id"
+             " JOIN storage.drives d ON d.id = f.drive_id JOIN auth.users u ON u.id = d.default_for_user"
+             " WHERE f.is_trashed AND u.username = 'alice'"), "1", "a deleted file keeps its versions")
+    print("shares, the last step")
+    shares(base, want)
+    code, out = cli("status")
+    check(all(f"{u}: imported" in out for u in users), "status lists every account", out)
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--base-url", required=True)
+    ap.add_argument("--server-config", required=True)
+    ap.add_argument("--expected", required=True)
+    a = ap.parse_args()
+    server = Server(a.base_url, a.server_config)
+    server.start()
+    try:
+        scenario(server, json.loads(Path(a.expected).read_text()))
+    finally:
+        if os.environ["NC_IMPORT_KEEP"] != "1":
+            server.stop()
+    print(f"{len(FAILED)} checks failed" if FAILED else "all checks passed")
+    return 1 if FAILED else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,601 @@
+//! One account: identity, credentials, and the order everything runs in.
+
+use std::collections::HashSet;
+
+use chrono::{DateTime, Utc};
+use sqlx::PgPool;
+use sqlx::types::Json;
+use uuid::Uuid;
+
+use super::report::Report;
+use super::source::{Arg, Source};
+use super::target::Target;
+use super::{files, pim};
+use crate::application::ports::auth_ports::AppPasswordStoragePort;
+use crate::application::ports::scope_ports::{CredentialKind, Scope, ScopeSet};
+use crate::domain::entities::app_password::{AppPassword, AppPasswordOrigin};
+use crate::domain::entities::user::{FederationKind, User, UserRole};
+use crate::domain::repositories::drive_repository::DriveRepository;
+use crate::infrastructure::repositories::pg::transaction_utils::retry_on_deadlock;
+
+/// An account as Nextcloud describes it.
+pub struct NcAccount {
+    pub uid: String,
+    pub display_name: Option<String>,
+    pub email: Option<String>,
+    pub enabled: bool,
+    pub admin: bool,
+    pub quota: i64,
+    password: Password,
+    sso: Option<Sso>,
+}
+
+enum Password {
+    Argon2(String),
+    /// Only a format Enoiko cannot check.
+    Unsupported,
+    None,
+}
+
+struct Sso {
+    /// `(issuer, subject)`, known once the account has signed in since
+    /// user_oidc records them.
+    identity: Option<(String, String)>,
+}
+
+/// Every account Nextcloud knows: local ones and those user_oidc created.
+pub async fn uids(src: &Source) -> Result<Vec<String>, String> {
+    let mut out: Vec<String> = src
+        .rows("SELECT uid FROM {users}", &[])
+        .await?
+        .iter()
+        .map(|r| r.text("uid"))
+        .collect();
+    if src.has_table("user_oidc").await? {
+        let known: HashSet<String> = out.iter().cloned().collect();
+        out.extend(
+            src.rows("SELECT user_id FROM {user_oidc}", &[])
+                .await?
+                .iter()
+                .map(|r| r.text("user_id"))
+                .filter(|u| !known.contains(u)),
+        );
+    }
+    out.sort_by_key(|u| u.to_lowercase());
+    Ok(out)
+}
+
+/// The part of one of Nextcloud's password hashes that verifies as it is:
+/// `<version>|<PHC string>`, when that is Argon2.
+pub fn argon2_phc(hash: &str) -> Option<&str> {
+    let (_, phc) = hash.split_once('|')?;
+    phc.starts_with("$argon2").then_some(phc)
+}
+
+pub async fn load(src: &Source, uid: &str) -> Result<NcAccount, String> {
+    let local = src
+        .rows(
+            "SELECT displayname, password FROM {users} WHERE uid = ?",
+            &[Arg::S(uid)],
+        )
+        .await?;
+    let mut sso = None;
+    let mut sso_name = None;
+    if src.has_table("user_oidc").await?
+        && let Some(row) = src
+            .rows(
+                "SELECT display_name FROM {user_oidc} WHERE user_id = ?",
+                &[Arg::S(uid)],
+            )
+            .await?
+            .first()
+    {
+        sso_name = row.opt("display_name");
+        let identity = src
+            .rows(
+                "SELECT iss, sub FROM {user_oidc_sessions} WHERE user_id = ? \
+                 ORDER BY created_at DESC, id DESC LIMIT 1",
+                &[Arg::S(uid)],
+            )
+            .await?
+            .first()
+            .and_then(|r| Some((r.opt("iss")?, r.opt("sub")?)));
+        sso = Some(Sso { identity });
+    }
+    if local.is_empty() && sso.is_none() {
+        return Err(format!("Nextcloud has no account '{uid}'"));
+    }
+    let hash = local.first().and_then(|r| r.opt("password"));
+    let password = match hash.as_deref() {
+        None => Password::None,
+        Some(h) => argon2_phc(h).map_or(Password::Unsupported, |p| Password::Argon2(p.to_owned())),
+    };
+    let quota = match src.preference(uid, "files", "quota").await? {
+        Some(q) if q != "default" => q,
+        _ => src
+            .app_config("files", "default_quota")
+            .await?
+            .unwrap_or_else(|| "none".into()),
+    };
+    let admin = !src
+        .rows(
+            "SELECT uid FROM {group_user} WHERE gid = 'admin' AND uid = ?",
+            &[Arg::S(uid)],
+        )
+        .await?
+        .is_empty();
+    Ok(NcAccount {
+        uid: uid.to_owned(),
+        display_name: local
+            .first()
+            .and_then(|r| r.opt("displayname"))
+            .or(sso_name),
+        email: src.preference(uid, "settings", "email").await?,
+        enabled: src.preference(uid, "core", "enabled").await?.as_deref() != Some("false"),
+        admin,
+        quota: parse_quota(&quota).ok_or_else(|| format!("cannot read the quota '{quota}'"))?,
+        password,
+        sso,
+    })
+}
+
+/// Why this account cannot come over, if it cannot.
+pub fn refusal(acc: &NcAccount) -> Option<String> {
+    match User::validate_username(&acc.uid) {
+        // The uid must be the username up to case (`nc_uid`), or no client
+        // could sign in with it.
+        Ok(name) if name.eq_ignore_ascii_case(&acc.uid) => None,
+        Ok(_) => Some("the uid has surrounding spaces".into()),
+        Err(e) => Some(format!("Enoiko cannot hold this uid: {e}")),
+    }
+}
+
+/// Import one account completely. `Ok` also when parts failed: they are in
+/// the report, and the account then stays switched off.
+pub async fn import(
+    src: &Source,
+    dst: &Target,
+    uid: &str,
+    replace: bool,
+) -> Result<Report, String> {
+    let acc = load(src, uid).await?;
+    if let Some(why) = refusal(&acc) {
+        return Err(why);
+    }
+    clear_way(dst, &acc, replace).await?;
+
+    let mut rep = Report::default();
+    let user = create_user(dst, &acc, &mut rep).await?;
+    let id = user.id();
+
+    let drive = dst
+        .drives
+        .create_personal_drive_atomic(id, None)
+        .await
+        .map_err(|e| format!("creating the drive: {e}"))?;
+    app_passwords(src, dst, &acc, id, &mut rep).await?;
+    files::import(src, dst, &acc.uid, id, &drive.drive, &mut rep).await?;
+    pim::import(src, dst, &acc.uid, id, &mut rep).await?;
+    left_behind(src, &acc, &mut rep).await?;
+
+    dst.usage
+        .update_user_storage_usage(id)
+        .await
+        .map_err(|e| format!("storage usage: {e}"))?;
+    finish(dst, &acc, id, &rep).await?;
+    Ok(rep)
+}
+
+/// Make room: remove what an interrupted run (or, with `--replace`, a
+/// finished one) left. Never touches an account the importer did not make.
+async fn clear_way(dst: &Target, acc: &NcAccount, replace: bool) -> Result<(), String> {
+    let pool = dst.pool.as_ref();
+    let db = |e: sqlx::Error| format!("Enoiko database: {e}");
+    let username = acc.uid.to_ascii_lowercase();
+    let existing: Option<Uuid> =
+        sqlx::query_scalar("SELECT id FROM auth.users WHERE username = $1")
+            .bind(&username)
+            .fetch_optional(pool)
+            .await
+            .map_err(db)?;
+    let Some(existing) = existing else {
+        return Ok(());
+    };
+    let earlier: Option<(Uuid, String)> =
+        sqlx::query_as("SELECT user_id, state FROM inplace.nc_imports WHERE nc_uid = $1")
+            .bind(&acc.uid)
+            .fetch_optional(pool)
+            .await
+            .map_err(db)?;
+    match earlier {
+        Some((id, state)) if id == existing => {
+            if state == "done" && !replace {
+                return Err(
+                    "already imported; --replace deletes the Enoiko account with everything \
+                     changed in it since, and imports it again"
+                        .into(),
+                );
+            }
+        }
+        _ => {
+            return Err(format!(
+                "Enoiko already has an account '{username}' that was not imported; \
+                 rename or delete it first"
+            ));
+        }
+    }
+    println!(
+        "  removing the earlier import (a running server answers this account's clients with \
+         errors for up to {} minutes; restart it to avoid that)",
+        crate::application::services::app_password_service::BASIC_AUTH_CACHE_TTL_SECS / 60
+    );
+    // The server may be working on the same folders.
+    retry_on_deadlock("nextcloud_import.remove", || remove(pool, existing))
+        .await
+        .map_err(db)?;
+    tracing::info!(target: "audit", event = "nextcloud_import.account_removed", user_id = %existing,
+        nc_uid = %acc.uid, "👮🏻‍♂️ imported account removed to be imported again");
+    Ok(())
+}
+
+async fn remove(pool: &PgPool, user: Uuid) -> Result<(), sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    // Not tied to the account by a foreign key; the ids are needed again.
+    sqlx::query(
+        "DELETE FROM storage.nextcloud_object_ids o USING storage.drives d
+          WHERE d.default_for_user = $1
+            AND (EXISTS (SELECT 1 FROM storage.files f WHERE f.id = o.object_id AND f.drive_id = d.id)
+              OR EXISTS (SELECT 1 FROM storage.folders f WHERE f.id = o.object_id AND f.drive_id = d.id))",
+    )
+    .bind(user)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query("DELETE FROM auth.users WHERE id = $1")
+        .bind(user)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await
+}
+
+async fn create_user(dst: &Target, acc: &NcAccount, rep: &mut Report) -> Result<User, String> {
+    let pool = dst.pool.as_ref();
+    let db = |e: sqlx::Error| format!("Enoiko database: {e}");
+    let username = acc.uid.to_ascii_lowercase();
+    let placeholder = format!("{username}@no-email.invalid");
+    let email = match &acc.email {
+        None => {
+            rep.note("no e-mail address in Nextcloud; Enoiko needs one and got a placeholder");
+            placeholder
+        }
+        Some(e) => {
+            let e = e.trim().to_lowercase();
+            let taken: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM auth.users WHERE LOWER(email) = $1)",
+            )
+            .bind(&e)
+            .fetch_one(pool)
+            .await
+            .map_err(db)?;
+            if taken {
+                rep.note("the e-mail address belongs to another Enoiko account; got a placeholder");
+                placeholder
+            } else {
+                e
+            }
+        }
+    };
+    let hash = match &acc.password {
+        Password::Argon2(h) => Some(h.clone()),
+        Password::None => None,
+        Password::Unsupported => {
+            rep.note(
+                "the password hash is too old to take over (the account has not signed in for \
+                 years); set a new password",
+            );
+            None
+        }
+    };
+    let identity = acc.sso.as_ref().and_then(|s| s.identity.clone());
+    let role = if acc.admin {
+        UserRole::Admin
+    } else {
+        UserRole::User
+    };
+    let (issuer, subject) = identity.clone().unzip();
+    let mut user = User::new(
+        email,
+        Some(username),
+        hash,
+        identity.is_some().then_some(FederationKind::Oidc),
+        issuer,
+        subject,
+        role,
+        acc.quota,
+        false,
+    )
+    .map_err(|e| format!("creating the account: {e}"))?;
+    // Switched on by `finish`: nobody signs in to half an account.
+    user.deactivate();
+
+    // Without a recorded identity the account waits for its first SSO
+    // sign-in and is matched by e-mail address, like one an administrator
+    // provisioned in advance.
+    let pending = acc.sso.is_some() && identity.is_none();
+    if pending && acc.admin {
+        rep.note("single sign-on has to be linked by hand: Enoiko never matches administrators by e-mail");
+    }
+    if dst.config.auth.require_verified_email {
+        rep.note(
+            "this server requires verified e-mail addresses and Nextcloud does not vouch for \
+             this one; the account must confirm it before it can sign in",
+        );
+    }
+
+    let user = if pending && !acc.admin {
+        dst.users.create_sso_pending_user(user).await
+    } else {
+        crate::domain::repositories::user_repository::UserRepository::create_user(
+            dst.users.as_ref(),
+            user,
+        )
+        .await
+    }
+    .map_err(|e| format!("creating the account: {e}"))?;
+
+    let mut tx = pool.begin().await.map_err(db)?;
+    sqlx::query(
+        "INSERT INTO inplace.nc_imports (nc_uid, user_id, state) VALUES ($1, $2, 'running')
+         ON CONFLICT (nc_uid) DO UPDATE SET user_id = EXCLUDED.user_id, state = 'running',
+             started_at = now(), finished_at = NULL, report = NULL",
+    )
+    .bind(&acc.uid)
+    .bind(user.id())
+    .execute(&mut *tx)
+    .await
+    .map_err(db)?;
+    sqlx::query("INSERT INTO inplace.nc_uids (user_id, nc_uid) VALUES ($1, $2)")
+        .bind(user.id())
+        .bind(&acc.uid)
+        .execute(&mut *tx)
+        .await
+        .map_err(db)?;
+    if let Some(name) = &acc.display_name {
+        sqlx::query("INSERT INTO inplace.nc_profiles (user_id, display_name) VALUES ($1, $2)")
+            .bind(user.id())
+            .bind(name)
+            .execute(&mut *tx)
+            .await
+            .map_err(db)?;
+    }
+    tx.commit().await.map_err(db)?;
+    Ok(user)
+}
+
+/// Clients stay signed in: see `crate::inplace::nc_tokens`.
+async fn app_passwords(
+    src: &Source,
+    dst: &Target,
+    acc: &NcAccount,
+    user_id: Uuid,
+    rep: &mut Report,
+) -> Result<(), String> {
+    let rows = src
+        .rows(
+            "SELECT login_name, name, token, int(type) AS type, int(expires) AS expires, \
+                    bool(password_invalid) AS invalid, scope \
+             FROM {authtoken} WHERE uid = ? AND type <> 0 AND version = 2",
+            &[Arg::S(&acc.uid)],
+        )
+        .await?;
+    let now = Utc::now();
+    for r in rows {
+        let label = r.opt("name").unwrap_or_else(|| "Nextcloud".into());
+        let label: String = label.chars().take(255).collect();
+        // type 1 is an app password; 2 is one marked for remote wipe.
+        if r.int("type") != 1 {
+            rep.note(format!(
+                "app password '{label}' was marked for remote wipe; not taken over"
+            ));
+            continue;
+        }
+        let expires = r
+            .opt_int("expires")
+            .and_then(|t| DateTime::from_timestamp(t, 0));
+        // Nextcloud rejects both, so taking them over would grant access.
+        if r.int("invalid") != 0 || expires.is_some_and(|e| e <= now) {
+            rep.note(format!(
+                "app password '{label}' is no longer valid in Nextcloud; not taken over"
+            ));
+            continue;
+        }
+        let scopes = CredentialKind::AppPassword.default_scopes();
+        let scopes = token_scopes(scopes, r.opt("scope").as_deref());
+        let (hash, prefix) = crate::inplace::nc_tokens::row_for_digest(&r.text("token"));
+        dst.app_passwords
+            .create(AppPassword::new(
+                user_id,
+                label,
+                hash,
+                prefix,
+                scopes.to_wire(),
+                expires,
+                AppPasswordOrigin::Nextcloud,
+            ))
+            .await
+            .map_err(|e| format!("app password: {e}"))?;
+        rep.app_passwords += 1;
+
+        let login = r.text("login_name").to_lowercase();
+        if !login.is_empty() && login != acc.uid.to_lowercase() {
+            sqlx::query(
+                "INSERT INTO inplace.nc_login_names (login_name, user_id) VALUES ($1, $2)
+                 ON CONFLICT (login_name) DO NOTHING",
+            )
+            .bind(&login)
+            .bind(user_id)
+            .execute(dst.pool.as_ref())
+            .await
+            .map_err(|e| format!("Enoiko database: {e}"))?;
+        }
+    }
+    Ok(())
+}
+
+/// Nextcloud's one per-token restriction: `{"filesystem":false}` ("no
+/// access to files"). An unreadable scope restricts, too.
+fn token_scopes(default: ScopeSet, scope: Option<&str>) -> ScopeSet {
+    let Some(raw) = scope else {
+        return default;
+    };
+    let files = match serde_json::from_str::<serde_json::Value>(raw) {
+        Ok(serde_json::Value::Null) => true,
+        Ok(v) => match v.get("filesystem") {
+            None => true,
+            Some(f) => f.as_bool().unwrap_or(false),
+        },
+        Err(_) => false,
+    };
+    if files {
+        default
+    } else {
+        default
+            .iter()
+            .filter(|(s, _)| *s != Scope::Files)
+            .fold(ScopeSet::empty(), |set, (s, a)| set.with(s, a))
+    }
+}
+
+/// Everything of the account that has no home in Enoiko yet.
+async fn left_behind(src: &Source, acc: &NcAccount, rep: &mut Report) -> Result<(), String> {
+    let principal = format!("principals/users/{}", acc.uid);
+    for (table, sql, arg, what) in [
+        (
+            "twofactor_totp_secrets",
+            "SELECT COUNT(*) AS n FROM {twofactor_totp_secrets} WHERE user_id = ?",
+            acc.uid.as_str(),
+            "two-factor (TOTP) registration not imported yet; the web login works without it",
+        ),
+        (
+            "calendarsubscriptions",
+            "SELECT COUNT(*) AS n FROM {calendarsubscriptions} WHERE principaluri = ?",
+            &principal,
+            "subscribed web calendars not imported yet",
+        ),
+        (
+            "files_reminders",
+            "SELECT COUNT(*) AS n FROM {files_reminders} WHERE user_id = ?",
+            acc.uid.as_str(),
+            "file reminders not imported yet",
+        ),
+        (
+            "photos_albums",
+            "SELECT COUNT(*) AS n FROM {photos_albums} WHERE \"user\" = ?",
+            acc.uid.as_str(),
+            "photo albums not imported yet",
+        ),
+    ] {
+        if src.has_table(table).await? {
+            let n = src
+                .rows(sql, &[Arg::S(arg)])
+                .await?
+                .first()
+                .map_or(0, |r| r.int("n"));
+            rep.left_behind(n, what);
+        }
+    }
+    let shares = src
+        .rows(
+            "SELECT COUNT(*) AS n FROM {share} WHERE uid_owner = ? OR uid_initiator = ?",
+            &[Arg::S(&acc.uid), Arg::S(&acc.uid)],
+        )
+        .await?
+        .first()
+        .map_or(0, |r| r.int("n"));
+    rep.left_behind(shares, "shares: they come over in the separate last step");
+    Ok(())
+}
+
+/// Record the result and, if nothing failed, switch the account on.
+async fn finish(dst: &Target, acc: &NcAccount, id: Uuid, rep: &Report) -> Result<(), String> {
+    let db = |e: sqlx::Error| format!("Enoiko database: {e}");
+    let clean = rep.problems.is_empty();
+    let mut tx = dst.pool.begin().await.map_err(db)?;
+    sqlx::query(
+        "UPDATE inplace.nc_imports SET state = $2, finished_at = now(), report = $3 WHERE nc_uid = $1",
+    )
+    .bind(&acc.uid)
+    .bind(if clean { "done" } else { "running" })
+    .bind(Json(rep))
+    .execute(&mut *tx)
+    .await
+    .map_err(db)?;
+    if clean && acc.enabled {
+        sqlx::query("UPDATE auth.users SET active = TRUE, updated_at = now() WHERE id = $1")
+            .bind(id)
+            .execute(&mut *tx)
+            .await
+            .map_err(db)?;
+    }
+    tx.commit().await.map_err(db)?;
+    tracing::info!(target: "audit", event = "nextcloud_import.account_imported", user_id = %id,
+        nc_uid = %acc.uid, active = clean && acc.enabled, problems = rep.problems.len(),
+        "👮🏻‍♂️ account imported from Nextcloud");
+    Ok(())
+}
+
+/// Nextcloud's `5 GB`, `1.5 TB`, `none`, or plain bytes → bytes, 0 =
+/// unlimited (Enoiko's convention). A quota of zero bytes becomes one byte:
+/// it must not turn into "unlimited".
+fn parse_quota(q: &str) -> Option<i64> {
+    let q = q.trim().to_ascii_lowercase();
+    if q == "none" || q == "default" || q.is_empty() {
+        return Some(0);
+    }
+    let split = q
+        .find(|c: char| !(c.is_ascii_digit() || c == '.'))
+        .unwrap_or(q.len());
+    let number: f64 = q[..split].parse().ok()?;
+    let power = match q[split..].trim() {
+        "" | "b" => 0,
+        "k" | "kb" => 1,
+        "m" | "mb" => 2,
+        "g" | "gb" => 3,
+        "t" | "tb" => 4,
+        "p" | "pb" => 5,
+        _ => return None,
+    };
+    let bytes = number * 1024f64.powi(power);
+    (bytes.is_finite() && bytes < i64::MAX as f64).then_some((bytes as i64).max(1))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn quotas() {
+        assert_eq!(parse_quota("5 GB"), Some(5 << 30));
+        assert_eq!(parse_quota("1.5 TB"), Some(3 << 39));
+        assert_eq!(parse_quota("1048576"), Some(1 << 20));
+        assert_eq!(parse_quota("none"), Some(0));
+        // "0 B" forbids uploads in Nextcloud; 0 would mean unlimited here.
+        assert_eq!(parse_quota("0 B"), Some(1));
+        assert_eq!(parse_quota("many"), None);
+    }
+
+    #[test]
+    fn a_token_without_file_access_does_not_gain_it() {
+        let all = CredentialKind::AppPassword.default_scopes();
+        let wire = |s: Option<&str>| token_scopes(all, s).to_wire();
+        assert_eq!(wire(None), all.to_wire());
+        assert_eq!(wire(Some("null")), all.to_wire());
+        assert_eq!(wire(Some("{\"filesystem\":true}")), all.to_wire());
+        for restricted in [
+            "{\"filesystem\":false}",
+            "{\"filesystem\":\"x\"}",
+            "garbage",
+        ] {
+            assert!(!wire(Some(restricted)).contains(":files"), "{restricted}");
+        }
+    }
+}

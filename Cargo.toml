@@ -184,7 +184,7 @@ uuid = { version = "1.23.3", features = ["v4", "v7", "serde"] }
 thiserror = "2.0.18"
 arc-swap = "1.9"
 
-sqlx = { version = "0.8.6", features = ["postgres", "runtime-tokio", "tls-rustls-ring-native-roots", "chrono", "uuid", "json", "migrate"] }
+sqlx = { version = "0.8.6", features = ["postgres", "mysql", "sqlite", "any", "runtime-tokio", "tls-rustls-ring-native-roots", "chrono", "uuid", "json", "migrate"] }
 jsonwebtoken = { version = "10.4.0", features = ["rust_crypto"] }
 argon2 = "0.5.3"
 rand_core = { version = "0.6", features = ["std", "getrandom"] }

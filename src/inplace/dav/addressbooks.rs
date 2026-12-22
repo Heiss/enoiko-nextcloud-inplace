@@ -8,8 +8,9 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use axum::{
+    body::Body,
     extract::{Request, State},
-    http::StatusCode,
+    http::{StatusCode, header},
     response::Response,
 };
 use uuid::Uuid;
@@ -134,7 +135,73 @@ pub async fn handle(State(state): State<Arc<AppState>>, req: Request) -> Respons
         return super::multistatus_response(xml::multistatus(&[resp]));
     }
     let rest = object.join("/");
-    delegate::forward(&state, Upstream::Card, req, id, &rest, &href).await
+    forward_with_stored_cards(&state, pool, req, id, &rest, &href).await
+}
+
+/// Largest REPORT request: a multiget naming every card of a big book.
+const MAX_REPORT: usize = 32 * 1024 * 1024;
+
+/// Forward to upstream and answer with the cards as they were written
+/// (`super::vcard`).
+async fn forward_with_stored_cards(
+    state: &Arc<AppState>,
+    pool: &sqlx::PgPool,
+    req: Request,
+    id: Uuid,
+    rest: &str,
+    href: &str,
+) -> Response {
+    use super::{vcal_header, vcard};
+    let get = req.method().as_str() == "GET" && !rest.is_empty();
+    let report = req.method().as_str() == "REPORT";
+    if !get && !report {
+        return delegate::forward(state, Upstream::Card, req, id, rest, href).await;
+    }
+    let (req, v4) = if get {
+        let accept = req.headers().get(header::ACCEPT);
+        let v4 = accept
+            .and_then(|a| a.to_str().ok())
+            .is_some_and(vcard::wants_v4);
+        (req, v4)
+    } else {
+        let (parts, body) = req.into_parts();
+        let Ok(bytes) = axum::body::to_bytes(body, MAX_REPORT).await else {
+            return super::status(StatusCode::PAYLOAD_TOO_LARGE);
+        };
+        let v4 = String::from_utf8_lossy(&bytes)
+            .split_once("address-data")
+            .and_then(|(_, rest)| rest.split_once('>'))
+            .is_some_and(|(attributes, _)| vcard::wants_v4(attributes));
+        (Request::from_parts(parts, Body::from(bytes)), v4)
+    };
+    let resp = delegate::forward(state, Upstream::Card, req, id, rest, href).await;
+    if !resp.status().is_success() {
+        return resp;
+    }
+    let (mut parts, body) = resp.into_parts();
+    let Ok(bytes) = axum::body::to_bytes(body, delegate::MAX_REWRITE_BODY).await else {
+        return super::status(StatusCode::INTERNAL_SERVER_ERROR);
+    };
+    let out = if get {
+        let uid = vcard::uid_of(rest).to_owned();
+        let cards = vcard::load(pool, id, std::slice::from_ref(&uid)).await;
+        cards.get(&uid).map(|c| vcard::render(c, v4))
+    } else {
+        let text = String::from_utf8_lossy(&bytes);
+        let uids: Vec<String> = vcal_header::names_in(&text, href)
+            .iter()
+            .map(|n| vcard::uid_of(n).to_owned())
+            .collect();
+        let cards = vcard::load(pool, id, &uids).await;
+        Some(vcard::restore_multistatus(&text, &cards, v4, |h| {
+            vcal_header::object_name(h, href)
+        }))
+    };
+    let Some(out) = out else {
+        return Response::from_parts(parts, Body::from(bytes));
+    };
+    parts.headers.remove(header::CONTENT_LENGTH);
+    Response::from_parts(parts, Body::from(out))
 }
 
 struct Books {

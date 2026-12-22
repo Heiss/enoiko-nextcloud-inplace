@@ -939,11 +939,16 @@ impl AppPasswordService {
         ip: Option<&str>,
         ua: Option<&str>,
     ) -> Result<CachedBasicAuthResult, DomainError> {
-        let user = self
-            .user_repo
-            .get_user_by_username(username)
-            .await
-            .map_err(|_| DomainError::unauthorized("Invalid username or app password"))?;
+        let mut found = self.user_repo.get_user_by_username(username).await;
+        // inplace seam: a login name Nextcloud accepted (src/inplace/nc_tokens.rs).
+        if found.is_err()
+            && let Some(name) =
+                crate::inplace::nc_tokens::login_alias(self.user_repo.pool(), username).await
+        {
+            found = self.user_repo.get_user_by_username(&name).await;
+        }
+        let user =
+            found.map_err(|_| DomainError::unauthorized("Invalid username or app password"))?;
 
         if !user.is_active() {
             return Err(DomainError::unauthorized(
@@ -951,7 +956,11 @@ impl AppPasswordService {
             ));
         }
 
-        let Some((verify_password, prefix)) = resolve_secret_form(password) else {
+        // inplace seam: an app password issued by Nextcloud, else upstream's forms.
+        let migrated =
+            crate::inplace::nc_tokens::resolve(self.user_repo.pool(), user.id(), password).await;
+        let Some((verify_password, prefix)) = migrated.or_else(|| resolve_secret_form(password))
+        else {
             return Err(DomainError::unauthorized(
                 "Invalid username or app password",
             ));
@@ -970,10 +979,12 @@ impl AppPasswordService {
         }
 
         for ap in &candidates {
-            if let Ok(true) = self
-                .hasher
-                .verify_password(&verify_password, &ap.password_hash)
-                .await
+            if crate::inplace::nc_tokens::matches(&ap.password_hash, &verify_password)
+                || self
+                    .hasher
+                    .verify_password(&verify_password, &ap.password_hash)
+                    .await
+                    .unwrap_or(false)
             {
                 // The credential is proven, so run the full account
                 // admission — the same rule every login door uses, so a
@@ -1094,7 +1105,11 @@ impl AppPasswordService {
         // matched no row, and the caller reported success having deleted
         // nothing — a user-created credential could not be logged out at
         // all. (#900 side finding.)
-        let Some((verify_password, prefix)) = resolve_secret_form(password) else {
+        // inplace seam: an app password issued by Nextcloud, else upstream's forms.
+        let migrated =
+            crate::inplace::nc_tokens::resolve(self.user_repo.pool(), user_id, password).await;
+        let Some((verify_password, prefix)) = migrated.or_else(|| resolve_secret_form(password))
+        else {
             return Ok(false);
         };
 
@@ -1106,10 +1121,12 @@ impl AppPasswordService {
         let candidates = self.repo.get_by_user_prefix_any(user_id, &prefix).await?;
 
         for ap in candidates {
-            if let Ok(true) = self
-                .hasher
-                .verify_password(&verify_password, &ap.password_hash)
-                .await
+            if crate::inplace::nc_tokens::matches(&ap.password_hash, &verify_password)
+                || self
+                    .hasher
+                    .verify_password(&verify_password, &ap.password_hash)
+                    .await
+                    .unwrap_or(false)
             {
                 // A DELETE, not a revoke: a client discarding its own
                 // credential on logout has nothing to reuse it for, since

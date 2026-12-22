@@ -1,0 +1,82 @@
+//! What one account's import did, for the operator and for `nc_imports`.
+
+use serde::Serialize;
+
+/// Lines printed per list; an account's stored report has all of them.
+pub(super) const SHOWN: usize = 20;
+
+#[derive(Default, Serialize)]
+pub struct Report {
+    pub folders: u64,
+    pub files: u64,
+    pub bytes: u64,
+    /// Files and versions whose content was already stored by an earlier run.
+    pub reused: u64,
+    pub versions: u64,
+    pub trashed: u64,
+    pub favorites: u64,
+    /// Tags on files and folders.
+    pub tagged: u64,
+    pub app_passwords: u64,
+    pub calendars: u64,
+    pub calendar_objects: u64,
+    pub address_books: u64,
+    pub contacts: u64,
+    /// Data that should have come over and did not. Any entry keeps the
+    /// account switched off.
+    pub problems: Vec<String>,
+    /// Data Enoiko has no place for yet, counted so nothing vanishes
+    /// unnoticed; and differences worth knowing.
+    pub notes: Vec<String>,
+}
+
+impl Report {
+    pub fn problem(&mut self, what: impl Into<String>) {
+        self.problems.push(what.into());
+    }
+    pub fn note(&mut self, what: impl Into<String>) {
+        self.notes.push(what.into());
+    }
+    /// "12 file versions: not imported yet", and nothing for zero.
+    pub fn left_behind(&mut self, n: i64, what: &str) {
+        if n > 0 {
+            self.note(format!("{n} {what}"));
+        }
+    }
+
+    pub fn print(&self) {
+        println!(
+            "  {} files in {} folders ({} MiB, {} already stored), {} old versions, {} in the trash, {} favourites, {} tags",
+            self.files,
+            self.folders,
+            self.bytes.div_ceil(1024 * 1024),
+            self.reused,
+            self.versions,
+            self.trashed,
+            self.favorites,
+            self.tagged
+        );
+        println!(
+            "  {} calendars with {} objects, {} address books with {} contacts, {} app passwords",
+            self.calendars,
+            self.calendar_objects,
+            self.address_books,
+            self.contacts,
+            self.app_passwords
+        );
+        list("note", &self.notes);
+        list("PROBLEM", &self.problems);
+    }
+}
+
+pub(super) fn list(label: &str, lines: &[String]) {
+    for l in lines.iter().take(SHOWN) {
+        println!("  {label}: {l}");
+    }
+    if lines.len() > SHOWN {
+        println!(
+            "  {label}: … and {} more (enoiko nextcloud status --user <uid>)",
+            lines.len() - SHOWN
+        );
+    }
+}

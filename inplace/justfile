@@ -4,6 +4,7 @@
 #
 #   just inplace nc-compat            Enoiko vs. recorded Nextcloud 35.0.4 answers
 #   just inplace nc-compat-record     re-record golden/ from the reference
+#   just inplace nc-import            import a prepared Nextcloud, compare accounts
 #   just inplace upstream-sync        merge Enoiko upstream (rerere)
 #   just inplace seams                list upstream files this layer touches
 #   just inplace image                build enoiko-nc-dropin (FROM scratch)
@@ -26,6 +27,11 @@ nc-reference-up:
 
 nc-reference-down:
     bash tests/nc-compat/nc-reference.sh down
+
+# Importer suite. --reseed builds the Nextcloud source from scratch.
+nc-import *ARGS:
+    cargo build --features dev --bin enoiko --manifest-path ../Cargo.toml
+    bash tests/nc-import/run.sh {{ARGS}}
 
 # One-time per clone: upstream remote + rerere.
 upstream-setup:

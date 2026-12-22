@@ -677,7 +677,7 @@ impl Listing {
             if let Ok((chroot, file)) = mount_chroot(state, &self.session, m).await {
                 let etag = match file {
                     None => chroot.etag,
-                    Some(_) => state
+                    Some(_) => match state
                         .applications
                         .file_retrieval_service
                         .get_file_with_perms(
@@ -685,8 +685,14 @@ impl Listing {
                             Subject::User(self.session.user.id),
                         )
                         .await
-                        .map(|f| f.etag)
-                        .unwrap_or_default(),
+                        .ok()
+                        .map(|f| crate::inplace::nc_etags::keep_one(state, f))
+                    {
+                        // An imported file keeps the ETag it had in
+                        // Nextcloud, here too, or recipients reload it.
+                        Some(f) => f.await.etag,
+                        None => String::new(),
+                    },
                 };
                 etags.push((m.subpath().to_owned(), etag));
             }
