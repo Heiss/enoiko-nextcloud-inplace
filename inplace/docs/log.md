@@ -1,6 +1,7 @@
 # Update Log
 
 ## 2026-12-22
+* **Decision** (draft): [OAuth2 clients](decisions/nc-oauth2.md). The reference's authorize, token and Bearer behaviour is measured, and every grant is proposed to be backed by an app password.
 * **Update**: [TOTP](decisions/nc-totp.md) step 2, the SPA. The login page asks for the code after `TotpRequired`, and the account page enrols and disables TOTP and shows the backup codes. Layer code of the SPA lives in `frontend/src/lib/inplace/`, which the seam check treats like `src/inplace/`.
 * **Update**: [TOTP](decisions/nc-totp.md) step 1, the server side. Schema step 11 adds `inplace.nc_totp` and its backup codes. Password and OPAQUE logins ask an enrolled account for its code, and magic links are refused for such an account. `/api/auth/totp` handles enrolment. Pinned by `test_totp.py`.
 * **Decision** (draft): [accounts that had TOTP keep a second factor](decisions/nc-totp.md), measured on the reference. Today the importer drops TOTP registrations, so moved accounts would silently lose their second factor.
