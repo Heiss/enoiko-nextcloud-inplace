@@ -3,6 +3,7 @@
 ## 2026-12-22
 * **Update**: `places/` lists photos by town ([decision](decisions/nc-photo-albums.md)), from a table of GeoNames built into the binary. Measured on the reference with the same table and pinned by `test_photo_places.py`.
 * **Update**: `PUT` into a [photo album](decisions/nc-photo-albums.md) stores the file in the folder `Photos` and adds it, measured on the reference and pinned by `test_photo_albums.py`. An own album now also tells where its photos are in Files.
+* **Update**: `enoiko nextcloud shares` brings whom [photo albums](decisions/nc-photo-albums.md) are shared with and who added which photo (schema step 107).
 * **Update**: Enoiko's photo page has a tab "Albums" (`/api/photos/albums`): create, fill, rename, share and leave [photo albums](decisions/nc-photo-albums.md).
 * **Update**: [photo albums](decisions/nc-photo-albums.md) can be shared with accounts, groups and by public link (`nc:collaborators`, `sharedalbums/`, schema step 202), measured on the reference and pinned by `test_photo_albums.py`. Only a file one may share goes into an album, and the policies of a drive hold in albums.
 * **Update**: The photo catalogue's default models fit a small machine and understand search sentences in German and some fifty other languages: 242 MB instead of 646 MB ([decision](decisions/photo-ml-in-rust.md), "Small machines").
