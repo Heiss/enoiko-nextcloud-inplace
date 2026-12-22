@@ -467,8 +467,8 @@ fn sharees_response(users: Vec<serde_json::Value>) -> Json<serde_json::Value> {
 ///
 /// Returns the list of available Unified Search providers.
 /// We only expose the "files" provider.
-pub async fn handle_search_providers() -> Response {
-    Json(json!({
+pub async fn handle_search_providers(State(state): State<Arc<AppState>>) -> Response {
+    let mut providers = json!({
         "ocs": {
             "meta": { "status": "ok", "statuscode": 200, "message": "OK" },
             "data": [
@@ -483,8 +483,9 @@ pub async fn handle_search_providers() -> Response {
                 }
             ]
         }
-    }))
-    .into_response()
+    });
+    crate::inplace::photos::nextcloud::add_provider(&state, &mut providers);
+    Json(providers).into_response()
 }
 
 /// GET /ocs/v2.php/search/providers/{provider_id}/search?term=…&limit=…&cursor=…
@@ -497,6 +498,15 @@ pub async fn handle_search(
     axum::extract::Query(params): axum::extract::Query<UnifiedSearchParams>,
     user: AuthUser,
 ) -> Response {
+    if provider_id == crate::inplace::photos::nextcloud::PROVIDER {
+        return crate::inplace::photos::nextcloud::respond(
+            &state,
+            user.id,
+            params.term.as_deref(),
+            params.limit,
+        )
+        .await;
+    }
     // Only the "files" provider is supported
     if provider_id != "files" {
         return empty_search_response().into_response();

@@ -1,6 +1,7 @@
 # Update Log
 
 ## 2026-12-22
+* **Update**: Photo catalogue implemented ([decision](decisions/photo-ml-in-rust.md), [playbook](playbooks/photo-catalogue.md)): `src/inplace/photos/` queues every photo in Files, finds faces, sets system tags and answers a `photos` provider in unified search; models run in the binary (`tract`) or in `enoiko photos worker`. Layer schema step 200. The roadmap no longer has an Immich import.
 * **Update**: The importer brings system tags (`src/inplace/import/tags.rs`).
 * **Update**: The importer reads files from S3 primary storage (`src/inplace/import/store.rs`), tested against a Nextcloud 35.0.4 on an S3 server (`NC_IMPORT_STORAGE=s3`).
 * **Creation**: Decision [Unchanged files keep the ETag they had in Nextcloud](decisions/nc-etags-kept.md): a desktop client switched to an imported account downloads nothing again.
