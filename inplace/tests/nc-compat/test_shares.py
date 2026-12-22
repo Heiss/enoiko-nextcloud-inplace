@@ -54,9 +54,9 @@ def test_public_link_round_trip(target):
         assert share["label"] == "Team" and share["expiration"] == "2030-01-31 00:00:00"
         assert share["password"] is None and share["url"].endswith(share["token"])
 
-        # Other share types are refused, not pretended.
+        # Group shares are refused, not pretended.
         r = s.post(f"{base}{V2}", params={"format": "json"},
-                   data={"path": "/pin-share/a.txt", "shareType": 0, "shareWith": "bob"})
+                   data={"path": "/pin-share/a.txt", "shareType": 1, "shareWith": "admin"})
         assert r.status_code == 400
 
         # path filter, and subfiles of the folder.
@@ -88,3 +88,51 @@ def test_public_link_round_trip(target):
         assert r.json()["ocs"]["data"] == []
     finally:
         s.request("DELETE", f"{files}/pin-share")
+
+
+def test_user_share_round_trip(target):
+    """A user share is a role grant: created, listed, narrowed, revoked."""
+    base, s = _session(target)
+    bob = target["users"]["bob"]["login"]
+    files = f"{base}/remote.php/dav/files/{UID}"
+    s.request("DELETE", f"{files}/pin-ushare")
+    assert s.request("MKCOL", f"{files}/pin-ushare").status_code == 201
+    try:
+        r = s.post(f"{base}{V2}", params={"format": "json"},
+                   data={"path": "/pin-ushare", "shareType": 0, "shareWith": bob, "permissions": 31})
+        if r.status_code == 403:
+            pytest.skip("app passwords lack sharing:rw (decision pending)")
+        assert r.status_code == 200, r.text
+        share = r.json()["ocs"]["data"]
+        sid = share["id"]
+        assert (share["share_type"], share["share_with"], share["item_type"]) == (0, bob, "folder")
+        # Editor: read, update, create, but no delete or reshare upstream.
+        assert share["permissions"] & 1 and share["permissions"] & 2
+
+        r = s.get(f"{base}{V2}", params={"format": "json", "path": "/pin-ushare"})
+        assert [d["id"] for d in r.json()["ocs"]["data"]] == [sid]
+
+        # Narrowed to read-only.
+        r = s.put(f"{base}{V2}/{sid}", params={"format": "json"}, data={"permissions": 1})
+        assert r.status_code == 200, r.text
+        sid = r.json()["ocs"]["data"]["id"]
+        one = s.get(f"{base}{V2}/{sid}", params={"format": "json"}).json()["ocs"]["data"][0]
+        assert one["permissions"] == 1
+
+        # Nobody else can read or revoke it.
+        other = requests.Session()
+        other.auth = (target["users"]["bob"]["login"], target["users"]["bob"]["app_password"])
+        other.headers.update({"OCS-APIRequest": "true", "Accept": "application/json"})
+        assert other.get(f"{base}{V2}/{sid}", params={"format": "json"}).status_code == 404
+        assert other.delete(f"{base}{V2}/{sid}", params={"format": "json"}).status_code in (403, 404)
+
+        # Unknown recipients are not found, as Nextcloud answers.
+        r = s.post(f"{base}{V2}", params={"format": "json"},
+                   data={"path": "/pin-ushare", "shareType": 0, "shareWith": "nobody-here"})
+        assert r.status_code == 404
+
+        assert s.delete(f"{base}{V2}/{sid}", params={"format": "json"}).status_code == 200
+        r = s.get(f"{base}{V2}", params={"format": "json", "path": "/pin-ushare"})
+        assert r.json()["ocs"]["data"] == []
+    finally:
+        s.request("DELETE", f"{files}/pin-ushare")

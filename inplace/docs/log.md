@@ -1,6 +1,7 @@
 # Update Log
 
 ## 2026-12-21
+* **Update**: The OCS share API also creates, changes and revokes user shares (`shareType=0`) through upstream's grant handlers; [decision](decisions/nc-share-api.md) updated, pinned by `test_shares.py`. `shared_with_me` stays empty until shared items appear in the recipient's Nextcloud tree.
 * **Update**: Capabilities advertise the layer's Notes API (`notes.api_version` 1.3) and the OCS share API (`files_sharing.api_enabled`, public links on, the rest explicitly off), via one seam in `ocs_handler.rs`; pinned by `test_capabilities.py`. `core.capabilities` now differs only in apps the fork does not have.
 * **Creation**: Decision [Calendar objects keep the VCALENDAR header their client sent](decisions/nc-calendar-headers.md); `caldav.event-roundtrip` matches, pinned by `test_calendar_header.py`.
 * **Creation**: Decision [Fork releases are tagged v<upstream>-nc.<n>](decisions/release-tags.md), approved by the person.
