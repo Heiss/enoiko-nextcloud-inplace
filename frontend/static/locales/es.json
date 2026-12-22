@@ -156,6 +156,22 @@
       "drive_root": "Raíz de la unidad",
       "readonly_note": "{{n}} copia(s) están donde solo tienes acceso de lectura — no se pueden enviar a la papelera desde aquí.",
       "confirm": "Enviar {{n}} archivo(s) a la papelera"
+    },
+    "album": {
+      "tab": "Álbumes",
+      "new": "Nuevo álbum",
+      "name": "Nombre del álbum",
+      "empty": "Aún no hay álbumes",
+      "empty_hint": "Selecciona fotos en Momentos para añadirlas a un álbum.",
+      "count": "{{n}} fotos",
+      "add": "Añadir a un álbum",
+      "added": "{{n}} añadidas a {{name}}.",
+      "refused": "{{n}} no añadidas: no puedes compartir estas fotos.",
+      "leave": "Salir del álbum",
+      "leave_hint": "Las fotos que añadiste salen del álbum contigo.",
+      "remove": "Quitar del álbum",
+      "delete_hint": "Las fotos permanecen en tus archivos.",
+      "location": "Lugar"
     }
   },
   "music": {

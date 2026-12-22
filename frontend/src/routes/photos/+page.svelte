@@ -33,7 +33,7 @@
 	import { isVideo, photoTimestamp } from '$lib/utils/media';
 	import { PhotoTimeline, type GroupMode, type PhotoRow } from '$lib/utils/photoTimeline';
 
-	type Tab = 'moments' | 'places' | 'people' | 'search';
+	type Tab = 'moments' | 'places' | 'people' | 'albums' | 'search';
 	let tab = $state<Tab>('moments');
 
 	// The lightbox, the (maplibre-backed) places map and the people view are all
@@ -43,6 +43,10 @@
 	const placesMap = lazyComponent(() => import('$lib/components/PlacesMap.svelte'));
 	const peopleView = lazyComponent(() => import('$lib/components/PeopleView.svelte'));
 	const photoSearch = lazyComponent(() => import('$lib/inplace/PhotoSearch.svelte'));
+	// inplace seam: photo albums.
+	const photoAlbums = lazyComponent(() => import('$lib/inplace/PhotoAlbums.svelte'));
+	const addToAlbum = lazyComponent(() => import('$lib/inplace/AddToAlbum.svelte'));
+	let addingToAlbum = $state(false);
 	let peopleAvailable = $state(false);
 
 	let items = $state<PhotoItem[]>([]);
@@ -193,6 +197,8 @@
 		if (tab === 'places') void placesMap.load();
 		else if (tab === 'people') void peopleView.load();
 		else if (tab === 'search') void photoSearch.load();
+		else if (tab === 'albums') void photoAlbums.load();
+		if (addingToAlbum) void addToAlbum.load();
 	});
 
 	/** Locale-aware label for a bucket's representative date. */
@@ -644,6 +650,16 @@
 						{t('photos.tab_people', 'People')}
 					</button>
 				{/if}
+				<button
+					class="subnav__tab"
+					class:active={tab === 'albums'}
+					role="tab"
+					aria-selected={tab === 'albums'}
+					data-testid="photos-tab-albums"
+					onclick={() => (tab = 'albums')}
+				>
+					{t('photos.album.tab', 'Albums')}
+				</button>
 				{#if serverConfig.features.photo_search}
 					<button
 						class="subnav__tab"
@@ -697,6 +713,15 @@
 						{t('files.selected_count', { count: selected.size }, '{{count}} selected')}
 					</span>
 					<div class="batch-bar-actions">
+						<button
+							class="batch-btn"
+							title={t('photos.album.add', 'Add to album')}
+							aria-label={t('photos.album.add', 'Add to album')}
+							data-testid="photos-batch-album-btn"
+							onclick={() => (addingToAlbum = true)}
+						>
+							<Icon name="images" />
+						</button>
 						<button
 							class="batch-btn"
 							title={t('common.download', 'Download')}
@@ -1058,6 +1083,15 @@
 			onDeleteRequested={onLightboxDeleteRequested}
 		/>
 	{/if}
+
+	{#if addToAlbum.component}
+		{@const AddToAlbum = addToAlbum.component}
+		<AddToAlbum
+			bind:open={addingToAlbum}
+			fileIds={[...selected.ids]}
+			onadded={() => selected.clear()}
+		/>
+	{/if}
 {:else if tab === 'places'}
 	{#if placesMap.component}
 		{@const PlacesMap = placesMap.component}
@@ -1067,6 +1101,11 @@
 	{#if peopleView.component}
 		{@const PeopleView = peopleView.component}
 		<PeopleView />
+	{/if}
+{:else if tab === 'albums'}
+	{#if photoAlbums.component}
+		{@const PhotoAlbums = photoAlbums.component}
+		<PhotoAlbums />
 	{/if}
 {:else if tab === 'search'}
 	{#if photoSearch.component}
@@ -1137,6 +1176,8 @@
 
 	.photos-subnav {
 		display: flex;
+		/* inplace seam: five tabs do not always fit on a phone. */
+		flex-wrap: wrap;
 		gap: var(--space-1);
 	}
 
@@ -1163,6 +1204,10 @@
 	.actions-bar {
 		align-items: center;
 		padding: 0;
+		/* inplace seam: with the tabs for albums and search, the filters do
+		   not always fit beside the title. */
+		flex-wrap: wrap;
+		row-gap: var(--space-2);
 	}
 
 	/* End slot — groups the kind filter, favourites toggle, drive

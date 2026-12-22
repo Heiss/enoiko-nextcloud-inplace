@@ -58,6 +58,13 @@ also sees none from a drive that forbids public links, or that asks for a
 password or an end date, neither of which an album's link has. The policy
 is asked on each read, so a stricter one works at once.
 
+Enoiko's photo page shows the same albums under "Albums", through
+`/api/photos/albums` (`src/inplace/photos/albums_api.rs`): one service
+decides for the page and for DAV. The page loads photos by way of the album,
+because the files of other people are closed to the viewer anywhere else.
+Two differences to DAV: a rename never replaces an album that has the name
+(409), and changing whom an album is shared with needs the `sharing` scope.
+
 A photo's content comes from the files handler, with ranges and
 conditional requests.
 
@@ -81,8 +88,8 @@ against the 35.0.4 reference and against Enoiko.
 
 # Not yet
 
-* **The `sharing` scope.** An app password that may write files may share an
-  album. It should need `sharing` too, once app passwords from the login
+* **The `sharing` scope over DAV.** An app password that may write files may
+  share an album. It should need `sharing` too, once app passwords from the login
   flow carry it.
 * **Places**. The collection is empty. Nextcloud derives place names from
   a GeoNames file it downloads.

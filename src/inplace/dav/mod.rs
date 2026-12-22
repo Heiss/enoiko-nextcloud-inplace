@@ -15,7 +15,7 @@
 
 mod addressbooks;
 mod album_page;
-mod albums;
+pub(in crate::inplace) mod albums;
 mod calendars;
 mod collection;
 pub(crate) mod delegate;

@@ -156,6 +156,22 @@
       "drive_root": "Hoofdmap van de schijf",
       "readonly_note": "{{n}} kopie(ën) staan op een plek waar je alleen leesrechten hebt — die kunnen hier niet naar de prullenbak.",
       "confirm": "{{n}} bestand(en) naar de prullenbak"
+    },
+    "album": {
+      "tab": "Albums",
+      "new": "Nieuw album",
+      "name": "Naam van het album",
+      "empty": "Nog geen albums",
+      "empty_hint": "Selecteer foto’s onder Momenten om ze aan een album toe te voegen.",
+      "count": "{{n}} foto’s",
+      "add": "Aan album toevoegen",
+      "added": "{{n}} toegevoegd aan {{name}}.",
+      "refused": "{{n}} niet toegevoegd: je mag deze foto’s niet delen.",
+      "leave": "Album verlaten",
+      "leave_hint": "Foto’s die jij hebt toegevoegd verlaten het album met jou.",
+      "remove": "Uit album verwijderen",
+      "delete_hint": "De foto’s blijven in je bestanden.",
+      "location": "Locatie"
     }
   },
   "music": {

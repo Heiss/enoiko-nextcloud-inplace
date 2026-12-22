@@ -211,11 +211,7 @@ async fn dispatch(state: &Arc<AppState>, req: Request) -> Result<Response, AppEr
         return Err(AppError::not_found("not found"));
     }
     let pool = pool(state)?;
-    let albums = Albums {
-        state,
-        pool: &pool,
-        caller: session.user.id,
-    };
+    let albums = Albums::of(state, &pool, session.user.id);
     let method = req.method().as_str().to_owned();
     match (method.as_str(), target(rest)) {
         ("OPTIONS", _) => Ok(super::options_response(
@@ -371,11 +367,7 @@ pub(in crate::inplace) async fn add_by_copy(
     let id = Uuid::parse_str(&file.id)
         .map_err(|_| AppError::forbidden("this file cannot be in an album"))?;
     let pool = pool(state)?;
-    let albums = Albums {
-        state,
-        pool: &pool,
-        caller: session.user.id,
-    };
+    let albums = Albums::of(state, &pool, session.user.id);
     let album = match place {
         Place::Own => albums.find(&name).await?,
         Place::Shared => albums.find_shared(&name).await?,
@@ -410,11 +402,7 @@ pub async fn preview(
     let file = nc.file_ids.get_oxicloud_id(id).await.map_err(|_| gone())?;
     let file = Uuid::parse_str(&file).map_err(|_| gone())?;
     let pool = pool(&state)?;
-    let albums = Albums {
-        state: &state,
-        pool: &pool,
-        caller: user.id,
-    };
+    let albums = Albums::of(&state, &pool, user.id);
     // Whoever it is, the preview handler authorizes them for the file.
     let by = albums.contributor(file).await?.unwrap_or(user.id);
     render_preview(state, acting_as(&user.0, by), id, &size, req).await
@@ -467,11 +455,7 @@ pub(super) async fn public_album(
 }
 
 fn visitor<'a>(state: &'a Arc<AppState>, pool: &'a PgPool) -> Albums<'a> {
-    Albums {
-        state,
-        pool,
-        caller: VISITOR,
-    }
+    Albums::of(state, pool, VISITOR)
 }
 
 /// Whoever added `photo`, reduced to reading files: a visitor has no
@@ -486,6 +470,29 @@ fn contributor(photo: &Photo) -> Arc<CurrentCaller> {
         token: PresentedToken::default(),
         scopes: ScopeSet::ring(),
     })
+}
+
+/// A preview of a photo an album showed, at most `side` pixels wide or high.
+pub(in crate::inplace) async fn photo_preview(
+    state: Arc<AppState>,
+    photo: &Photo,
+    side: u32,
+    req: Request,
+) -> Result<Response, AppError> {
+    let size = Size {
+        x: Some(side),
+        y: Some(side),
+    };
+    render_preview(state, contributor(photo), photo.nc_id, &size, req).await
+}
+
+/// The file of a photo an album showed.
+pub(in crate::inplace) async fn photo_file(
+    state: &Arc<AppState>,
+    photo: &Photo,
+    req: Request,
+) -> Result<Response, AppError> {
+    content(state, req, contributor(photo), photo).await
 }
 
 /// `/remote.php/dav/photospublic/<token>[/<item>]`.

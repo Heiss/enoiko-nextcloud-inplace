@@ -212,6 +212,15 @@ use crate::interfaces::middleware::server_status::{HeaderPayload, ProgressHeader
         handlers::photos_handler::list_photos_geo,
         // inplace seam: search in the photo catalogue.
         crate::inplace::photos::web::search_photos,
+        crate::inplace::photos::albums_api::list_albums,
+        crate::inplace::photos::albums_api::create_album,
+        crate::inplace::photos::albums_api::update_album,
+        crate::inplace::photos::albums_api::delete_album,
+        crate::inplace::photos::albums_api::share_album,
+        crate::inplace::photos::albums_api::list_album_photos,
+        crate::inplace::photos::albums_api::add_album_photos,
+        crate::inplace::photos::albums_api::remove_album_photo,
+        crate::inplace::photos::albums_api::get_album_photo,
         // People / face-clustering handlers — mounted only when
         // `OXICLOUD_ENABLE_FACES` is on; each handler is defensive
         // (`disabled()` returns 404 otherwise). All work is strictly
@@ -557,6 +566,18 @@ use crate::interfaces::middleware::server_status::{HeaderPayload, ProgressHeader
             // App-password management.
             crate::application::dtos::app_password_dto::CreateAppPasswordRequestDto,
             crate::application::dtos::app_password_dto::AppPasswordCreatedResponseDto,
+            // inplace seam: photo album DTOs.
+            crate::inplace::photos::albums_api::PhotoAlbumDto,
+            crate::inplace::photos::albums_api::AlbumCollaboratorDto,
+            crate::inplace::photos::albums_api::AlbumCollaboratorKind,
+            crate::inplace::photos::albums_api::AlbumPhotoDto,
+            crate::inplace::photos::albums_api::CreateAlbumDto,
+            crate::inplace::photos::albums_api::UpdateAlbumDto,
+            crate::inplace::photos::albums_api::ShareAlbumDto,
+            crate::inplace::photos::albums_api::AlbumCollaboratorRequestDto,
+            crate::inplace::photos::albums_api::AddAlbumPhotosDto,
+            crate::inplace::photos::albums_api::AddedAlbumPhotosDto,
+            crate::inplace::photos::albums_api::AlbumPhotoSize,
             // inplace seam: TOTP enrolment DTOs.
             crate::inplace::totp_api::TotpStatusDto,
             crate::inplace::totp_api::TotpSetupDto,

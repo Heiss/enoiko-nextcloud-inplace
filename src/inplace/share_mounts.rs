@@ -25,8 +25,11 @@
 //! * Every folder above a mount gets the mount's ETag folded into its own,
 //!   so a change inside a share reaches the recipient's root.
 //!
-//! Not yet (the decision's later steps): transfers across a mount boundary
-//! (refused with 403), chunked uploads into a mount.
+//! * `MOVE` and `COPY` across a mount boundary are run by
+//!   [`crate::inplace::mount_transfer`].
+//!
+//! * A chunked upload whose final `MOVE` lands in a mount is written there
+//!   ([`upload_target`], one seam in the uploads handler).
 
 use std::sync::Arc;
 
@@ -61,6 +64,14 @@ pub struct Mount {
     pub name: String,
     pub owner_uid: String,
     pub role: String,
+    /// The grant the mount comes from (the strongest one, when several).
+    pub grant_id: Uuid,
+    /// When that grant was made, Unix seconds.
+    pub stime: i64,
+    /// The group the grant names; `None` for a user share.
+    pub group_name: Option<String>,
+    /// The owner's account.
+    pub owner_id: Uuid,
 }
 
 impl Mount {
@@ -100,7 +111,7 @@ impl Mount {
     }
 
     /// `ocs:share-permissions`: Nextcloud's numeric bits of the share.
-    fn share_bits(&self, is_folder: bool) -> u8 {
+    pub fn share_bits(&self, is_folder: bool) -> u8 {
         match (self.role.as_str(), is_folder) {
             ("editor" | "owner", true) => 15,
             ("editor" | "owner", false) => 3,
@@ -133,6 +144,10 @@ struct Row {
     name: String,
     owner_uid: String,
     role: String,
+    grant_id: Uuid,
+    stime: i64,
+    group_name: Option<String>,
+    owner_id: Uuid,
 }
 
 /// The caller's incoming user shares, with their target paths, placing new
@@ -152,6 +167,10 @@ pub async fn mounts(state: &Arc<AppState>, session: &NcSession) -> Result<Vec<Mo
             name: r.name,
             owner_uid: r.owner_uid,
             role: r.role,
+            grant_id: r.grant_id,
+            stime: r.stime,
+            group_name: r.group_name,
+            owner_id: r.owner_id,
         };
         match r.target {
             Some(t) if !t.is_empty() => out.push(m),
@@ -189,7 +208,8 @@ async fn load(pool: &PgPool, recipient: Uuid) -> Result<Vec<Row>, AppError> {
          reached AS (
              SELECT DISTINCT ON (g.resource_type::text, g.resource_id)
                     g.resource_type::text AS resource_type, g.resource_id,
-                    g.role::text AS role, g.granted_at
+                    g.role::text AS role, g.granted_at, g.id AS grant_id,
+                    g.subject_type::text AS subject_type, g.subject_id
                FROM storage.role_grants g
               WHERE ((g.subject_type::text = 'user' AND g.subject_id = $1)
                   OR (g.subject_type::text = 'group'
@@ -201,8 +221,12 @@ async fn load(pool: &PgPool, recipient: Uuid) -> Result<Vec<Row>, AppError> {
                 r.resource_type, r.resource_id,
                 COALESCE(fo.name, fi.name) AS name,
                 COALESCE(n.nc_uid, u.username) AS owner_uid,
-                r.role
+                r.role, r.grant_id,
+                EXTRACT(EPOCH FROM r.granted_at)::bigint AS stime,
+                sg.name::text AS group_name, u.id AS owner_id
            FROM reached r
+           LEFT JOIN auth.subject_groups sg
+                  ON r.subject_type = 'group' AND sg.id = r.subject_id
            LEFT JOIN storage.folders fo ON r.resource_type = 'folder' AND fo.id = r.resource_id
            LEFT JOIN storage.files fi ON r.resource_type = 'file' AND fi.id = r.resource_id
            JOIN storage.drives d ON d.id = COALESCE(fo.drive_id, fi.drive_id)
@@ -365,8 +389,16 @@ pub async fn enter(
         .and_then(|d| extract_nc_subpath_from_dest(d, &session.raw_username));
     let dest_mount = dest.as_deref().and_then(|d| find(&mounts, d));
     let Some((mount, rest)) = find(&mounts, &subpath) else {
-        if dest_mount.is_some() {
-            return Ok(Entered::Done(refuse_transfer()));
+        if let Some((dm, dest_rest)) = &dest_mount {
+            return cross(
+                state,
+                &session,
+                transfer_of(&req),
+                (None, &subpath),
+                (Some(dm), dest_rest),
+            )
+            .await
+            .map(Entered::Done);
         }
         let folder = subpath.trim_matches('/').to_owned();
         let below: Vec<Mount> = mounts
@@ -404,20 +436,41 @@ pub async fn enter(
             _ => {}
         }
     }
-    // A transfer may stay inside this mount; anything else crosses a
-    // storage boundary, which the layer does not do yet.
+    // A transfer inside this mount is upstream's; one that leaves it
+    // crosses a storage boundary (src/inplace/mount_transfer.rs).
     let mut req = req;
-    if dest.is_some() {
-        match dest_mount {
+    if let Some(dest) = dest.as_deref() {
+        match &dest_mount {
             Some((dm, dest_rest))
                 if dm.resource_id == mount.resource_id && !dest_rest.is_empty() =>
             {
-                let inner = nc_href(&session.raw_username, &dest_rest);
+                let inner = nc_href(&session.raw_username, dest_rest);
                 if let Ok(v) = HeaderValue::from_str(&inner) {
                     req.headers_mut().insert("destination", v);
                 }
             }
-            _ => return Ok(Entered::Done(refuse_transfer())),
+            Some((dm, dest_rest)) => {
+                return cross(
+                    state,
+                    &session,
+                    transfer_of(&req),
+                    (Some(&mount), &rest),
+                    (Some(dm), dest_rest),
+                )
+                .await
+                .map(Entered::Done);
+            }
+            None => {
+                return cross(
+                    state,
+                    &session,
+                    transfer_of(&req),
+                    (Some(&mount), &rest),
+                    (None, dest),
+                )
+                .await
+                .map(Entered::Done);
+            }
         }
     }
     let (chroot, inner_sub) = mount_chroot(state, &session, &mount).await?;
@@ -430,7 +483,7 @@ pub async fn enter(
         (Some(file_name), _) => file_name,
         (None, _) => rest,
     };
-    let rules = rules_for(&session.raw_username, &mount);
+    let rules = rules_for(&session.raw_username, &session.user.username, &mount);
     Ok(Entered::Inside(req, inner, inner_sub, Inside { rules }))
 }
 
@@ -441,16 +494,105 @@ fn depth_one(req: &Request<Body>) -> bool {
         .is_some_and(|d| d.trim() == "1")
 }
 
+/// Replacing a mount root by a transfer would overwrite the owner's shared
+/// item as a whole; Nextcloud refuses it too.
 fn refuse_transfer() -> Response<Body> {
-    tracing::debug!(
-        target: "oxicloud::inplace",
-        "transfer across a share mount boundary refused (not implemented yet)"
-    );
     let mut r = Response::new(Body::from(
-        "Moving or copying across a shared folder's boundary is not supported yet",
+        "A shared item cannot be replaced by moving or copying onto it",
     ));
     *r.status_mut() = StatusCode::FORBIDDEN;
     r
+}
+
+/// The chroot and subpath one side of a transfer resolves in: a mount's
+/// (with the path below it), or the caller's own.
+async fn side(
+    state: &Arc<AppState>,
+    session: &NcSession,
+    mount: Option<&Mount>,
+    sub: &str,
+) -> Result<(FolderDto, String), AppError> {
+    let Some(m) = mount else {
+        return Ok((session.require_chroot()?.clone(), sub.to_owned()));
+    };
+    match mount_chroot(state, session, m).await? {
+        (chroot, Some(file_name)) if sub.is_empty() => Ok((chroot, file_name)),
+        (_, Some(_)) => Err(AppError::not_found("Resource not found")),
+        (chroot, None) => Ok((chroot, sub.to_owned())),
+    }
+}
+
+/// Seam (uploads handler): where a chunked upload whose final `MOVE` lands
+/// at `dest_subpath` is written. `None` for the caller's own tree; inside a
+/// mount, the mount's chroot and the path below it, so the write is
+/// authorized against the caller's grant like any write below a mount.
+pub async fn upload_target(
+    state: &Arc<AppState>,
+    session: &NcSession,
+    dest_subpath: &str,
+) -> Result<Option<(FolderDto, String)>, AppError> {
+    let mounts = mounts(state, session).await?;
+    let Some((m, rest)) = find(&mounts, dest_subpath) else {
+        return Ok(None);
+    };
+    if m.is_folder && rest.is_empty() {
+        return Err(AppError::forbidden(
+            "A shared folder cannot be replaced by an upload",
+        ));
+    }
+    let m = m.clone();
+    side(state, session, Some(&m), &rest).await.map(Some)
+}
+
+/// `MOVE`/`COPY` whose source and destination are in different storages.
+/// The kind of transfer and its `Overwrite` header (default `T`); read
+/// before any await, as the request is not `Sync`.
+fn transfer_of(req: &Request<Body>) -> Option<(crate::inplace::mount_transfer::Kind, bool)> {
+    use crate::inplace::mount_transfer::Kind;
+    let kind = match req.method().as_str() {
+        "MOVE" => Kind::Move,
+        "COPY" => Kind::Copy,
+        _ => return None,
+    };
+    let overwrite = !req
+        .headers()
+        .get("overwrite")
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.trim().eq_ignore_ascii_case("F"));
+    Some((kind, overwrite))
+}
+
+async fn cross(
+    state: &Arc<AppState>,
+    session: &NcSession,
+    what: Option<(crate::inplace::mount_transfer::Kind, bool)>,
+    from: (Option<&Mount>, &str),
+    to: (Option<&Mount>, &str),
+) -> Result<Response<Body>, AppError> {
+    use crate::inplace::mount_transfer::{Side, transfer};
+    let Some((kind, overwrite)) = what else {
+        return Err(AppError::bad_request("Unexpected Destination header"));
+    };
+    if to.0.is_some() && to.1.is_empty() {
+        return Ok(refuse_transfer());
+    }
+    let (src_root, src_sub) = side(state, session, from.0, from.1).await?;
+    let (dst_root, dst_sub) = side(state, session, to.0, to.1).await?;
+    transfer(
+        state,
+        session.user.id,
+        kind,
+        Side {
+            chroot: &src_root,
+            subpath: &src_sub,
+        },
+        Side {
+            chroot: &dst_root,
+            subpath: &dst_sub,
+        },
+        overwrite,
+    )
+    .await
 }
 
 /// The chroot to serve a mount from: the shared folder itself, or a shared
@@ -578,7 +720,43 @@ fn rule(from: impl Into<Vec<u8>>, to: impl Into<Vec<u8>>, once: bool) -> Rule {
     }
 }
 
-fn rules_for(url_user: &str, m: &Mount) -> Vec<Rule> {
+/// `oc:owner-id` of the caller's own items is written by upstream as the
+/// stored (lowercase) username; Nextcloud answers with the uid as it was
+/// spelled (`Alice`), which the session's URL user carries.
+pub struct OwnerIdFix(Option<Rule>);
+
+pub fn owner_id_fix(session: &NcSession) -> OwnerIdFix {
+    let uid = session
+        .raw_username
+        .split_once('~')
+        .map_or(session.raw_username.as_str(), |(u, _)| u);
+    let username: &str = &session.user.username;
+    OwnerIdFix((uid != username && !username.is_empty()).then(|| {
+        rule(
+            format!(
+                "<oc:owner-id>{}</oc:owner-id>",
+                crate::inplace::dav::xml::escape(username)
+            ),
+            format!(
+                "<oc:owner-id>{}</oc:owner-id>",
+                crate::inplace::dav::xml::escape(uid)
+            ),
+            false,
+        )
+    }))
+}
+
+impl OwnerIdFix {
+    pub fn map(self, r: Response<Body>) -> Response<Body> {
+        match self.0 {
+            Some(rule) => rewrite(r, vec![rule]),
+            None => r,
+        }
+    }
+}
+
+/// `username` is the stored name upstream writes as `oc:owner-id`.
+fn rules_for(url_user: &str, username: &str, m: &Mount) -> Vec<Rule> {
     let inner_root = nc_collection_href(url_user, "");
     let mut rules = Vec::new();
     if m.is_folder {
@@ -633,11 +811,21 @@ fn rules_for(url_user: &str, m: &Mount) -> Vec<Rule> {
         "<nc:mount-type>shared</nc:mount-type>",
         false,
     ));
-    rules.push(rule(
-        format!("<oc:owner-id>{}</oc:owner-id>", esc(url_user)),
-        format!("<oc:owner-id>{}</oc:owner-id>", esc(&m.owner_uid)),
-        false,
-    ));
+    // Upstream's folder listing writes the URL user as owner-id, its
+    // single-item answers the stored username: map both.
+    let mut forms = vec![url_user];
+    if username != url_user {
+        forms.push(username);
+    }
+    for who in forms {
+        {
+            rules.push(rule(
+                format!("<oc:owner-id>{}</oc:owner-id>", esc(who)),
+                format!("<oc:owner-id>{}</oc:owner-id>", esc(&m.owner_uid)),
+                false,
+            ));
+        }
+    }
     let own_display = crate::inplace::nc_profile::display_name_for(url_user);
     let owner_display = crate::inplace::nc_profile::display_name_for(&m.owner_uid);
     rules.push(rule(
@@ -825,7 +1013,10 @@ async fn mount_entry(
     )
     .await
     .ok()?;
-    let r = rewrite(r, rules_for(&session.raw_username, m));
+    let r = rewrite(
+        r,
+        rules_for(&session.raw_username, &session.user.username, m),
+    );
     let body = axum::body::to_bytes(r.into_body(), 1 << 20).await.ok()?;
     let start = crate::inplace::multistatus::find_bytes(&body, b"<d:response>")?;
     let end = crate::inplace::multistatus::find_bytes(&body, b"</d:multistatus>")?;
@@ -928,6 +1119,10 @@ mod tests {
             name: "ShareMe".into(),
             owner_uid: "bob".into(),
             role: role.into(),
+            grant_id: Uuid::nil(),
+            stime: 0,
+            group_name: None,
+            owner_id: Uuid::nil(),
         }
     }
 
@@ -1008,14 +1203,17 @@ mod tests {
     #[test]
     fn hrefs_map_into_the_callers_tree() {
         let m = mount("/Work/Shared (2)", true, "viewer");
-        let rules = rules_for("Alice", &m);
+        // Upstream writes the stored username ("alice") as owner-id, not the
+        // URL's uid; the rule matched the uid before and never fired for a
+        // recipient whose uid has capitals.
+        let rules = rules_for("Alice", "alice", &m);
         let mut w = Rewriter {
             keep: rules.iter().map(|r| r.from.len()).max().unwrap() - 1,
             rules,
             carry: Vec::new(),
         };
         let out = w.push(
-            b"<d:href>/remote.php/dav/files/Alice/</d:href><oc:owner-id>Alice</oc:owner-id>              <d:href>/remote.php/dav/files/Alice/in.txt</d:href>",
+            b"<d:href>/remote.php/dav/files/Alice/</d:href><oc:owner-id>alice</oc:owner-id>              <d:href>/remote.php/dav/files/Alice/in.txt</d:href>",
             true,
         );
         let out = String::from_utf8(out).unwrap();
