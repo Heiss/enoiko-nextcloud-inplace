@@ -76,7 +76,11 @@ compatibility gap.
   share refuses MOVE in, COPY in and MOVE out with 403, while COPY out
   works. Replacing a mount root itself by a transfer is refused (403).
 * Chunked uploads (`/remote.php/dav/uploads/`) whose final `MOVE` lands
-  inside a mount are not routed yet (step 2).
+  inside a mount are written in the shared folder, authorized against the
+  caller's grant; into a read-only share the `MOVE` is refused (403), as on
+  the reference. The early quota check while chunks arrive still counts
+  the uploader's own drive, not the owner's; the write itself is checked
+  against the destination drive.
 * Group shares are mounted for every member, nested groups included. A
   node reached through several grants is one mount with the strongest
   role, as Nextcloud merges a user share and a group share of the same

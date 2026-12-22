@@ -28,7 +28,8 @@
 //! * `MOVE` and `COPY` across a mount boundary are run by
 //!   [`crate::inplace::mount_transfer`].
 //!
-//! Not yet (the decision's later steps): chunked uploads into a mount.
+//! * A chunked upload whose final `MOVE` lands in a mount is written there
+//!   ([`upload_target`], one seam in the uploads handler).
 
 use std::sync::Arc;
 
@@ -498,6 +499,28 @@ async fn side(
         (_, Some(_)) => Err(AppError::not_found("Resource not found")),
         (chroot, None) => Ok((chroot, sub.to_owned())),
     }
+}
+
+/// Seam (uploads handler): where a chunked upload whose final `MOVE` lands
+/// at `dest_subpath` is written. `None` for the caller's own tree; inside a
+/// mount, the mount's chroot and the path below it, so the write is
+/// authorized against the caller's grant like any write below a mount.
+pub async fn upload_target(
+    state: &Arc<AppState>,
+    session: &NcSession,
+    dest_subpath: &str,
+) -> Result<Option<(FolderDto, String)>, AppError> {
+    let mounts = mounts(state, session).await?;
+    let Some((m, rest)) = find(&mounts, dest_subpath) else {
+        return Ok(None);
+    };
+    if m.is_folder && rest.is_empty() {
+        return Err(AppError::forbidden(
+            "A shared folder cannot be replaced by an upload",
+        ));
+    }
+    let m = m.clone();
+    side(state, session, Some(&m), &rest).await.map(Some)
 }
 
 /// `MOVE`/`COPY` whose source and destination are in different storages.

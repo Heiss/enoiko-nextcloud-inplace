@@ -316,3 +316,41 @@ def test_move_and_copy_across_a_share_boundary(target):
     assert transfer("COPY", f"{ro}/inner.txt", f"r_copy{tag}.txt").status_code == 201
     assert alice_has(f"{ro}/inner.txt") and not alice_has(f"{ro}/r.txt")
     assert bob.get(url(f"r{tag}.txt")).status_code == 200
+
+
+def test_chunked_upload_into_a_share(target):
+    """A chunked upload (v2) whose final MOVE lands inside a mounted share.
+
+    Regression it would catch: the assembly wrote to the recipient's own
+    tree, where the share's path does not exist, so every large file a
+    desktop client uploaded into a shared folder failed (the client uploads
+    anything above its chunk size this way). Into a read-only share it is
+    refused, as on the reference.
+    """
+    base = target["base_url"]
+    alice, alice_login = _session(target, "Alice")
+    bob, bob_login = _session(target, "bob")
+    tag = uuid.uuid4().hex[:6]
+    rw, ro = f"crw{tag}", f"cro{tag}"
+    for name, editor in ((rw, True), (ro, False)):
+        assert alice.request("MKCOL", f"{base}/remote.php/dav/files/{alice_login}/{name}").status_code == 201
+        _share(target, "Alice", "bob", name, editor=editor)
+
+    def upload(folder):
+        dest = f"{base}/remote.php/dav/files/{bob_login}/{folder}/big.bin"
+        up = f"{base}/remote.php/dav/uploads/{bob_login}/web-{uuid.uuid4().hex}"
+        h = {"Destination": dest}
+        assert bob.request("MKCOL", up, headers=h).status_code == 201
+        for i, part in enumerate((b"a" * 1000, b"b" * 500), start=1):
+            r = bob.put(f"{up}/{i:05d}", data=part, headers={**h, "OC-Total-Length": "1500"})
+            assert r.status_code in (201, 204), r.text
+        return bob.request("MOVE", f"{up}/.file", headers={**h, "OC-Total-Length": "1500"})
+
+    r = upload(rw)
+    assert r.status_code in (201, 204), r.text
+    got = alice.get(f"{base}/remote.php/dav/files/{alice_login}/{rw}/big.bin")
+    assert got.status_code == 200 and got.content == b"a" * 1000 + b"b" * 500
+
+    r = upload(ro)
+    assert r.status_code == 403, r.text
+    assert alice.get(f"{base}/remote.php/dav/files/{alice_login}/{ro}/big.bin").status_code == 404
