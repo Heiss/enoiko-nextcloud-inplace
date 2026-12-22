@@ -15,6 +15,7 @@ import base64
 import json
 import os
 import re
+import shlex
 import subprocess
 from urllib.parse import parse_qs, urlparse
 
@@ -142,6 +143,31 @@ def test_oauth2_code_token_refresh_and_bearer(target):
         r = token(grant_type="refresh_token", refresh_token=t["refresh_token"],
                   client_id=client_id, client_secret=secret)
         assert (r.status_code, r.json()) == (400, {"error": "invalid_request"})
+
+        # The access token is also the app password behind the grant, so it
+        # works as a Basic password, and must stop working that way when it
+        # expires too. Regression (found in review): only the Bearer path
+        # checked the expiry, so an expired token kept working as Basic until
+        # the client refreshed. Enoiko only: it needs the clock moved in the
+        # database.
+        psql = os.environ.get("NC_COMPAT_PSQL")
+        if not nc and psql:
+            assert requests.request("PROPFIND", f"{base}/remote.php/dav/files/bob/",
+                                    auth=("bob", t2["access_token"]),
+                                    headers={"Depth": "0"}).status_code == 207
+            subprocess.run([*shlex.split(psql), "-v", "ON_ERROR_STOP=1", "-qc",
+                            "UPDATE inplace.nc_oauth_grants SET access_expires_at = now() "
+                            "- interval '1 second' WHERE access_expires_at > now()"],
+                           check=True, capture_output=True)
+            assert dav(t2["access_token"]).status_code == 401
+            assert requests.request("PROPFIND", f"{base}/remote.php/dav/files/bob/",
+                                    auth=("bob", t2["access_token"]),
+                                    headers={"Depth": "0"}).status_code == 401
+            # The refresh token still works, as on Nextcloud.
+            r = token(grant_type="refresh_token", refresh_token=t2["refresh_token"],
+                      client_id=client_id, client_secret=secret)
+            assert r.status_code == 200, r.text
+            assert dav(r.json()["access_token"]).status_code == 207
 
         # Only `code` is offered; the error goes back to the client.
         r = requests.get(f"{base}/apps/oauth2/authorize", allow_redirects=False, params={

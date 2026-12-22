@@ -144,12 +144,11 @@ pub async fn basic_auth_middleware(
         })?;
 
     // inplace seam: an OAuth2 Bearer token stands for the app password
-    // behind its grant (src/inplace/oauth2.rs).
-    let (raw_username, password) =
-        match crate::inplace::oauth2::bearer_credentials(&state, auth_header).await {
-            Some(pair) => pair,
-            None => parse_basic_auth(auth_header).ok_or(NextcloudAuthError::Unauthorized)?,
-        };
+    // behind its grant, and that app password expires with the token
+    // (src/inplace/oauth2.rs). Otherwise `parse_basic_auth` as upstream.
+    let (raw_username, password) = crate::inplace::oauth2::credentials(&state, auth_header)
+        .await
+        .ok_or(NextcloudAuthError::Unauthorized)?;
 
     // Canonicalise the whole Basic-Auth username to lowercase.
     //
