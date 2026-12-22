@@ -14,6 +14,7 @@ import json
 import secrets
 import threading
 import time
+import urllib.error
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlencode, urlsplit
@@ -125,8 +126,16 @@ class Idp:
 
 
 def browse(url: str) -> tuple[str, str]:
-    """Follow a sign-in like a browser: the address it ends at, and the page."""
+    """Follow a sign-in like a browser: the address it ends at, and the page.
+
+    That can be an error page: Enoiko's own pages are 404 where the frontend
+    is not built, as in CI.
+    """
     opener = urllib.request.build_opener(
         urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
-    with opener.open(url, timeout=30) as r:
-        return r.url, r.read().decode(errors="replace")
+    try:
+        answer = opener.open(url, timeout=30)
+    except urllib.error.HTTPError as e:
+        answer = e
+    with answer:
+        return answer.url, answer.read().decode(errors="replace")

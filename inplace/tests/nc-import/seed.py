@@ -331,14 +331,11 @@ class Seeder:
         def sign_in(uid: str, **claims):
             idp.login(name=uid, **claims)
             for _ in range(60):  # the web server caches settings occ changed
-                try:
-                    url, page = browse(f"{self.base}/apps/user_oidc/login/1")
-                    break
-                except urllib.error.HTTPError as e:
-                    url, page = e.url, e.read().decode(errors="replace")
-                    time.sleep(1)
-            if f'data-user="{uid}"' not in page:
-                raise SystemExit(f"signing in as {uid} ended at {url}")
+                url, page = browse(f"{self.base}/apps/user_oidc/login/1")
+                if f'data-user="{uid}"' in page:
+                    return
+                time.sleep(1)
+            raise SystemExit(f"signing in as {uid} ended at {url}")
 
         # A local account can sign in this way too, and stays a local one.
         carol = next(u for u in ACCOUNTS if u["uid"] == "Carol.Smith")
