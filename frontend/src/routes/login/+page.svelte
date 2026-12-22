@@ -44,6 +44,9 @@
 	// Login
 	let username = $state('');
 	let password = $state('');
+	// inplace seam: TOTP second factor, asked for after `TotpRequired`.
+	let totpNeeded = $state(false);
+	let totpCode = $state('');
 	let showPassword = $state(false);
 	let capsOn = $state(false);
 	let error = $state('');
@@ -314,7 +317,7 @@
 		}
 		busy = true;
 		try {
-			const data = await login(username, password);
+			const data = await login(username, password, totpNeeded ? totpCode : undefined);
 			if (!csrfCookiePresent()) {
 				error = t(
 					'auth.cookie_rejected',
@@ -343,6 +346,20 @@
 				await goto(resolveDynamic(redirectTarget), { replaceState: true });
 			}
 		} catch (err) {
+			// inplace seam: the second factor (TotpRequired / TotpInvalid are 401s).
+			if (err instanceof ApiError && err.errorType === 'TotpRequired') {
+				totpNeeded = true;
+				error = totpCode
+					? t('auth.totp_invalid', 'That code did not work. Enter the current code.')
+					: '';
+				totpCode = '';
+				return;
+			}
+			if (err instanceof ApiError && err.errorType === 'TotpInvalid') {
+				totpCode = '';
+				error = t('auth.totp_invalid', 'That code did not work. Enter the current code.');
+				return;
+			}
 			if (err instanceof ApiError && err.errorType === 'EmailNotVerified') {
 				// Server auto-sent a verification magic-link on the
 				// piggyback-of-successful-password path (see the login
@@ -1067,6 +1084,28 @@
 										{#if capsOn}
 											<div class="auth-caps-warning">{t('auth.caps_lock', 'Caps Lock is on')}</div>
 										{/if}
+									</div>
+								{/if}
+
+								{#if totpNeeded}
+									<!-- inplace seam: TOTP second factor -->
+									<div class="auth-input-group">
+										<label class="auth-label" for="login-totp">
+											{t('auth.totp_code', 'Code from your authenticator app, or a backup code')}
+										</label>
+										<div class="auth-input-wrap">
+											<input
+												id="login-totp"
+												class="auth-input"
+												data-testid="login-totp-input"
+												type="text"
+												inputmode="numeric"
+												bind:value={totpCode}
+												autocomplete="one-time-code"
+												required
+												disabled={busy}
+											/>
+										</div>
 									</div>
 								{/if}
 

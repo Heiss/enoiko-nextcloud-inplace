@@ -21,6 +21,8 @@ pub mod nc_tokens;
 pub mod nc_uid;
 pub mod notes;
 pub mod notifications;
+pub mod oauth2;
+pub mod oauth2_api;
 pub mod ocs_user;
 pub mod photos;
 pub mod props;
@@ -30,6 +32,8 @@ pub mod share_mounts;
 pub mod shares;
 pub mod subscriptions;
 pub mod text_preview;
+pub mod totp;
+pub mod totp_api;
 pub mod trash;
 
 use std::sync::Arc;
@@ -47,6 +51,7 @@ pub fn routes(
         .merge(reminders::routes(state.clone()))
         .merge(shares::routes(state))
         .merge(links::routes())
+        .merge(oauth2::routes())
 }
 
 /// Policy declarations for those routes (one seam in

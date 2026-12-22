@@ -247,7 +247,12 @@ export async function bindDpopIfPossible(): Promise<boolean> {
 	}
 }
 
-export async function login(emailOrUsername: string, password: string): Promise<AuthResponse> {
+export async function login(
+	emailOrUsername: string,
+	password: string,
+	// inplace seam: TOTP code once the server answered `TotpRequired`.
+	totpCode?: string
+): Promise<AuthResponse> {
 	// Compute DPoP JKT ONCE per login attempt so both branches
 	// (OPAQUE and legacy) send the same value. Null = browser can't
 	// support DPoP (missing SubtleCrypto / IndexedDB / secure context)
@@ -289,7 +294,7 @@ export async function login(emailOrUsername: string, password: string): Promise<
 		// per-envelope KSF storage (`ksf === null`), which preserves
 		// the pre-migration behaviour.
 		const ksf = lookup.ksf ?? (await opaqueKsfForClient());
-		const auth = await opaqueLogin(emailOrUsername, password, ksf, dpopJkt);
+		const auth = await opaqueLogin(emailOrUsername, password, ksf, dpopJkt, totpCode);
 
 		// Phase C: silent KSF rotation. If this envelope's KSF drifted
 		// from what the server currently publishes (operator retuned
@@ -330,7 +335,8 @@ export async function login(emailOrUsername: string, password: string): Promise<
 			body: {
 				username: emailOrUsername,
 				password,
-				...(dpopJkt ? { dpop_jkt: dpopJkt } : {})
+				...(dpopJkt ? { dpop_jkt: dpopJkt } : {}),
+				...(totpCode ? { totp_code: totpCode } : {})
 			},
 			throwOnError: true
 		})) as AuthResponse;

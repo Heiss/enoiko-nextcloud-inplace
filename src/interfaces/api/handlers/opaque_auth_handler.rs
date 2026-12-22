@@ -560,6 +560,11 @@ pub struct OpaqueLoginKe3Dto {
     /// 9449). Absent → session created unbound. See `docs/plan/dpop.md`.
     #[serde(default, rename = "dpopJkt", alias = "dpop_jkt")]
     pub dpop_jkt: Option<String>,
+    /// inplace seam: the second factor of an account with TOTP enabled.
+    /// Without it such an account gets `401 TotpRequired` and repeats the
+    /// handshake with the code.
+    #[serde(default, rename = "totpCode", alias = "totp_code")]
+    pub totp_code: Option<String>,
 }
 
 /// KE1: user lookup → envelope fetch → `ServerLogin::start` → stash
@@ -813,6 +818,15 @@ pub async fn login_ke3(
     // the caller has already proven the passphrase, so "your account is
     // deactivated" tells an attacker nothing they could not learn from
     // `login`, which answers the same way after a password verify.
+    // inplace seam: TOTP second factor (src/inplace/totp.rs).
+    if let Some(pool) = state.db_pool.as_deref() {
+        crate::inplace::totp::second_factor(pool, user_id, dto.totp_code.as_deref(), "opaque")
+            .await
+            .map_err(|e| match crate::inplace::totp::wire_error(&e) {
+                Some((wire, _)) => wire,
+                None => AppError::from(e),
+            })?;
+    }
     let admitted = crate::application::services::auth_application_service::admit(
         user,
         auth.require_verified_email(),

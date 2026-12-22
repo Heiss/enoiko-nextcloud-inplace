@@ -6,7 +6,7 @@
     "license": {
       "name": "MIT"
     },
-    "version": "0.10.2-test1"
+    "version": "0.11.0"
   },
   "paths": {
     "/api/address-books": {
@@ -3096,6 +3096,144 @@
           },
           "404": {
             "description": "Job not registered",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-enoiko-policy": {
+          "principal": "user",
+          "role": "admin",
+          "scope": [
+            "admin:rw"
+          ]
+        }
+      }
+    },
+    "/api/admin/nextcloud/oauth2-clients": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "GET /api/admin/nextcloud/oauth2-clients",
+        "description": "Requires the deployment administrator role; enforced by the compiled policy declared on the `/api/admin` nest.",
+        "operationId": "list_oauth2_clients",
+        "responses": {
+          "200": {
+            "description": "Registered clients",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/OAuth2ClientDto"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-enoiko-policy": {
+          "principal": "user",
+          "role": "admin",
+          "scope": [
+            "admin:ro"
+          ]
+        }
+      },
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "POST /api/admin/nextcloud/oauth2-clients — the secret is in this answer only.",
+        "description": "Requires the deployment administrator role; enforced by the compiled policy declared on the `/api/admin` nest.",
+        "operationId": "create_oauth2_client",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateOAuth2ClientDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Client registered",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuth2ClientDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad name or redirect URI",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-enoiko-policy": {
+          "principal": "user",
+          "role": "admin",
+          "scope": [
+            "admin:rw"
+          ]
+        }
+      }
+    },
+    "/api/admin/nextcloud/oauth2-clients/{id}": {
+      "delete": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "DELETE /api/admin/nextcloud/oauth2-clients/{id} — also revokes its grants.",
+        "description": "Requires the deployment administrator role; enforced by the compiled policy declared on the `/api/admin` nest.",
+        "operationId": "delete_oauth2_client",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Client row id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Client and its grants removed"
+          },
+          "404": {
+            "description": "No such client",
             "content": {
               "application/json": {
                 "schema": {
@@ -6601,6 +6739,123 @@
         }
       }
     },
+    "/api/auth/oauth2/clients/{client_id}": {
+      "get": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "GET /api/auth/oauth2/clients/{client_id} — the name the consent page shows.",
+        "operationId": "get_oauth2_client",
+        "parameters": [
+          {
+            "name": "client_id",
+            "in": "path",
+            "description": "The client's public identifier",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The client",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuth2ClientPublicDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such client",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-enoiko-policy": {
+          "principal": "user",
+          "role": null,
+          "scope": [
+            "security:ro"
+          ]
+        }
+      }
+    },
+    "/api/auth/oauth2/grant": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "POST /api/auth/oauth2/grant — the caller allows the client in.",
+        "operationId": "grant_oauth2",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OAuth2GrantRequestDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Where to send the browser",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuth2GrantResponseDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "External users cannot grant",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such client",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-enoiko-policy": {
+          "principal": "user",
+          "role": null,
+          "scope": [
+            "security:rw"
+          ]
+        }
+      }
+    },
     "/api/auth/oidc/authorize": {
       "get": {
         "tags": [
@@ -7813,6 +8068,254 @@
           },
           "404": {
             "description": "No such session for this caller",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-enoiko-policy": {
+          "principal": "user",
+          "role": null,
+          "scope": [
+            "security:rw"
+          ]
+        }
+      }
+    },
+    "/api/auth/totp": {
+      "get": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "GET /api/auth/totp — whether TOTP is on, and backup codes left.",
+        "operationId": "get_totp",
+        "responses": {
+          "200": {
+            "description": "TOTP state of the caller",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TotpStatusDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-enoiko-policy": {
+          "principal": "user",
+          "role": null,
+          "scope": [
+            "security:ro"
+          ]
+        }
+      }
+    },
+    "/api/auth/totp/backup-codes": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "POST /api/auth/totp/backup-codes — replace all backup codes.",
+        "operationId": "regenerate_totp_backup_codes",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TotpCodeDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "New backup codes, shown once; the old ones stop working",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TotpBackupCodesDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Wrong code (`TotpInvalid`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-enoiko-policy": {
+          "principal": "user",
+          "role": null,
+          "scope": [
+            "security:rw"
+          ]
+        }
+      }
+    },
+    "/api/auth/totp/confirm": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "POST /api/auth/totp/confirm — turn TOTP on with a first code.",
+        "operationId": "confirm_totp",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TotpCodeDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "TOTP enabled; backup codes shown once",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TotpBackupCodesDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Wrong code (`TotpInvalid`) or external user",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-enoiko-policy": {
+          "principal": "user",
+          "role": null,
+          "scope": [
+            "security:rw"
+          ]
+        }
+      }
+    },
+    "/api/auth/totp/disable": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "POST /api/auth/totp/disable — turn TOTP off; takes a TOTP or backup code.",
+        "operationId": "disable_totp",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TotpCodeDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "TOTP disabled, backup codes removed"
+          },
+          "403": {
+            "description": "Wrong code (`TotpInvalid`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-enoiko-policy": {
+          "principal": "user",
+          "role": null,
+          "scope": [
+            "security:rw"
+          ]
+        }
+      }
+    },
+    "/api/auth/totp/setup": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "POST /api/auth/totp/setup — a new secret, enforced once confirmed.",
+        "operationId": "setup_totp",
+        "responses": {
+          "200": {
+            "description": "New secret; TOTP stays off until confirmed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TotpSetupDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "External users cannot enrol",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "TOTP is already enabled; disable it first",
             "content": {
               "application/json": {
                 "schema": {
@@ -20027,6 +20530,21 @@
           }
         }
       },
+      "CreateOAuth2ClientDto": {
+        "type": "object",
+        "required": [
+          "name",
+          "redirect_uri"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "redirect_uri": {
+            "type": "string"
+          }
+        }
+      },
       "CreatePlaylistDto": {
         "type": "object",
         "required": [
@@ -23122,6 +23640,13 @@
           "password": {
             "type": "string"
           },
+          "totp_code": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "inplace seam: the second factor of an account with TOTP enabled — a\n6-digit code or a backup code. Without it such an account gets\n`401 TotpRequired` after a correct password."
+          },
           "username": {
             "type": "string",
             "description": "Identifier the user typed. Accepts BOTH a username (no `@`) and\nan email address (`@` present). The server dispatches on\n`@`-in-input: with `@` it looks up by email; without, by\nusername. The two namespaces are provably disjoint (PR 16\nforbids `@` in usernames), so a single field handles both\nwithout ambiguity. The frontend submits whatever the user\ntyped in the \"Username or email\" field as-is."
@@ -23489,6 +24014,76 @@
           }
         }
       },
+      "OAuth2ClientDto": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "redirect_uri",
+          "client_id"
+        ],
+        "properties": {
+          "client_id": {
+            "type": "string"
+          },
+          "client_secret": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Present only in the answer to the create call, never again."
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "name": {
+            "type": "string"
+          },
+          "redirect_uri": {
+            "type": "string"
+          }
+        }
+      },
+      "OAuth2ClientPublicDto": {
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "The client's name as the admin registered it."
+          }
+        }
+      },
+      "OAuth2GrantRequestDto": {
+        "type": "object",
+        "required": [
+          "client_id"
+        ],
+        "properties": {
+          "client_id": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "description": "The client's `state`, passed back unchanged."
+          }
+        }
+      },
+      "OAuth2GrantResponseDto": {
+        "type": "object",
+        "required": [
+          "redirect_url"
+        ],
+        "properties": {
+          "redirect_url": {
+            "type": "string",
+            "description": "The client's registered redirect URI with `state` and `code`."
+          }
+        }
+      },
       "OAuthErrorResponse": {
         "type": "object",
         "description": "RFC 6749 § 5.2 / RFC 7009 § 2.2.1 OAuth 2.0 error response body.\n\nThis is the SPEC-REQUIRED shape for OAuth-flavoured endpoints that\nfederated identity providers call directly — our OIDC Back-Channel\nLogout receiver at `/api/auth/oidc/backchannel-logout`, and any\nfuture endpoint we expose for a federated IdP to probe. Its shape\nis NOT ours to redesign: compliant IdPs parse exactly these two\nfields, and some reject responses that carry sibling fields they\ndon't recognise.\n\n`error` here is a **lowercase_snake OAuth error code** (e.g.\n`invalid_request`, `invalid_token`, `unsupported_token_type`), NOT\nthe Enoiko machine `error_type` discriminator used elsewhere.\nSpecifically distinct from `ApiErrorBody.error_type`: an IdP sees\n`invalid_request` and knows it must retry/resign; our SPA sees\n`error_type: InvalidInput` and shows a localised message. Different\naudiences, different vocabularies — keeping two shapes keeps either\none honest.\n\nUsed by:\n  * `oidc_backchannel_logout` — 400 on validation failure,\n    503 when OIDC isn't configured.",
@@ -23716,6 +24311,13 @@
           },
           "finishLoginRequest": {
             "type": "string"
+          },
+          "totpCode": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "inplace seam: the second factor of an account with TOTP enabled.\nWithout it such an account gets `401 TotpRequired` and repeats the\nhandshake with the code."
           }
         }
       },
@@ -26705,6 +27307,68 @@
             "format": "int64",
             "description": "Number of cached thumbnail payloads. Each entry = one\n`(file_id, size, format)` tuple of encoded bytes.",
             "minimum": 0
+          }
+        }
+      },
+      "TotpBackupCodesDto": {
+        "type": "object",
+        "required": [
+          "backup_codes"
+        ],
+        "properties": {
+          "backup_codes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Single-use codes, shown exactly once."
+          }
+        }
+      },
+      "TotpCodeDto": {
+        "type": "object",
+        "required": [
+          "code"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "A 6-digit code from the authenticator app, or a backup code where\nthe operation accepts one."
+          }
+        }
+      },
+      "TotpSetupDto": {
+        "type": "object",
+        "required": [
+          "secret",
+          "otpauth_uri"
+        ],
+        "properties": {
+          "otpauth_uri": {
+            "type": "string",
+            "description": "`otpauth://` URI for a QR code."
+          },
+          "secret": {
+            "type": "string",
+            "description": "The shared secret, base32, for manual entry."
+          }
+        }
+      },
+      "TotpStatusDto": {
+        "type": "object",
+        "required": [
+          "enabled",
+          "backup_codes_left"
+        ],
+        "properties": {
+          "backup_codes_left": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Unused backup codes; 0 while TOTP is off."
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "TOTP is asked for at password login."
           }
         }
       },

@@ -1127,6 +1127,11 @@ export type CreateGroupRequest = {
     name: string;
 };
 
+export type CreateOAuth2ClientDto = {
+    name: string;
+    redirect_uri: string;
+};
+
 export type CreatePlaylistDto = {
     description?: string | null;
     name: string;
@@ -3916,6 +3921,12 @@ export type LoginDto = {
     dpop_jkt?: string | null;
     password: string;
     /**
+     * inplace seam: the second factor of an account with TOTP enabled — a
+     * 6-digit code or a backup code. Without it such an account gets
+     * `401 TotpRequired` after a correct password.
+     */
+    totp_code?: string | null;
+    /**
      * Identifier the user typed. Accepts BOTH a username (no `@`) and
      * an email address (`@` present). The server dispatches on
      * `@`-in-input: with `@` it looks up by email; without, by
@@ -4144,6 +4155,39 @@ export type NotifyOutcomeSetDto = {
     total_recipients: number;
 };
 
+export type OAuth2ClientDto = {
+    client_id: string;
+    /**
+     * Present only in the answer to the create call, never again.
+     */
+    client_secret?: string | null;
+    id: number;
+    name: string;
+    redirect_uri: string;
+};
+
+export type OAuth2ClientPublicDto = {
+    /**
+     * The client's name as the admin registered it.
+     */
+    name: string;
+};
+
+export type OAuth2GrantRequestDto = {
+    client_id: string;
+    /**
+     * The client's `state`, passed back unchanged.
+     */
+    state?: string;
+};
+
+export type OAuth2GrantResponseDto = {
+    /**
+     * The client's registered redirect URI with `state` and `code`.
+     */
+    redirect_url: string;
+};
+
 /**
  * RFC 6749 § 5.2 / RFC 7009 § 2.2.1 OAuth 2.0 error response body.
  *
@@ -4343,6 +4387,12 @@ export type OpaqueLoginKe3Dto = {
     dpopJkt?: string | null;
     exchangeId: string;
     finishLoginRequest: string;
+    /**
+     * inplace seam: the second factor of an account with TOTP enabled.
+     * Without it such an account gets `401 TotpRequired` and repeats the
+     * handshake with the code.
+     */
+    totpCode?: string | null;
 };
 
 /**
@@ -6700,6 +6750,43 @@ export type ThumbnailCacheInfoDto = {
     thumbnails: number;
 };
 
+export type TotpBackupCodesDto = {
+    /**
+     * Single-use codes, shown exactly once.
+     */
+    backup_codes: Array<string>;
+};
+
+export type TotpCodeDto = {
+    /**
+     * A 6-digit code from the authenticator app, or a backup code where
+     * the operation accepts one.
+     */
+    code: string;
+};
+
+export type TotpSetupDto = {
+    /**
+     * `otpauth://` URI for a QR code.
+     */
+    otpauth_uri: string;
+    /**
+     * The shared secret, base32, for manual entry.
+     */
+    secret: string;
+};
+
+export type TotpStatusDto = {
+    /**
+     * Unused backup codes; 0 while TOTP is off.
+     */
+    backup_codes_left: number;
+    /**
+     * TOTP is asked for at password login.
+     */
+    enabled: boolean;
+};
+
 /**
  * Request body for transferring server ownership.
  *
@@ -8886,6 +8973,77 @@ export type TriggerJobResponses = {
 
 export type TriggerJobResponse = TriggerJobResponses[keyof TriggerJobResponses];
 
+export type ListOauth2ClientsData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/admin/nextcloud/oauth2-clients';
+};
+
+export type ListOauth2ClientsResponses = {
+    /**
+     * Registered clients
+     */
+    200: Array<OAuth2ClientDto>;
+};
+
+export type ListOauth2ClientsResponse = ListOauth2ClientsResponses[keyof ListOauth2ClientsResponses];
+
+export type CreateOauth2ClientData = {
+    body: CreateOAuth2ClientDto;
+    path?: never;
+    query?: never;
+    url: '/api/admin/nextcloud/oauth2-clients';
+};
+
+export type CreateOauth2ClientErrors = {
+    /**
+     * Bad name or redirect URI
+     */
+    400: ApiErrorBody;
+};
+
+export type CreateOauth2ClientError = CreateOauth2ClientErrors[keyof CreateOauth2ClientErrors];
+
+export type CreateOauth2ClientResponses = {
+    /**
+     * Client registered
+     */
+    201: OAuth2ClientDto;
+};
+
+export type CreateOauth2ClientResponse = CreateOauth2ClientResponses[keyof CreateOauth2ClientResponses];
+
+export type DeleteOauth2ClientData = {
+    body?: never;
+    path: {
+        /**
+         * Client row id
+         */
+        id: number;
+    };
+    query?: never;
+    url: '/api/admin/nextcloud/oauth2-clients/{id}';
+};
+
+export type DeleteOauth2ClientErrors = {
+    /**
+     * No such client
+     */
+    404: ApiErrorBody;
+};
+
+export type DeleteOauth2ClientError = DeleteOauth2ClientErrors[keyof DeleteOauth2ClientErrors];
+
+export type DeleteOauth2ClientResponses = {
+    /**
+     * Client and its grants removed
+     */
+    204: void;
+};
+
+export type DeleteOauth2ClientResponse = DeleteOauth2ClientResponses[keyof DeleteOauth2ClientResponses];
+
 export type GetNotifyInfoData = {
     body?: never;
     path?: never;
@@ -10670,6 +10828,65 @@ export type UpdateProfileResponses = {
 
 export type UpdateProfileResponse = UpdateProfileResponses[keyof UpdateProfileResponses];
 
+export type GetOauth2ClientData = {
+    body?: never;
+    path: {
+        /**
+         * The client's public identifier
+         */
+        client_id: string;
+    };
+    query?: never;
+    url: '/api/auth/oauth2/clients/{client_id}';
+};
+
+export type GetOauth2ClientErrors = {
+    /**
+     * No such client
+     */
+    404: ApiErrorBody;
+};
+
+export type GetOauth2ClientError = GetOauth2ClientErrors[keyof GetOauth2ClientErrors];
+
+export type GetOauth2ClientResponses = {
+    /**
+     * The client
+     */
+    200: OAuth2ClientPublicDto;
+};
+
+export type GetOauth2ClientResponse = GetOauth2ClientResponses[keyof GetOauth2ClientResponses];
+
+export type GrantOauth2Data = {
+    body: OAuth2GrantRequestDto;
+    path?: never;
+    query?: never;
+    url: '/api/auth/oauth2/grant';
+};
+
+export type GrantOauth2Errors = {
+    /**
+     * External users cannot grant
+     */
+    403: ApiErrorBody;
+    /**
+     * No such client
+     */
+    404: ApiErrorBody;
+};
+
+export type GrantOauth2Error = GrantOauth2Errors[keyof GrantOauth2Errors];
+
+export type GrantOauth2Responses = {
+    /**
+     * Where to send the browser
+     */
+    200: OAuth2GrantResponseDto;
+};
+
+export type GrantOauth2Response = GrantOauth2Responses[keyof GrantOauth2Responses];
+
 export type OidcAuthorizeData = {
     body?: never;
     path?: never;
@@ -11306,6 +11523,135 @@ export type RevokeOwnSessionResponses = {
 };
 
 export type RevokeOwnSessionResponse = RevokeOwnSessionResponses[keyof RevokeOwnSessionResponses];
+
+export type GetTotpData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/auth/totp';
+};
+
+export type GetTotpErrors = {
+    /**
+     * Not signed in
+     */
+    401: ApiErrorBody;
+};
+
+export type GetTotpError = GetTotpErrors[keyof GetTotpErrors];
+
+export type GetTotpResponses = {
+    /**
+     * TOTP state of the caller
+     */
+    200: TotpStatusDto;
+};
+
+export type GetTotpResponse = GetTotpResponses[keyof GetTotpResponses];
+
+export type RegenerateTotpBackupCodesData = {
+    body: TotpCodeDto;
+    path?: never;
+    query?: never;
+    url: '/api/auth/totp/backup-codes';
+};
+
+export type RegenerateTotpBackupCodesErrors = {
+    /**
+     * Wrong code (`TotpInvalid`)
+     */
+    403: ApiErrorBody;
+};
+
+export type RegenerateTotpBackupCodesError = RegenerateTotpBackupCodesErrors[keyof RegenerateTotpBackupCodesErrors];
+
+export type RegenerateTotpBackupCodesResponses = {
+    /**
+     * New backup codes, shown once; the old ones stop working
+     */
+    200: TotpBackupCodesDto;
+};
+
+export type RegenerateTotpBackupCodesResponse = RegenerateTotpBackupCodesResponses[keyof RegenerateTotpBackupCodesResponses];
+
+export type ConfirmTotpData = {
+    body: TotpCodeDto;
+    path?: never;
+    query?: never;
+    url: '/api/auth/totp/confirm';
+};
+
+export type ConfirmTotpErrors = {
+    /**
+     * Wrong code (`TotpInvalid`) or external user
+     */
+    403: ApiErrorBody;
+};
+
+export type ConfirmTotpError = ConfirmTotpErrors[keyof ConfirmTotpErrors];
+
+export type ConfirmTotpResponses = {
+    /**
+     * TOTP enabled; backup codes shown once
+     */
+    200: TotpBackupCodesDto;
+};
+
+export type ConfirmTotpResponse = ConfirmTotpResponses[keyof ConfirmTotpResponses];
+
+export type DisableTotpData = {
+    body: TotpCodeDto;
+    path?: never;
+    query?: never;
+    url: '/api/auth/totp/disable';
+};
+
+export type DisableTotpErrors = {
+    /**
+     * Wrong code (`TotpInvalid`)
+     */
+    403: ApiErrorBody;
+};
+
+export type DisableTotpError = DisableTotpErrors[keyof DisableTotpErrors];
+
+export type DisableTotpResponses = {
+    /**
+     * TOTP disabled, backup codes removed
+     */
+    204: void;
+};
+
+export type DisableTotpResponse = DisableTotpResponses[keyof DisableTotpResponses];
+
+export type SetupTotpData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/auth/totp/setup';
+};
+
+export type SetupTotpErrors = {
+    /**
+     * External users cannot enrol
+     */
+    403: ApiErrorBody;
+    /**
+     * TOTP is already enabled; disable it first
+     */
+    409: ApiErrorBody;
+};
+
+export type SetupTotpError = SetupTotpErrors[keyof SetupTotpErrors];
+
+export type SetupTotpResponses = {
+    /**
+     * New secret; TOTP stays off until confirmed
+     */
+    200: TotpSetupDto;
+};
+
+export type SetupTotpResponse = SetupTotpResponses[keyof SetupTotpResponses];
 
 export type UpgradeToInternalData = {
     body: UpgradeToInternalDto;

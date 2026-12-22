@@ -356,7 +356,9 @@ export async function opaqueLogin(
 	 * open per `docs/plan/dpop.md`; the caller in `endpoints/auth.ts`
 	 * already tried to compute the thumbprint and swallowed failures).
 	 */
-	dpopJkt: string | null
+	dpopJkt: string | null,
+	/** inplace seam: second factor of an account with TOTP enabled. */
+	totpCode?: string
 ): Promise<AuthResponse> {
 	const client = await opaqueWasm();
 
@@ -412,7 +414,8 @@ export async function opaqueLogin(
 		body: JSON.stringify({
 			exchangeId,
 			finishLoginRequest,
-			...(dpopJkt ? { dpopJkt } : {})
+			...(dpopJkt ? { dpopJkt } : {}),
+			...(totpCode ? { totpCode } : {})
 		})
 	});
 	if (!ke3Res.ok) {
