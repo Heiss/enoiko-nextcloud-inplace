@@ -156,6 +156,22 @@
       "drive_root": "Racine du disque",
       "readonly_note": "{{n}} copie(s) se trouvent là où vous n'avez qu'un accès en lecture — elles ne peuvent pas être mises à la corbeille d'ici.",
       "confirm": "Mettre {{n}} fichier(s) à la corbeille"
+    },
+    "album": {
+      "tab": "Albums",
+      "new": "Nouvel album",
+      "name": "Nom de l’album",
+      "empty": "Aucun album pour le moment",
+      "empty_hint": "Sélectionnez des photos dans Instants pour les ajouter à un album.",
+      "count": "{{n}} photos",
+      "add": "Ajouter à un album",
+      "added": "{{n}} ajoutées à {{name}}.",
+      "refused": "{{n}} non ajoutées : vous ne pouvez pas partager ces photos.",
+      "leave": "Quitter l’album",
+      "leave_hint": "Les photos que vous avez ajoutées quittent l’album avec vous.",
+      "remove": "Retirer de l’album",
+      "delete_hint": "Les photos restent dans vos fichiers.",
+      "location": "Lieu"
     }
   },
   "music": {

@@ -73,6 +73,13 @@ export type AcquireExternalLockDto = {
     label: string;
 };
 
+export type AddAlbumPhotosDto = {
+    /**
+     * At most 1000 at a time.
+     */
+    file_ids: Array<string>;
+};
+
 /**
  * Request body for adding a contact to a group.
  */
@@ -105,6 +112,17 @@ export type AddSubjectGroupMemberRequest = {
 
 export type AddTracksDto = {
     file_ids: Array<string>;
+};
+
+export type AddedAlbumPhotosDto = {
+    /**
+     * How many the album did not have yet.
+     */
+    added: number;
+    /**
+     * How many cannot be added: gone, or not the caller's to share.
+     */
+    refused: number;
 };
 
 /**
@@ -204,6 +222,46 @@ export type AdminUsersPageResponse = {
     total: number;
     users: Array<FullUserDto>;
 };
+
+export type AlbumCollaboratorDto = {
+    /**
+     * The id of the account or group, or the token of the public link.
+     */
+    id: string;
+    kind: AlbumCollaboratorKind;
+    label: string;
+};
+
+/**
+ * What a collaborator of an album is.
+ */
+export type AlbumCollaboratorKind = 'user' | 'group' | 'link';
+
+export type AlbumCollaboratorRequestDto = {
+    /**
+     * The id of the account or group. Not for a link, whose token the
+     * server chooses.
+     */
+    id?: string | null;
+    kind: AlbumCollaboratorKind;
+};
+
+export type AlbumPhotoDto = {
+    /**
+     * Whether the caller put it into the album.
+     */
+    added_by_me: boolean;
+    file_id: string;
+    mime_type: string;
+    name: string;
+    size: number;
+    /**
+     * When it was taken, else last modified.
+     */
+    taken_at: string;
+};
+
+export type AlbumPhotoSize = 'preview' | 'large' | 'original';
 
 /**
  * OpenAPI-visible owned mirror of [`ErrorResponse`] — same wire shape,
@@ -928,6 +986,10 @@ export type ContentCacheInfoDto = {
 export type CreateAddressBookRequest = {
     color?: string | null;
     description?: string | null;
+    name: string;
+};
+
+export type CreateAlbumDto = {
     name: string;
 };
 
@@ -4843,6 +4905,26 @@ export type PhoneDto = {
     type: string;
 };
 
+export type PhotoAlbumDto = {
+    /**
+     * Whom the album is shared with. Empty for anyone but the owner.
+     */
+    collaborators: Array<AlbumCollaboratorDto>;
+    /**
+     * The file on the cover, absent while the album is empty.
+     */
+    cover?: string | null;
+    id: number;
+    location: string;
+    name: string;
+    /**
+     * Whether the album is the caller's, who alone changes the album itself.
+     */
+    own: boolean;
+    owner_name: string;
+    photo_count: number;
+};
+
 /**
  * Media-kind filter for `GET /api/photos/resources` (§6).
  *
@@ -6336,6 +6418,13 @@ export type SetupAdminDto = {
     username: string;
 };
 
+/**
+ * Everyone the album is shared with from now on.
+ */
+export type ShareAlbumDto = {
+    collaborators: Array<AlbumCollaboratorRequestDto>;
+};
+
 export type ShareDto = {
     access_count: number;
     /**
@@ -6937,6 +7026,14 @@ export type UnreadCountDto = {
 export type UpdateAddressBookRequest = {
     color?: string | null;
     description?: string | null;
+    name?: string | null;
+};
+
+/**
+ * Absent fields stay as they are.
+ */
+export type UpdateAlbumDto = {
+    location?: string | null;
     name?: string | null;
 };
 
@@ -15230,6 +15327,334 @@ export type PersonPhotosResponses = {
 };
 
 export type PersonPhotosResponse = PersonPhotosResponses[keyof PersonPhotosResponses];
+
+export type ListAlbumsData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/photos/albums';
+};
+
+export type ListAlbumsErrors = {
+    /**
+     * Unauthorized
+     */
+    401: ApiErrorBody;
+    /**
+     * Internal server error
+     */
+    500: ApiErrorBody;
+};
+
+export type ListAlbumsError = ListAlbumsErrors[keyof ListAlbumsErrors];
+
+export type ListAlbumsResponses = {
+    200: Array<PhotoAlbumDto>;
+};
+
+export type ListAlbumsResponse = ListAlbumsResponses[keyof ListAlbumsResponses];
+
+export type CreateAlbumData = {
+    body: CreateAlbumDto;
+    path?: never;
+    query?: never;
+    url: '/api/photos/albums';
+};
+
+export type CreateAlbumErrors = {
+    /**
+     * Not a name for an album
+     */
+    400: ApiErrorBody;
+    /**
+     * Unauthorized
+     */
+    401: ApiErrorBody;
+    /**
+     * The caller may not have albums
+     */
+    403: ApiErrorBody;
+    /**
+     * An album has this name already
+     */
+    409: ApiErrorBody;
+    /**
+     * Internal server error
+     */
+    500: ApiErrorBody;
+};
+
+export type CreateAlbumError = CreateAlbumErrors[keyof CreateAlbumErrors];
+
+export type CreateAlbumResponses = {
+    201: PhotoAlbumDto;
+};
+
+export type CreateAlbumResponse = CreateAlbumResponses[keyof CreateAlbumResponses];
+
+export type DeleteAlbumData = {
+    body?: never;
+    path: {
+        id: number;
+    };
+    query?: never;
+    url: '/api/photos/albums/{id}';
+};
+
+export type DeleteAlbumErrors = {
+    /**
+     * Unauthorized
+     */
+    401: ApiErrorBody;
+    /**
+     * No such album
+     */
+    404: ApiErrorBody;
+    /**
+     * Internal server error
+     */
+    500: ApiErrorBody;
+};
+
+export type DeleteAlbumError = DeleteAlbumErrors[keyof DeleteAlbumErrors];
+
+export type DeleteAlbumResponses = {
+    /**
+     * Deleted, or left
+     */
+    204: void;
+};
+
+export type DeleteAlbumResponse = DeleteAlbumResponses[keyof DeleteAlbumResponses];
+
+export type UpdateAlbumData = {
+    body: UpdateAlbumDto;
+    path: {
+        id: number;
+    };
+    query?: never;
+    url: '/api/photos/albums/{id}';
+};
+
+export type UpdateAlbumErrors = {
+    /**
+     * Not a name for an album
+     */
+    400: ApiErrorBody;
+    /**
+     * Unauthorized
+     */
+    401: ApiErrorBody;
+    /**
+     * The album is someone else's
+     */
+    403: ApiErrorBody;
+    /**
+     * No such album
+     */
+    404: ApiErrorBody;
+    /**
+     * An album has this name already
+     */
+    409: ApiErrorBody;
+    /**
+     * Internal server error
+     */
+    500: ApiErrorBody;
+};
+
+export type UpdateAlbumError = UpdateAlbumErrors[keyof UpdateAlbumErrors];
+
+export type UpdateAlbumResponses = {
+    200: PhotoAlbumDto;
+};
+
+export type UpdateAlbumResponse = UpdateAlbumResponses[keyof UpdateAlbumResponses];
+
+export type ShareAlbumData = {
+    body: ShareAlbumDto;
+    path: {
+        id: number;
+    };
+    query?: never;
+    url: '/api/photos/albums/{id}/collaborators';
+};
+
+export type ShareAlbumErrors = {
+    /**
+     * Unknown account or group
+     */
+    400: ApiErrorBody;
+    /**
+     * Unauthorized
+     */
+    401: ApiErrorBody;
+    /**
+     * The album is someone else's, or public links are off
+     */
+    403: ApiErrorBody;
+    /**
+     * No such album
+     */
+    404: ApiErrorBody;
+    /**
+     * Internal server error
+     */
+    500: ApiErrorBody;
+};
+
+export type ShareAlbumError = ShareAlbumErrors[keyof ShareAlbumErrors];
+
+export type ShareAlbumResponses = {
+    200: PhotoAlbumDto;
+};
+
+export type ShareAlbumResponse = ShareAlbumResponses[keyof ShareAlbumResponses];
+
+export type ListAlbumPhotosData = {
+    body?: never;
+    path: {
+        id: number;
+    };
+    query?: never;
+    url: '/api/photos/albums/{id}/photos';
+};
+
+export type ListAlbumPhotosErrors = {
+    /**
+     * Unauthorized
+     */
+    401: ApiErrorBody;
+    /**
+     * No such album
+     */
+    404: ApiErrorBody;
+    /**
+     * Internal server error
+     */
+    500: ApiErrorBody;
+};
+
+export type ListAlbumPhotosError = ListAlbumPhotosErrors[keyof ListAlbumPhotosErrors];
+
+export type ListAlbumPhotosResponses = {
+    200: Array<AlbumPhotoDto>;
+};
+
+export type ListAlbumPhotosResponse = ListAlbumPhotosResponses[keyof ListAlbumPhotosResponses];
+
+export type AddAlbumPhotosData = {
+    body: AddAlbumPhotosDto;
+    path: {
+        id: number;
+    };
+    query?: never;
+    url: '/api/photos/albums/{id}/photos';
+};
+
+export type AddAlbumPhotosErrors = {
+    /**
+     * Too many at once
+     */
+    400: ApiErrorBody;
+    /**
+     * Unauthorized
+     */
+    401: ApiErrorBody;
+    /**
+     * No such album
+     */
+    404: ApiErrorBody;
+    /**
+     * Internal server error
+     */
+    500: ApiErrorBody;
+};
+
+export type AddAlbumPhotosError = AddAlbumPhotosErrors[keyof AddAlbumPhotosErrors];
+
+export type AddAlbumPhotosResponses = {
+    200: AddedAlbumPhotosDto;
+};
+
+export type AddAlbumPhotosResponse = AddAlbumPhotosResponses[keyof AddAlbumPhotosResponses];
+
+export type RemoveAlbumPhotoData = {
+    body?: never;
+    path: {
+        id: number;
+        file_id: string;
+    };
+    query?: never;
+    url: '/api/photos/albums/{id}/photos/{file_id}';
+};
+
+export type RemoveAlbumPhotoErrors = {
+    /**
+     * Unauthorized
+     */
+    401: ApiErrorBody;
+    /**
+     * No such album, or the photo is not in it
+     */
+    404: ApiErrorBody;
+    /**
+     * Internal server error
+     */
+    500: ApiErrorBody;
+};
+
+export type RemoveAlbumPhotoError = RemoveAlbumPhotoErrors[keyof RemoveAlbumPhotoErrors];
+
+export type RemoveAlbumPhotoResponses = {
+    /**
+     * No longer in the album
+     */
+    204: void;
+};
+
+export type RemoveAlbumPhotoResponse = RemoveAlbumPhotoResponses[keyof RemoveAlbumPhotoResponses];
+
+export type GetAlbumPhotoData = {
+    body?: never;
+    path: {
+        id: number;
+        file_id: string;
+    };
+    query: {
+        /**
+         * A preview, or the file itself
+         */
+        size: AlbumPhotoSize;
+    };
+    url: '/api/photos/albums/{id}/photos/{file_id}/content';
+};
+
+export type GetAlbumPhotoErrors = {
+    /**
+     * Unauthorized
+     */
+    401: ApiErrorBody;
+    /**
+     * No such album, or the photo is not in it
+     */
+    404: ApiErrorBody;
+    /**
+     * Internal server error
+     */
+    500: ApiErrorBody;
+};
+
+export type GetAlbumPhotoError = GetAlbumPhotoErrors[keyof GetAlbumPhotoErrors];
+
+export type GetAlbumPhotoResponses = {
+    /**
+     * The picture
+     */
+    200: Blob | File;
+};
+
+export type GetAlbumPhotoResponse = GetAlbumPhotoResponses[keyof GetAlbumPhotoResponses];
 
 export type ListPhotosGeoData = {
     body?: never;

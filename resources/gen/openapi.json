@@ -15374,6 +15374,768 @@
         }
       }
     },
+    "/api/photos/albums": {
+      "get": {
+        "tags": [
+          "photos"
+        ],
+        "summary": "The caller's albums, then those shared with them.",
+        "operationId": "list_albums",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/PhotoAlbumDto"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-enoiko-policy": {
+          "principal": "user",
+          "role": null,
+          "scope": [
+            "files:ro"
+          ]
+        }
+      },
+      "post": {
+        "tags": [
+          "photos"
+        ],
+        "operationId": "create_album",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateAlbumDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PhotoAlbumDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not a name for an album",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller may not have albums",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "An album has this name already",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-enoiko-policy": {
+          "principal": "user",
+          "role": null,
+          "scope": [
+            "files:rw"
+          ]
+        }
+      }
+    },
+    "/api/photos/albums/{id}": {
+      "delete": {
+        "tags": [
+          "photos"
+        ],
+        "summary": "Delete an album of the caller's, or leave someone else's. The photos stay\nin Files.",
+        "operationId": "delete_album",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted, or left"
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such album",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-enoiko-policy": {
+          "principal": "user",
+          "role": null,
+          "scope": [
+            "files:rw"
+          ]
+        }
+      },
+      "patch": {
+        "tags": [
+          "photos"
+        ],
+        "summary": "Rename an album of the caller's, or say where it was.",
+        "operationId": "update_album",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateAlbumDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PhotoAlbumDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not a name for an album",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The album is someone else's",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such album",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "An album has this name already",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-enoiko-policy": {
+          "principal": "user",
+          "role": null,
+          "scope": [
+            "files:rw"
+          ]
+        }
+      }
+    },
+    "/api/photos/albums/{id}/collaborators": {
+      "put": {
+        "tags": [
+          "photos"
+        ],
+        "summary": "Share an album of the caller's with exactly these.",
+        "operationId": "share_album",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ShareAlbumDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PhotoAlbumDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Unknown account or group",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The album is someone else's, or public links are off",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such album",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-enoiko-policy": {
+          "principal": "user",
+          "role": null,
+          "scope": [
+            "files:rw",
+            "sharing:rw"
+          ]
+        }
+      }
+    },
+    "/api/photos/albums/{id}/photos": {
+      "get": {
+        "tags": [
+          "photos"
+        ],
+        "summary": "The photos of an album, in the order they were added.",
+        "operationId": "list_album_photos",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/AlbumPhotoDto"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such album",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-enoiko-policy": {
+          "principal": "user",
+          "role": null,
+          "scope": [
+            "files:ro"
+          ]
+        }
+      },
+      "post": {
+        "tags": [
+          "photos"
+        ],
+        "operationId": "add_album_photos",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddAlbumPhotosDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AddedAlbumPhotosDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Too many at once",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such album",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-enoiko-policy": {
+          "principal": "user",
+          "role": null,
+          "scope": [
+            "files:rw"
+          ]
+        }
+      }
+    },
+    "/api/photos/albums/{id}/photos/{file_id}": {
+      "delete": {
+        "tags": [
+          "photos"
+        ],
+        "summary": "Take a photo out of the album. It stays in Files.",
+        "operationId": "remove_album_photo",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "file_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No longer in the album"
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such album, or the photo is not in it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-enoiko-policy": {
+          "principal": "user",
+          "role": null,
+          "scope": [
+            "files:rw"
+          ]
+        }
+      }
+    },
+    "/api/photos/albums/{id}/photos/{file_id}/content": {
+      "get": {
+        "tags": [
+          "photos"
+        ],
+        "summary": "A photo as the album shows it: the caller may have no access to the file\nanywhere else.",
+        "operationId": "get_album_photo",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "file_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "size",
+            "in": "query",
+            "description": "A preview, or the file itself",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/AlbumPhotoSize"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The picture",
+            "content": {
+              "application/octet-stream": {}
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such album, or the photo is not in it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-enoiko-policy": {
+          "principal": "user",
+          "role": null,
+          "scope": [
+            "files:ro"
+          ]
+        }
+      }
+    },
     "/api/photos/geo": {
       "get": {
         "tags": [
@@ -18703,6 +19465,22 @@
           }
         }
       },
+      "AddAlbumPhotosDto": {
+        "type": "object",
+        "required": [
+          "file_ids"
+        ],
+        "properties": {
+          "file_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "At most 1000 at a time."
+          }
+        }
+      },
       "AddContactToGroupRequest": {
         "type": "object",
         "description": "Request body for adding a contact to a group.",
@@ -18770,6 +19548,25 @@
             "items": {
               "type": "string"
             }
+          }
+        }
+      },
+      "AddedAlbumPhotosDto": {
+        "type": "object",
+        "required": [
+          "added",
+          "refused"
+        ],
+        "properties": {
+          "added": {
+            "type": "integer",
+            "description": "How many the album did not have yet.",
+            "minimum": 0
+          },
+          "refused": {
+            "type": "integer",
+            "description": "How many cannot be added: gone, or not the caller's to share.",
+            "minimum": 0
           }
         }
       },
@@ -19009,6 +19806,98 @@
             }
           }
         }
+      },
+      "AlbumCollaboratorDto": {
+        "type": "object",
+        "required": [
+          "kind",
+          "id",
+          "label"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The id of the account or group, or the token of the public link."
+          },
+          "kind": {
+            "$ref": "#/components/schemas/AlbumCollaboratorKind"
+          },
+          "label": {
+            "type": "string"
+          }
+        }
+      },
+      "AlbumCollaboratorKind": {
+        "type": "string",
+        "description": "What a collaborator of an album is.",
+        "enum": [
+          "user",
+          "group",
+          "link"
+        ]
+      },
+      "AlbumCollaboratorRequestDto": {
+        "type": "object",
+        "required": [
+          "kind"
+        ],
+        "properties": {
+          "id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The id of the account or group. Not for a link, whose token the\nserver chooses."
+          },
+          "kind": {
+            "$ref": "#/components/schemas/AlbumCollaboratorKind"
+          }
+        }
+      },
+      "AlbumPhotoDto": {
+        "type": "object",
+        "required": [
+          "file_id",
+          "name",
+          "mime_type",
+          "size",
+          "taken_at",
+          "added_by_me"
+        ],
+        "properties": {
+          "added_by_me": {
+            "type": "boolean",
+            "description": "Whether the caller put it into the album."
+          },
+          "file_id": {
+            "type": "string"
+          },
+          "mime_type": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "size": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "taken_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When it was taken, else last modified."
+          }
+        }
+      },
+      "AlbumPhotoSize": {
+        "type": "string",
+        "enum": [
+          "preview",
+          "large",
+          "original"
+        ]
       },
       "ApiErrorBody": {
         "type": "object",
@@ -20274,6 +21163,17 @@
               "null"
             ]
           },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "CreateAlbumDto": {
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "properties": {
           "name": {
             "type": "string"
           }
@@ -25018,6 +25918,56 @@
           }
         }
       },
+      "PhotoAlbumDto": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "location",
+          "own",
+          "owner_name",
+          "photo_count",
+          "collaborators"
+        ],
+        "properties": {
+          "collaborators": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AlbumCollaboratorDto"
+            },
+            "description": "Whom the album is shared with. Empty for anyone but the owner."
+          },
+          "cover": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The file on the cover, absent while the album is empty."
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "location": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "own": {
+            "type": "boolean",
+            "description": "Whether the album is the caller's, who alone changes the album itself."
+          },
+          "owner_name": {
+            "type": "string"
+          },
+          "photo_count": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
       "PhotoKind": {
         "type": "string",
         "description": "Media-kind filter for `GET /api/photos/resources` (§6).\n\nDefault `All` preserves the pre-filter behaviour — both image and\nvideo rows interleaved — so a client that never sends `?kind=` is\nunaffected. `Photo` and `Video` narrow to one mime family at the\nSQL layer; a client that wants a dedicated \"Videos\" tab stops\npulling and discarding video rows on the way to the next\n`?limit=` worth of photos.",
@@ -26797,6 +27747,21 @@
           }
         }
       },
+      "ShareAlbumDto": {
+        "type": "object",
+        "description": "Everyone the album is shared with from now on.",
+        "required": [
+          "collaborators"
+        ],
+        "properties": {
+          "collaborators": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AlbumCollaboratorRequestDto"
+            }
+          }
+        }
+      },
       "ShareDto": {
         "type": "object",
         "required": [
@@ -27645,6 +28610,24 @@
             ]
           },
           "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "UpdateAlbumDto": {
+        "type": "object",
+        "description": "Absent fields stay as they are.",
+        "properties": {
+          "location": {
             "type": [
               "string",
               "null"

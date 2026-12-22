@@ -165,10 +165,10 @@ def test_incoming_share_is_mounted(target):
         alice.request("DELETE", f"{af}/{name}-work")
 
 
-def _group_with(target, members):
+def _group_with(target, members, gid=None):
     """Create a group holding ``members`` as the admin; returns (subject, cleanup)."""
     base = target["base_url"]
-    gid = f"pin-group-{uuid.uuid4().hex[:6]}"
+    gid = gid or f"pin-group-{uuid.uuid4().hex[:6]}"
     if target.get("target") != "enoiko":
         # Nextcloud refuses user administration over an app password.
         admin = requests.Session()

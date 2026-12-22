@@ -156,6 +156,22 @@
       "drive_root": "Radice dell'unità",
       "readonly_note": "{{n}} copie si trovano dove hai solo accesso in lettura — non possono essere spostate nel cestino da qui.",
       "confirm": "Sposta {{n}} file nel cestino"
+    },
+    "album": {
+      "tab": "Album",
+      "new": "Nuovo album",
+      "name": "Nome dell’album",
+      "empty": "Ancora nessun album",
+      "empty_hint": "Seleziona le foto in Momenti per aggiungerle a un album.",
+      "count": "{{n}} foto",
+      "add": "Aggiungi a un album",
+      "added": "{{n}} aggiunte a {{name}}.",
+      "refused": "{{n}} non aggiunte: non puoi condividere queste foto.",
+      "leave": "Lascia l’album",
+      "leave_hint": "Le foto che hai aggiunto lasciano l’album con te.",
+      "remove": "Rimuovi dall’album",
+      "delete_hint": "Le foto restano nei tuoi file.",
+      "location": "Luogo"
     }
   },
   "music": {

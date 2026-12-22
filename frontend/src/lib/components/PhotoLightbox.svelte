@@ -62,6 +62,9 @@
 		/** Share row id, when opened from a public link — content requests
 		 *  carry `?share=` so the cap charges that link. */
 		shareId?: string | null;
+		/** inplace seam: where the content comes from when not from the file
+		 *  itself, for photos of albums (`$lib/inplace/PhotoAlbums.svelte`). */
+		urlOf?: (id: string, size: 'large' | 'original') => string;
 	}
 
 	let {
@@ -70,8 +73,13 @@
 		onDelete,
 		onDeleteRequested,
 		readOnly = false,
-		shareId = null
+		shareId = null,
+		urlOf
 	}: Props = $props();
+
+	const thumbnailUrl = (id: string) => urlOf?.(id, 'large') ?? fileThumbnailUrl(id, 'large');
+	const inlineUrl = (id: string) => urlOf?.(id, 'original') ?? fileInlineUrl(id, shareId);
+	const downloadUrl = (id: string) => urlOf?.(id, 'original') ?? fileDownloadUrl(id, shareId);
 
 	let showingOriginal = $state(false);
 	let fullResBusy = $state(false);
@@ -154,18 +162,14 @@
 			const it = items[i];
 			if (it && !isVideo(it)) {
 				const pre = new Image();
-				pre.src = fileThumbnailUrl(it.id, 'large');
+				pre.src = thumbnailUrl(it.id);
 			}
 		}
 	}
 
 	/** The image src to display: large thumbnail first, original on expand/GIF. */
 	const imgSrc = $derived(
-		item
-			? showingOriginal
-				? fileInlineUrl(item.id, shareId)
-				: fileThumbnailUrl(item.id, 'large')
-			: ''
+		item ? (showingOriginal ? inlineUrl(item.id) : thumbnailUrl(item.id)) : ''
 	);
 
 	function onImgError() {
@@ -187,7 +191,7 @@
 	function download() {
 		if (!item) return;
 		const a = document.createElement('a');
-		a.href = fileDownloadUrl(item.id, shareId);
+		a.href = downloadUrl(item.id);
 		a.download = item.name;
 		document.body.appendChild(a);
 		a.click();
@@ -312,8 +316,8 @@
 		<div class="lb__content">
 			{#if isVideo(item)}
 				{#key item.id}
-					<video class="lb__media" controls autoplay poster={fileThumbnailUrl(item.id, 'large')}>
-						<source src={fileInlineUrl(item.id, shareId)} type={item.mime_type} />
+					<video class="lb__media" controls autoplay poster={thumbnailUrl(item.id)}>
+						<source src={inlineUrl(item.id)} type={item.mime_type} />
 					</video>
 				{/key}
 			{:else}

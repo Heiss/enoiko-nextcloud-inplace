@@ -156,6 +156,22 @@
       "drive_root": "Raiz da unidade",
       "readonly_note": "{{n}} cópia(s) estão onde você só tem acesso de leitura — não podem ser movidas para a lixeira daqui.",
       "confirm": "Mover {{n}} arquivo(s) para a lixeira"
+    },
+    "album": {
+      "tab": "Álbuns",
+      "new": "Novo álbum",
+      "name": "Nome do álbum",
+      "empty": "Ainda não há álbuns",
+      "empty_hint": "Selecione fotos em Momentos para as adicionar a um álbum.",
+      "count": "{{n}} fotos",
+      "add": "Adicionar a um álbum",
+      "added": "{{n}} adicionadas a {{name}}.",
+      "refused": "{{n}} não adicionadas: não pode partilhar estas fotos.",
+      "leave": "Sair do álbum",
+      "leave_hint": "As fotos que adicionou saem do álbum consigo.",
+      "remove": "Remover do álbum",
+      "delete_hint": "As fotos permanecem nos seus ficheiros.",
+      "location": "Local"
     }
   },
   "music": {
