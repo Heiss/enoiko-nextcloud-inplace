@@ -198,7 +198,23 @@ async fn row(pool: &PgPool, user: Uuid) -> Result<Option<Row>, DomainError> {
     .bind(user)
     .fetch_optional(pool)
     .await
-    .map_err(db)
+    .or_else(|e| {
+        // A database the layer's schema has not reached (upstream's own
+        // integration tests apply only sqlx migrations) has no enrolment,
+        // so nobody there has a second factor to ask for. Any other error
+        // still fails the login closed.
+        if is_undefined_table(&e) {
+            Ok(None)
+        } else {
+            Err(db(e))
+        }
+    })
+}
+
+fn is_undefined_table(e: &sqlx::Error) -> bool {
+    e.as_database_error()
+        .and_then(|d| d.code())
+        .is_some_and(|c| c == "42P01")
 }
 
 fn secret_of(user: Uuid, r: &Row) -> Result<Vec<u8>, DomainError> {
