@@ -382,6 +382,8 @@ async fn faces_become_people_and_a_copy_costs_no_second_look() {
         .await
         .unwrap();
     assert_eq!(w.found(&alice, "erika").await.len(), 3);
+    // One word of two is no match.
+    assert!(w.found(&alice, "erika nowhere").await.is_empty());
 
     let looked = w.fake.looked.load(Ordering::SeqCst);
     let copy = w.photo(&alice, "copy.jpg", "dog @1 0").await;

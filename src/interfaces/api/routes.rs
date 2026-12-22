@@ -660,6 +660,9 @@ pub fn create_api_routes(app_state: &Arc<AppState>) -> GatedRouter<Arc<AppState>
         if app_state.places_service.is_some() {
             photos_router = photos_router.route("/geo", get(photos_handler::list_photos_geo));
         }
+        // inplace seam: search in the photo catalogue (src/inplace/photos/web.rs).
+        photos_router =
+            photos_router.route("/search", get(crate::inplace::photos::web::search_photos));
         let photos_router = photos_router.with_state(app_state.clone());
 
         router = router.nest("/photos", photos_router.policy(FILES));

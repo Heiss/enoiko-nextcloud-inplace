@@ -42,6 +42,7 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 use super::collection;
+use super::http_date;
 use super::xml::{self, DAV, NC, OC, Value, qn};
 use crate::application::adapters::webdav_adapter::{PropFindType, QualifiedName};
 use crate::application::dtos::file_dto::FileDto;
@@ -588,13 +589,6 @@ fn etag(v: &Version) -> String {
         &v.blob_hash[..v.blob_hash.len().min(16)],
         v.version_ts
     )
-}
-
-fn http_date(secs: i64) -> String {
-    let mut buf = [0u8; 31];
-    crate::common::fmt::rfc2822_utc(&mut buf, secs)
-        .map(str::to_owned)
-        .unwrap_or_default()
 }
 
 async fn content(state: &Arc<AppState>, v: &Version, head: bool) -> Result<Response, AppError> {

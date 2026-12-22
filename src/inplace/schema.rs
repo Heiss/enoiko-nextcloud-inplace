@@ -476,6 +476,21 @@ const STEPS: &[(i32, &str)] = &[
             PRIMARY KEY (calendar_id, uid)
          );",
     ),
+    (
+        106,
+        // Which album each of Nextcloud's became (src/inplace/import/
+        // albums.rs). No foreign key on album_id: the albums table is made by
+        // a later step, and the id of a deleted album is never used again.
+        "ALTER TABLE inplace.nc_import_shared
+            DROP CONSTRAINT nc_import_shared_kind_check,
+            ADD CONSTRAINT nc_import_shared_kind_check
+                CHECK (kind IN ('member', 'share', 'dav', 'reminder', 'photo'));
+         CREATE TABLE inplace.nc_import_albums (
+            nc_album BIGINT PRIMARY KEY,
+            album_id BIGINT NOT NULL,
+            user_id  UUID NOT NULL REFERENCES auth.users (id) ON DELETE CASCADE
+         );",
+    ),
     // 200-299: the photo catalogue (src/inplace/photos/).
     (
         200,
@@ -546,6 +561,27 @@ const STEPS: &[(i32, &str)] = &[
              WHEN (NEW.mime_type LIKE 'image/%'
                    AND NEW.blob_hash <> '0000000000000000000000000000000000000000000000000000000000000000')
              EXECUTE FUNCTION inplace.photo_enqueue();",
+    ),
+    (
+        201,
+        // Nextcloud Photos albums (src/inplace/dav/photos.rs). An album
+        // only points to files; what of it the owner may see is decided
+        // when it is read.
+        "CREATE TABLE inplace.nc_albums (
+            id         BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+            user_id    UUID NOT NULL REFERENCES auth.users (id) ON DELETE CASCADE,
+            name       TEXT NOT NULL,
+            location   TEXT NOT NULL DEFAULT '',
+            created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+            UNIQUE (user_id, name)
+         );
+         CREATE TABLE inplace.nc_album_files (
+            album_id BIGINT NOT NULL REFERENCES inplace.nc_albums (id) ON DELETE CASCADE,
+            file_id  UUID NOT NULL REFERENCES storage.files (id) ON DELETE CASCADE,
+            added_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+            PRIMARY KEY (album_id, file_id)
+         );
+         CREATE INDEX nc_album_files_file ON inplace.nc_album_files (file_id);",
     ),
 ];
 

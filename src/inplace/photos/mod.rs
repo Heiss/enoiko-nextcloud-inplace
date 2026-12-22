@@ -23,6 +23,7 @@ pub mod nextcloud;
 pub mod search;
 mod store;
 mod tags;
+pub mod web;
 mod worker;
 
 use std::sync::{Arc, OnceLock};
