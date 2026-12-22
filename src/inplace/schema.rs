@@ -329,6 +329,21 @@ const STEPS: &[(i32, &str)] = &[
          CREATE INDEX nc_oauth_grants_access ON inplace.nc_oauth_grants (access_hash);
          CREATE INDEX nc_oauth_grants_app_password ON inplace.nc_oauth_grants (app_password_id);",
     ),
+    (
+        13,
+        // App passwords from a Nextcloud pairing may create shares and
+        // links, as on Nextcloud (decision nc-app-password-sharing.md).
+        // Only rows that can also write files: a token without file
+        // access must not share what it cannot read.
+        // Pairings minted before carried `sharing:ro`; widen those, and
+        // only those: a credential the user made by hand keeps exactly
+        // the scopes they chose. One pass over a per-user table of a few
+        // rows each; no triggers on it.
+        "UPDATE auth.app_passwords
+            SET scopes = replace(scopes, 'enoiko:sharing:ro', 'enoiko:sharing:rw')
+          WHERE origin = 'nextcloud' AND scopes LIKE '%enoiko:sharing:ro%'
+            AND scopes LIKE '%enoiko:files:rw%';",
+    ),
     // 100-199: the Nextcloud importer (src/inplace/import/).
     (
         100,
