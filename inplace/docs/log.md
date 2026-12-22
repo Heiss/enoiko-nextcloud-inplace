@@ -1,6 +1,7 @@
 # Update Log
 
 ## 2026-12-22
+* **Capabilities**: `files.delete_from_trash` and Nextcloud's forbidden-filename lists (the names the clients refuse locally; upstream refuses `/`, `\` and NUL and takes the rest).
 * **Decision** (draft): [comments](decisions/nc-comments.md) on files and folders (layer step 17, `/remote.php/dav/comments`, `oc:comments-*` props, mention notifications; seam: the comments path in the DAV files area). `test_comments.py` passes on both targets.
 * **Decision** (draft): [sharees](decisions/nc-sharees.md), the share sheet's recipient search with Nextcloud uids, display names, groups and typed addresses (seam in the Nextcloud routes). `test_sharees.py` passes on both targets.
 * **Shares**: group shares are made, changed and removed over the share API (`shareType=1`, group name = Nextcloud group id, through upstream's grant handler); `group_sharing` and the user/group expiry capabilities on; `expiration` shows the day's last second (`23:59:59`) as Nextcloud 35 does. Pinned in `test_share_mounts.py` on both targets.

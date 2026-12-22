@@ -42,6 +42,23 @@ pub fn extend(payload: &mut Value) {
         files.insert("version_deletion".into(), true.into());
         // `super::dav::comments`.
         files.insert("comments".into(), true.into());
+        // Upstream's trashbin deletes single items and empties the bin.
+        files.insert("delete_from_trash".into(), true.into());
+        // Names the clients refuse locally, Nextcloud's defaults. Upstream
+        // refuses `/`, `\` and NUL itself (`validate_storage_name`) and
+        // takes the rest, so nothing Nextcloud allows is refused here.
+        files.insert("forbidden_filenames".into(), json!([".htaccess"]));
+        files.insert("forbidden_filename_basenames".into(), json!([]));
+        files.insert(
+            "forbidden_filename_characters".into(),
+            json!(["\\", "/", "\n"]),
+        );
+        files.insert(
+            "forbidden_filename_extensions".into(),
+            json!([".filepart", ".part"]),
+        );
+        files.insert("windows_compatible_filenames".into(), false.into());
+        files.insert("blacklisted_files".into(), json!([".htaccess"]));
     }
     if let Some(core) = caps.get_mut("core").and_then(Value::as_object_mut) {
         // Served by `super::legacy_webdav`, as Nextcloud reports it.
@@ -145,6 +162,10 @@ mod tests {
         assert_eq!(caps["files"]["versioning"], true);
         assert_eq!(caps["files"]["version_labeling"], true);
         assert_eq!(caps["files"]["comments"], true);
+        assert_eq!(
+            caps["files"]["forbidden_filename_characters"],
+            json!(["\\", "/", "\n"])
+        );
         assert_eq!(caps["core"]["webdav-root"], "remote.php/webdav");
         assert_eq!(caps["theming"]["name"], "Nextcloud");
     }
