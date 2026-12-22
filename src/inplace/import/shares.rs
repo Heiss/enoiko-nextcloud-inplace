@@ -9,12 +9,13 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use chrono::{DateTime, NaiveDateTime, Utc};
+use chrono::{DateTime, Utc};
 use uuid::Uuid;
 
 use super::account;
+use super::reminders;
 use super::report::{SHOWN, list};
-use super::source::{Rec, Source};
+use super::source::{Rec, Source, timestamp};
 use super::target::Target;
 use crate::application::ports::authorization_ports::AuthorizationEngine;
 use crate::application::ports::share_ports::ShareStoragePort;
@@ -22,6 +23,7 @@ use crate::domain::entities::share::{Share, ShareItemType};
 use crate::domain::entities::subject_group::{GroupMember, SubjectGroup};
 use crate::domain::repositories::subject_group_repository::SubjectGroupRepository;
 use crate::domain::services::authorization::{Resource, Role, Subject};
+use crate::inplace::dav::systemtags::Object;
 use crate::inplace::shares::{Meta, role_for, write_meta};
 
 /// Nextcloud's share types (`OCP\Share\IShare`).
@@ -53,6 +55,7 @@ struct Shared {
     links: u64,
     calendars: u64,
     address_books: u64,
+    reminders: u64,
     already: u64,
     /// Nextcloud accounts something still waits for, and how much.
     waiting: BTreeMap<String, u64>,
@@ -69,13 +72,14 @@ impl Shared {
     fn print(&self) {
         println!(
             "{} groups with {} members, {} shares, {} public links, {} shared calendars, \
-             {} shared address books ({} imported earlier)",
+             {} shared address books, {} file reminders ({} imported earlier)",
             self.groups,
             self.members,
             self.shares,
             self.links,
             self.calendars,
             self.address_books,
+            self.reminders,
             self.already
         );
         let notes: Vec<String> = self
@@ -182,6 +186,7 @@ pub async fn import(src: &Source, dst: &Target) -> Result<u8, String> {
     run.groups().await?;
     run.files().await?;
     run.dav().await?;
+    run.reminders().await?;
     run.unsupported().await?;
     run.out.print();
     Ok(u8::from(!run.out.problems.is_empty()))
@@ -408,7 +413,7 @@ impl Run<'_> {
         self.people.find(&owner)?;
         // Someone who passed a share on manages what they passed on.
         let by = self.people.find(&r.opt("uid_initiator").unwrap_or(owner))?;
-        let expires = r.opt("expiration").map(|t| expiry(&t)).transpose()?;
+        let expires = r.opt("expiration").map(|t| timestamp(&t)).transpose()?;
         if expires.is_some_and(|t| t <= Utc::now()) {
             return Err(Skip::Never("shares had expired"));
         }
@@ -723,6 +728,63 @@ impl Run<'_> {
         Ok(())
     }
 
+    /// Reminders accounts set on files shared with them.
+    async fn reminders(&mut self) -> Result<(), String> {
+        let mut here: Vec<(String, Uuid)> = self
+            .people
+            .here
+            .iter()
+            .map(|(uid, id)| (uid.clone(), *id))
+            .collect();
+        here.sort();
+        for (uid, user) in here {
+            for r in reminders::list(self.src, &uid, false).await? {
+                let key = format!("{uid}\n{}", r.fileid);
+                if self.is_done("reminder", &key) {
+                    continue;
+                }
+                let saved = self.reminder(user, &key, r.fileid, r.due).await;
+                self.settle(
+                    &format!("reminder of '{uid}' on file {}", r.fileid),
+                    saved,
+                    |o| &mut o.reminders,
+                );
+            }
+        }
+        Ok(())
+    }
+
+    async fn reminder(
+        &self,
+        user: Uuid,
+        key: &str,
+        fileid: i64,
+        due: Result<DateTime<Utc>, String>,
+    ) -> Result<(), Skip> {
+        let object = sqlx::query_as::<_, (String, Uuid)>(
+            "SELECT object_type, object_id FROM storage.nextcloud_object_ids WHERE id = $1",
+        )
+        .bind(fileid)
+        .fetch_optional(self.dst.pool.as_ref())
+        .await
+        .map_err(db)?;
+        let object = match object {
+            Some((kind, id)) if kind == "file" => Object::File(id),
+            Some((_, id)) => Object::Folder(id),
+            None => {
+                return Err(Skip::Never(
+                    "reminders are on files that are not here (yet); a later run looks again",
+                ));
+            }
+        };
+        // Whether the account may see the file is asked when it is due.
+        crate::inplace::reminders::save(&self.dst.pool, user, fileid, object, due?)
+            .await
+            .map_err(db)?;
+        self.record("reminder", key, user, None).await?;
+        Ok(())
+    }
+
     /// Shares other servers made with accounts here.
     async fn unsupported(&mut self) -> Result<(), String> {
         if self.src.has_table("share_external").await? {
@@ -776,13 +838,6 @@ fn group_name(gid: &str) -> String {
     }
 }
 
-/// `oc_share.expiration`, written in UTC.
-fn expiry(s: &str) -> Result<DateTime<Utc>, String> {
-    NaiveDateTime::parse_from_str(s.get(..19).unwrap_or(s), "%Y-%m-%d %H:%M:%S")
-        .map(|t| t.and_utc())
-        .map_err(|_| format!("unreadable expiry date '{s}'"))
-}
-
 /// Whether a share's attributes forbid downloading. The database holds
 /// `[["permissions","download",false]]`, not the objects the API speaks.
 fn download_forbidden(attributes: &str) -> bool {
@@ -820,13 +875,5 @@ mod tests {
         assert!(download_forbidden(r#"[["permissions","download",false]]"#));
         assert!(!download_forbidden(r#"[["permissions","download",true]]"#));
         assert!(!download_forbidden(""));
-    }
-
-    #[test]
-    fn expiry_dates_are_read_from_every_database() {
-        let t = expiry("2099-12-31 23:59:59").unwrap();
-        assert_eq!(expiry("2099-12-31 23:59:59.000000").unwrap(), t);
-        assert_eq!(t.to_rfc3339(), "2099-12-31T23:59:59+00:00");
-        assert!(expiry("soon").is_err());
     }
 }

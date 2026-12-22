@@ -5,6 +5,7 @@
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
+use chrono::{DateTime, NaiveDateTime, Utc};
 use sqlx::any::{AnyConnectOptions, AnyPoolOptions, AnyRow};
 use sqlx::{AnyPool, ConnectOptions, Row, ValueRef};
 
@@ -302,6 +303,13 @@ impl Rec {
     }
 }
 
+/// A `when(…)` column; Nextcloud writes them in UTC.
+pub fn timestamp(s: &str) -> Result<DateTime<Utc>, String> {
+    NaiveDateTime::parse_from_str(s.get(..19).unwrap_or(s), "%Y-%m-%d %H:%M:%S")
+        .map(|t| t.and_utc())
+        .map_err(|_| format!("unreadable date '{s}'"))
+}
+
 fn render(d: Dialect, prefix: &str, sql: &str) -> String {
     let mut out = String::with_capacity(sql.len() + 32);
     let mut rest = sql;
@@ -443,5 +451,13 @@ mod tests {
             db_url(&conf("'dbtype'=>'sqlite3','dbname'=>'owncloud'"), dir).unwrap(),
             "sqlite:///data/owncloud.db?mode=ro"
         );
+    }
+
+    #[test]
+    fn dates_are_read_from_every_database() {
+        let t = timestamp("2099-12-31 23:59:59").unwrap();
+        assert_eq!(timestamp("2099-12-31 23:59:59.000000").unwrap(), t);
+        assert_eq!(t.to_rfc3339(), "2099-12-31T23:59:59+00:00");
+        assert!(timestamp("soon").is_err());
     }
 }

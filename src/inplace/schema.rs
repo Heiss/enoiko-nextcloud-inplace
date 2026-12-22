@@ -415,6 +415,67 @@ const STEPS: &[(i32, &str)] = &[
             tag_id BIGINT REFERENCES inplace.nc_systemtags (id) ON DELETE SET NULL
          );",
     ),
+    (
+        104,
+        // nc_reminders: when an account wants to be reminded of a file
+        // (src/inplace/reminders.rs). The row goes once the reminder is out.
+        // nc_notification_ids: Nextcloud numbers notifications, Enoiko's
+        // have UUIDs (src/inplace/notifications.rs).
+        "ALTER TABLE inplace.nc_import_shared
+            DROP CONSTRAINT nc_import_shared_kind_check,
+            ADD CONSTRAINT nc_import_shared_kind_check
+                CHECK (kind IN ('member', 'share', 'dav', 'reminder'));
+         CREATE TABLE inplace.nc_reminders (
+            id         BIGSERIAL PRIMARY KEY,
+            user_id    UUID NOT NULL REFERENCES auth.users (id) ON DELETE CASCADE,
+            nc_id      BIGINT NOT NULL,
+            file_id    UUID REFERENCES storage.files (id) ON DELETE CASCADE,
+            folder_id  UUID REFERENCES storage.folders (id) ON DELETE CASCADE,
+            due_at     TIMESTAMPTZ NOT NULL,
+            UNIQUE (user_id, nc_id),
+            CHECK ((file_id IS NULL) <> (folder_id IS NULL))
+         );
+         CREATE INDEX nc_reminders_due ON inplace.nc_reminders (due_at);
+         CREATE INDEX nc_reminders_file ON inplace.nc_reminders (file_id);
+         CREATE INDEX nc_reminders_folder ON inplace.nc_reminders (folder_id);
+         CREATE TABLE inplace.nc_notification_ids (
+            id              BIGSERIAL PRIMARY KEY,
+            notification_id UUID NOT NULL UNIQUE
+                            REFERENCES notif.notifications (id) ON DELETE CASCADE
+         );",
+    ),
+    (
+        105,
+        // Subscribed web calendars (src/inplace/subscriptions.rs). The events
+        // are in an Enoiko calendar of their own; this is what makes it a
+        // subscription. NULL strip_*: not said, which Nextcloud takes as yes.
+        // nc_subscription_objects: what the last refresh stored, so the next
+        // one touches only what changed.
+        // nc_calendars.components: what a client created the calendar for,
+        // `VEVENT,VTODO`; NULL: not said.
+        "ALTER TABLE inplace.nc_calendars ADD COLUMN components TEXT;
+         CREATE TABLE inplace.nc_subscriptions (
+            calendar_id       UUID PRIMARY KEY
+                              REFERENCES caldav.calendars (id) ON DELETE CASCADE,
+            source            TEXT NOT NULL,
+            refresh_rate      TEXT,
+            calendar_order    INT NOT NULL DEFAULT 0,
+            strip_todos       BOOLEAN,
+            strip_alarms      BOOLEAN,
+            strip_attachments BOOLEAN,
+            modified_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+            next_refresh_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+            last_error        TEXT
+         );
+         CREATE INDEX nc_subscriptions_next ON inplace.nc_subscriptions (next_refresh_at);
+         CREATE TABLE inplace.nc_subscription_objects (
+            calendar_id UUID NOT NULL
+                        REFERENCES inplace.nc_subscriptions (calendar_id) ON DELETE CASCADE,
+            uid         TEXT NOT NULL,
+            hash        TEXT NOT NULL,
+            PRIMARY KEY (calendar_id, uid)
+         );",
+    ),
     // 200-299: the photo catalogue (src/inplace/photos/).
     (
         200,

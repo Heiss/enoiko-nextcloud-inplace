@@ -20,14 +20,17 @@ pub mod nc_profile;
 pub mod nc_tokens;
 pub mod nc_uid;
 pub mod notes;
+pub mod notifications;
 pub mod oauth2;
 pub mod oauth2_api;
 pub mod ocs_user;
 pub mod photos;
 pub mod props;
+pub mod reminders;
 pub mod schema;
 pub mod share_mounts;
 pub mod shares;
+pub mod subscriptions;
 pub mod text_preview;
 pub mod totp;
 pub mod totp_api;
@@ -44,6 +47,8 @@ pub fn routes(
     axum::Router::new()
         .merge(dav::routes(state.clone()))
         .merge(notes::routes(state.clone()))
+        .merge(notifications::routes(state.clone()))
+        .merge(reminders::routes(state.clone()))
         .merge(shares::routes(state))
         .merge(links::routes())
         .merge(oauth2::routes())
@@ -54,6 +59,8 @@ pub fn routes(
 pub fn declare_policies(reg: &mut crate::application::services::scope_table::PolicyRegistry) {
     dav::declare_policies(reg);
     notes::declare_policies(reg);
+    notifications::declare_policies(reg);
+    reminders::declare_policies(reg);
     shares::declare_policies(reg);
 }
 
@@ -61,6 +68,39 @@ pub fn declare_policies(reg: &mut crate::application::services::scope_table::Pol
 pub fn non_spec_ops() -> Vec<crate::application::ports::scope_ports::Op> {
     let mut ops = dav::non_spec_ops();
     ops.extend(notes::non_spec_ops());
+    ops.extend(notifications::non_spec_ops());
+    ops.extend(reminders::non_spec_ops());
     ops.extend(shares::non_spec_ops());
     ops
+}
+
+/// How often the layer looks for due reminders and calendar subscriptions.
+const TICK: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// Start the layer's background work (one seam in `main.rs`): sending due
+/// reminders and refreshing calendar subscriptions. Two loops of their own
+/// rather than jobs of upstream's scheduler, which runs one job at a time: a
+/// reminder must not wait for hours of maintenance, or for a slow feed.
+pub fn start_background(state: Arc<crate::common::di::AppState>) {
+    let Some(pool) = state.db_pool.clone() else {
+        return;
+    };
+    let (s, p) = (state.clone(), pool.clone());
+    tokio::spawn(async move {
+        loop {
+            if let Err(e) = reminders::send_due(&s, &p).await {
+                tracing::warn!(target: "oxicloud::inplace", error = %e, "reminders not sent");
+            }
+            tokio::time::sleep(TICK).await;
+        }
+    });
+    tokio::spawn(async move {
+        loop {
+            if let Err(e) = subscriptions::refresh_due(&state, &pool).await {
+                tracing::warn!(target: "oxicloud::inplace", error = %e,
+                    "calendar subscriptions not refreshed");
+            }
+            tokio::time::sleep(TICK).await;
+        }
+    });
 }
