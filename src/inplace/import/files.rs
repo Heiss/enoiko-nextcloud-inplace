@@ -26,6 +26,7 @@ use crate::infrastructure::services::audio_metadata_service::AudioMetadataServic
 use crate::infrastructure::services::media_metadata_service::MediaMetadataService;
 use crate::inplace::dav::versions::insert_version;
 use crate::inplace::files::NC_MTIME_FLOOR_EXCLUSIVE;
+use crate::inplace::nc_etags;
 
 /// Files read and stored at the same time.
 const PARALLEL: usize = 4;
@@ -239,6 +240,14 @@ pub async fn import(
     versions(src, &run, &nodes, &placed, rep).await?;
     record_ids(dst, &placed).await?;
     stamp_times(dst, drive.id, &placed).await?;
+    let etags: HashMap<i64, &str> = nodes.iter().map(|n| (n.fileid, n.etag.as_str())).collect();
+    let etags: Vec<(Uuid, &str)> = placed
+        .iter()
+        .filter(|p| !p.is_dir)
+        .filter_map(|p| Some((p.id, *etags.get(&p.fileid)?)))
+        .filter(|(_, etag)| !etag.is_empty())
+        .collect();
+    nc_etags::record(&dst.pool, &etags).await.map_err(db)?;
     favorites(src, dst, uid, user, &placed, rep).await?;
 
     rep.bytes = run.bytes.load(Ordering::Relaxed);

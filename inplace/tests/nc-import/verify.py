@@ -138,7 +138,7 @@ def compare(base: str, uid: str, want: dict):
         if g is None:
             continue
         g, w = ({**x, "mtime": parsedate_to_datetime(x["mtime"]).timestamp()} for x in (g, w))
-        keys = ["dir", "fileid", "id", "favorite"] + ([] if w["dir"] else ["mtime", "size"])
+        keys = ["dir", "fileid", "id", "favorite"] + ([] if w["dir"] else ["mtime", "size", "etag"])
         for k in keys:
             same(g[k], w[k], f"{uid}: {path or '(root)'}: {k}")
         # Folder dates move when Enoiko touches the folder; the import alone
@@ -148,6 +148,11 @@ def compare(base: str, uid: str, want: dict):
     for path, digest in want["sha256"].items():
         s, content = c.request("GET", f"{c.files}/{q(path)}")
         same((s, hashlib.sha256(content).hexdigest()), (200, digest), f"{uid}: {path}: content")
+    # A client that asks with the ETag it remembers is not sent the file again.
+    etag = want["tree"]["archive.zip"]["etag"] if "archive.zip" in want["tree"] else None
+    if etag:
+        s, _ = c.request("GET", f"{c.files}/archive.zip", headers={"If-None-Match": etag})
+        same(s, 304, f"{uid}: the old ETag still counts")
     same(c.versions(got), want["versions"], f"{uid}: old versions, their labels and content")
     same(c.trash(), want["trash"], f"{uid}: trash")
 
@@ -291,6 +296,12 @@ def scenario(server: Server, want: dict):
     c = Client(base, "Alice", users["Alice"]["app_passwords"][0])
     c.put_file("only in Enoiko.txt", b"new\n", 1_700_000_000)
     new_id = c.tree()["only in Enoiko.txt"]["fileid"]
+    # Changed under the old ETag, as a client's upload does; then it has a new one.
+    old = users["Alice"]["tree"][".hidden"]["etag"]
+    for body, status in ((b"changed\n", 204), (b"again\n", 412)):
+        s, _ = c.request("PUT", f"{c.files}/.hidden", body=body, headers={"If-Match": old})
+        same(s, status, "an upload over the old ETag")
+    check(c.tree()[".hidden"]["etag"] != old, "a changed file has another ETag")
     highest = max(int(v["fileid"]) for u in users.values() for v in u["tree"].values())
     check(int(new_id) > highest + 1000, "ids of new files stay clear of Nextcloud's", new_id)
     code, out = imports("--user", "Alice")

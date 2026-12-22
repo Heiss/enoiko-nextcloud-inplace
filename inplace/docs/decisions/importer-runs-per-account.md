@@ -65,8 +65,8 @@ account off.
   clients reach is outside the importer.
 * Enoiko names a calendar object `<UID>.ics`. Where Nextcloud used another
   name, clients fetch that object again once.
-* ETags are Enoiko's own, so clients compare or fetch their files once after
-  the switch.
+* Desktop clients download no unchanged file again: file
+  [ETags are kept](nc-etags-kept.md).
 * File dates follow Nextcloud's own lower bound
   ([X-OC-Mtime](nc-client-mtime.md)).
 * CI runs the suite against MariaDB. PostgreSQL and SQLite sources were run by

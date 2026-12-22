@@ -10,6 +10,7 @@
 * [The Nextcloud importer is a subcommand of the enoiko binary](importer-is-an-enoiko-subcommand.md) - The import runs as `enoiko nextcloud …` CLI calls, not as a separate script.
 * [Accounts are imported one at a time, whole or not at all](importer-runs-per-account.md) - How `enoiko nextcloud import` works: per account, switched on only when complete, restartable, file ids and instance id kept.
 * [Shares come last, once, and never with more rights than before](importer-shares-last.md) - How `enoiko nextcloud shares` brings groups, shares, public links and shared calendars after the accounts, and what it leaves out.
+* [Unchanged files keep the ETag they had in Nextcloud](nc-etags-kept.md) - Why the importer records file ETags, so desktop clients do not download everything again.
 * [Nextcloud app passwords keep working](nc-app-passwords-keep-working.md) - Imported app passwords hold Nextcloud's token digest and are checked with its secret.
 * [Contacts are read back as they were written](nc-vcards-as-written.md) - The Nextcloud DAV front answers with the stored vCard, 4.0 converted to 3.0 on demand.
 * [Photo ML runs as pure-Rust inference in the binary](photo-ml-in-rust.md) - Face recognition and semantic search run inside the static binary by default; an external ML worker is optional by config.

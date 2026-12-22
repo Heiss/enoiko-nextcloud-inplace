@@ -280,6 +280,16 @@ const STEPS: &[(i32, &str)] = &[
          CREATE INDEX nc_import_shared_owner ON inplace.nc_import_shared (owner_id);
          CREATE INDEX nc_import_shared_recipient ON inplace.nc_import_shared (recipient_id);",
     ),
+    (
+        102,
+        // Nextcloud's ETag of an imported file, sent as long as the one
+        // Enoiko computes is still `own_etag` (src/inplace/nc_etags.rs).
+        "CREATE TABLE inplace.nc_file_etags (
+            file_id  UUID PRIMARY KEY REFERENCES storage.files (id) ON DELETE CASCADE,
+            own_etag TEXT NOT NULL,
+            nc_etag  TEXT NOT NULL
+         );",
+    ),
 ];
 
 /// Arbitrary, fixed: the advisory-lock key of the layer's migrator.
