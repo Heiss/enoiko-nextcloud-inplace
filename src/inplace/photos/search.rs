@@ -134,14 +134,10 @@ impl Search {
             .map_err(|e: Arc<sqlx::Error>| sqlx::Error::Protocol(e.to_string()))
     }
 
-    /// Contents by how many of the words they match, newest first.
+    /// Contents that match most of the words, those that match more first,
+    /// then the newest.
     async fn by_word(&self, caller: Uuid, query: &str) -> sqlx::Result<Vec<String>> {
-        let words: Vec<String> = query
-            .split_whitespace()
-            .filter(|w| w.chars().count() > 1)
-            .take(MAX_WORDS)
-            .map(like)
-            .collect();
+        let words: Vec<String> = words(query).into_iter().map(like).collect();
         sqlx::query_scalar(
             "WITH accessible AS MATERIALIZED (
                  SELECT drive_id FROM storage.caller_accessible_drives($1, 'include_in_photo_index')
@@ -171,6 +167,7 @@ impl Search {
                JOIN accessible a ON a.drive_id = f.drive_id
               WHERE NOT f.is_trashed AND f.mime_type LIKE 'image/%'
               GROUP BY f.blob_hash
+             HAVING 2 * count(DISTINCT h.ord) > cardinality($2)
               ORDER BY count(DISTINCT h.ord) DESC, max(f.media_sort_date) DESC, f.blob_hash
               LIMIT $3",
         )
@@ -199,6 +196,27 @@ impl Search {
         .bind(hashes)
         .fetch_all(self.pool.as_ref())
         .await
+    }
+}
+
+/// The words of a query that say something. Without the others "a person on
+/// a snowboard" would find every photo tagged "Telefon".
+fn words(query: &str) -> Vec<&str> {
+    const FILLERS: [&str; 48] = [
+        "a", "am", "an", "and", "at", "auf", "aus", "bei", "bild", "bilder", "by", "das", "dem",
+        "den", "der", "des", "die", "ein", "eine", "einem", "einen", "einer", "foto", "fotos",
+        "from", "für", "im", "image", "in", "is", "ist", "mit", "neben", "of", "on", "photo",
+        "photos", "picture", "pictures", "the", "to", "und", "unter", "vom", "von", "vor", "with",
+        "zu",
+    ];
+    let all = || query.split_whitespace().take(MAX_WORDS);
+    let telling: Vec<&str> = all()
+        .filter(|w| w.chars().count() > 1 && !FILLERS.contains(&w.to_lowercase().as_str()))
+        .collect();
+    if telling.is_empty() {
+        all().collect()
+    } else {
+        telling
     }
 }
 
@@ -320,6 +338,16 @@ mod tests {
     fn what_both_searches_find_comes_first() {
         let list = |s: &str| s.chars().map(String::from).collect::<Vec<_>>();
         assert_eq!(merge(&[list("ab"), list("cb")]), ["b", "a", "c"]);
+    }
+
+    // "on" once matched the tag "Telefon", so phones answered a search for
+    // a person on a snowboard.
+    #[test]
+    fn small_words_are_left_out_unless_there_is_nothing_else() {
+        assert_eq!(words("a person on a Snowboard"), ["person", "Snowboard"]);
+        assert_eq!(words("Fotos von Erika"), ["Erika"]);
+        assert_eq!(words("Fotos"), ["Fotos"]);
+        assert!(words("  ").is_empty());
     }
 
     #[test]

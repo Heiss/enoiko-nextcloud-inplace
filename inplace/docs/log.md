@@ -1,6 +1,7 @@
 # Update Log
 
 ## 2026-12-22
+* **Update**: Enoiko's photo view has a tab "Search" (`GET /api/photos/search`). Words like "on" and "von" no longer count in a photo search, and a photo must match most of the others.
 * **Decision** (draft): [photo albums](decisions/nc-photo-albums.md) under `/remote.php/dav/photos/<uid>/albums/` in two layer tables (schema step 201), measured on the reference and pinned by `test_photo_albums.py`. Shared albums, places and `PUT` into an album are open.
 * **Update**: Photo catalogue implemented ([decision](decisions/photo-ml-in-rust.md), [playbook](playbooks/photo-catalogue.md)): `src/inplace/photos/` queues every photo in Files, finds faces, sets system tags and answers a `photos` provider in unified search; models run in the binary (`tract`) or in `enoiko photos worker`. Layer schema step 200. The roadmap no longer has an Immich import.
 * **Update**: step 1 of [share mounts](decisions/nc-share-mounts.md). Incoming user shares are listed in the recipient's tree with Nextcloud's props, and reads and writes below them reach the owner's folder. `DELETE` or `MOVE` of the mount root changes only the recipient's view. Schema step 10 adds `inplace.nc_share_targets`, shared with the importer. Pinned by `test_share_mounts.py`.

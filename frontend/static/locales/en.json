@@ -228,6 +228,9 @@
     "tab_moments": "Moments",
     "tab_places": "Places",
     "tab_people": "People",
+    "tab_search": "Search",
+    "search_placeholder": "Beach, a name, a description…",
+    "search_empty": "No matching photos",
     "map_loading": "Loading map…",
     "map_error": "Could not load the map",
     "dedup_dialog": {

@@ -126,6 +126,7 @@ function resetFeatures() {
 		photos: true,
 		places: true,
 		faces: false,
+		photo_search: false,
 		video_thumbnails: true,
 		external_mounts: false,
 		webdav: true,

@@ -38,7 +38,10 @@ three photos.
 # Use it
 
 * **Search** in a Nextcloud app or the unified search: "Strand", the name
-  of a person, or a sentence. Results are under "Photos".
+  of a person, or a sentence. Results are under "Photos". In Enoiko's photo
+  view there is a tab "Search" for the same. A photo has to match more than
+  half of the words that say something; a sentence is also compared with what
+  is in the picture.
 * **Tags** are ordinary Nextcloud tags. Take a wrong one off and it stays
   off.
 * **People** are in Enoiko's photo view, where they get their names.
