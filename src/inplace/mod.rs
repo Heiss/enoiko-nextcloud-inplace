@@ -5,6 +5,7 @@
 //! reach it only through the seams registered in
 //! `inplace/docs/progress/seams.md`.
 
+pub mod activity;
 pub mod capabilities;
 #[cfg(all(test, feature = "integration_tests"))]
 mod chunk_order_tests;
@@ -45,6 +46,7 @@ pub fn routes(
     state: Arc<crate::common::di::AppState>,
 ) -> axum::Router<Arc<crate::common::di::AppState>> {
     axum::Router::new()
+        .merge(activity::routes(state.clone()))
         .merge(dav::routes(state.clone()))
         .merge(notes::routes(state.clone()))
         .merge(notifications::routes(state.clone()))
@@ -57,6 +59,7 @@ pub fn routes(
 /// Policy declarations for those routes (one seam in
 /// `interfaces/api/policy_declarations.rs`).
 pub fn declare_policies(reg: &mut crate::application::services::scope_table::PolicyRegistry) {
+    activity::declare_policies(reg);
     dav::declare_policies(reg);
     notes::declare_policies(reg);
     notifications::declare_policies(reg);
@@ -67,6 +70,7 @@ pub fn declare_policies(reg: &mut crate::application::services::scope_table::Pol
 /// The operations of [`declare_policies`], which appear in no spec.
 pub fn non_spec_ops() -> Vec<crate::application::ports::scope_ports::Op> {
     let mut ops = dav::non_spec_ops();
+    ops.extend(activity::non_spec_ops());
     ops.extend(notes::non_spec_ops());
     ops.extend(notifications::non_spec_ops());
     ops.extend(reminders::non_spec_ops());
@@ -77,8 +81,14 @@ pub fn non_spec_ops() -> Vec<crate::application::ports::scope_ports::Op> {
 /// How often the layer looks for due reminders and calendar subscriptions.
 const TICK: std::time::Duration = std::time::Duration::from_secs(30);
 
+/// How often queued activity is fanned out to the streams, and how often
+/// old activity is swept.
+const ACTIVITY_TICK: std::time::Duration = std::time::Duration::from_secs(3);
+const ACTIVITY_EXPIRY: std::time::Duration = std::time::Duration::from_secs(24 * 3600);
+
 /// Start the layer's background work (one seam in `main.rs`): sending due
-/// reminders and refreshing calendar subscriptions. Two loops of their own
+/// reminders, fanning out activity and refreshing calendar subscriptions.
+/// Loops of their own
 /// rather than jobs of upstream's scheduler, which runs one job at a time: a
 /// reminder must not wait for hours of maintenance, or for a slow feed.
 pub fn start_background(state: Arc<crate::common::di::AppState>) {
@@ -92,6 +102,26 @@ pub fn start_background(state: Arc<crate::common::di::AppState>) {
                 tracing::warn!(target: "oxicloud::inplace", error = %e, "reminders not sent");
             }
             tokio::time::sleep(TICK).await;
+        }
+    });
+    let p = pool.clone();
+    tokio::spawn(async move {
+        let mut last_expiry = std::time::Instant::now() - ACTIVITY_EXPIRY;
+        loop {
+            match activity::drain(&p).await {
+                // Something was queued: look again at once until empty.
+                Ok(n) if n > 0 => continue,
+                Ok(_) => {}
+                Err(e) => tracing::warn!(target: "oxicloud::inplace", error = %e,
+                    "activity not fanned out"),
+            }
+            if last_expiry.elapsed() >= ACTIVITY_EXPIRY {
+                last_expiry = std::time::Instant::now();
+                if let Err(e) = activity::expire(&p).await {
+                    tracing::warn!(target: "oxicloud::inplace", error = %e, "activity not expired");
+                }
+            }
+            tokio::time::sleep(ACTIVITY_TICK).await;
         }
     });
     tokio::spawn(async move {
