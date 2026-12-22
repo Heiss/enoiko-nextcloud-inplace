@@ -274,6 +274,35 @@ pub async fn begin(pool: &PgPool, user: Uuid) -> Result<String, DomainError> {
     Ok(base32_encode(&secret))
 }
 
+/// For the importer: store a secret taken over from Nextcloud (raw bytes,
+/// already decrypted), enabled or not, replacing any existing one. The
+/// encryption stays in this module.
+pub async fn import_secret(
+    pool: &PgPool,
+    user: Uuid,
+    secret: &[u8],
+    enabled: bool,
+) -> Result<(), DomainError> {
+    let key = key()?;
+    let (nonce, ct) = encrypt(key, secret)?;
+    sqlx::query(
+        "INSERT INTO inplace.nc_totp (user_id, secret_enc, nonce, key_id, enabled, last_step)
+         VALUES ($1, $2, $3, $4, $5, NULL)
+         ON CONFLICT (user_id) DO UPDATE
+            SET secret_enc = EXCLUDED.secret_enc, nonce = EXCLUDED.nonce,
+                key_id = EXCLUDED.key_id, enabled = EXCLUDED.enabled, last_step = NULL",
+    )
+    .bind(user)
+    .bind(ct)
+    .bind(nonce)
+    .bind(key_id(key))
+    .bind(enabled)
+    .execute(pool)
+    .await
+    .map_err(db)?;
+    Ok(())
+}
+
 /// Use a code: true when it matched a step newer than the last one used,
 /// which is then recorded. `enabled` selects the row state it may match.
 async fn use_code(
