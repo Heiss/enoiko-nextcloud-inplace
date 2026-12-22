@@ -13,9 +13,10 @@ import re
 import uuid
 from html import escape, unescape
 
+import pytest
 import requests
 
-from test_share_mounts import _group_with
+from test_share_mounts import _group_with, _token
 
 FIXTURE = bytes.fromhex(
     "89504e470d0a1a0a0000000d4948445200000001000000010802000000907753de"
@@ -25,7 +26,8 @@ NS = ('xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns" '
       'xmlns:nc="http://nextcloud.org/ns"')
 PROPS = (f"<d:propfind {NS}><d:prop><d:resourcetype/><d:getetag/><d:getcontentlength/>"
          "<nc:nbItems/><nc:last-photo/><nc:location/><nc:dateRange/><nc:collaborators/>"
-         "<nc:original-name/><nc:photos-collection-file-original-filename/><nc:photos-album-file-origin/><nc:file-name/><oc:fileid/><oc:favorite/>"
+         "<nc:original-name/><nc:photos-collection-file-original-filename/>"
+         "<nc:photos-album-file-origin/><nc:file-name/><oc:fileid/><oc:favorite/>"
          "<oc:permissions/></d:prop></d:propfind>")
 
 
@@ -297,3 +299,107 @@ def test_an_album_shared_with_a_group(target):
         drop_group()
         alice.delete(own)
         bob.delete(f"{bf}/{stem}.png")
+
+
+def test_an_album_with_a_public_link(target):
+    alice, af, ap = _session(target, "Alice")
+    base = target["base_url"]
+    stem = f"pin-{uuid.uuid4().hex[:8]}"
+    own, name = f"{ap}/albums/{stem}", f"{stem}.png"
+    # Whoever has the link has no account.
+    guest = requests.Session()
+
+    def token():
+        [(link, kind)] = _people(_list(alice, own, "0")[0])
+        assert kind == "3"
+        return link
+
+    try:
+        assert alice.request("MKCOL", own).status_code == 201
+        assert _put(alice, af, name, own) == 201
+        # The server chooses the token, and an album has one.
+        assert " 200 " in _share(alice, own, ("mine", 3)).text
+        link = token()
+        assert re.fullmatch(r"\w{32}", link)
+        _share(alice, own, ("other", 3), ("another", 3))
+        assert re.fullmatch(r"\w{32}", link := token())
+
+        public = f"{base}/remote.php/dav/photospublic/{link}"
+        album, (href, photo, _) = _list(guest, public)
+        assert album[0].endswith(f"/remote.php/dav/photospublic/{link}/")
+        assert album[1]["original-name"] == stem and album[1]["nbItems"] == "1"
+        # Not whose it is.
+        assert _people(album) == []
+        assert target["users"]["Alice"]["login"] not in album[2]
+        assert (photo["file-name"], photo["permissions"]) == (name, "G")
+        item, fid = base + href, photo["fileid"]
+        assert guest.get(item).content == FIXTURE
+        part = guest.get(item, headers={"Range": "bytes=0-9"})
+        assert (part.status_code, part.content) == (206, FIXTURE[:10])
+
+        photos = f"{base}/index.php/apps/photos"
+        preview = f"{photos}/api/v1/publicPreview/{fid}?x=32&y=32&token="
+        assert guest.get(preview + link).headers["Content-Type"].startswith("image/")
+        assert guest.get(preview + "nope").status_code == 404
+        assert guest.get(f"{photos}/api/v1/preview/{fid}?x=32&y=32").status_code == 401
+        page = guest.get(f"{photos}/public/{link}")
+        assert page.status_code == 200
+        assert page.headers["Content-Type"].lower().startswith("text/html")
+
+        for method, url in [("DELETE", item), ("DELETE", public), ("PUT", f"{public}/z.png"),
+                            ("MKCOL", f"{public}/z"), ("MOVE", public)]:
+            r = guest.request(method, url, headers={"Destination": f"{public}x"})
+            assert r.status_code == 403, method
+        assert _patch(guest, item, "<oc:favorite>1</oc:favorite>").status_code == 403
+        assert guest.request("PROPFIND", f"{base}/remote.php/dav/photospublic/{stem}",
+                             headers={"Depth": "0"}).status_code == 404
+
+        # No link, no album; and the next link is another one.
+        _share(alice, own)
+        assert guest.get(item).status_code == 404
+        assert guest.get(preview + link).status_code == 404
+        _share(alice, own, (link, 3))
+        assert token() != link
+    finally:
+        alice.delete(own)
+        alice.delete(f"{af}/{name}")
+
+
+def test_an_album_respects_the_policy_of_the_drive(target):
+    """An album would be a way around ``forbid_public_links`` and
+    ``forbid_sharing``, which upstream checks where links and grants are made."""
+    if target.get("target") != "enoiko":
+        pytest.skip("Nextcloud has no such policies")
+    alice, af, ap = _session(target, "Alice")
+    bob, _, bp = _session(target, "bob")
+    base, h = target["base_url"], _token(target, "Alice")
+    stem = f"pin-{uuid.uuid4().hex[:8]}"
+    own, name = f"{ap}/albums/{stem}", f"{stem}.png"
+    seen = f"{bp}/sharedalbums/{stem} ({target['users']['Alice']['login']})"
+    [drive] = [d["id"] for d in requests.get(f"{base}/api/drives", headers=h).json()
+               if d.get("default_for_user")]
+
+    def policy(**changes):
+        # An administrator's, for one's own personal drive too.
+        r = requests.patch(f"{base}/api/drives/{drive}/policies", json=changes,
+                           headers=_token(target, "admin"))
+        assert r.status_code in (200, 204), r.text
+
+    try:
+        assert alice.request("MKCOL", own).status_code == 201
+        assert _put(alice, af, name, own) == 201
+        _share(alice, own, ("", 3), (target["users"]["bob"]["login"], 0))
+        link = dict((t, i) for i, t in _people(_list(alice, own, "0")[0]))["3"]
+        public = f"{base}/remote.php/dav/photospublic/{link}"
+        guest = requests.Session()
+        assert _names(guest, public) == _names(bob, seen) == {name}
+        policy(forbid_public_links=True)
+        assert _names(guest, public) == set()
+        assert _names(bob, seen) == {name}
+        policy(forbid_public_links=False, forbid_sharing=True)
+        assert _names(guest, public) == _names(bob, seen) == set()
+        assert _names(alice, own) == {name}
+    finally:
+        policy(forbid_public_links=False, forbid_sharing=False)
+        alice.delete(own)
+        alice.delete(f"{af}/{name}")

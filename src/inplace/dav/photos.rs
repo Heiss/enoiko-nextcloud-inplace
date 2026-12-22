@@ -16,6 +16,11 @@
 //!
 //! `sharedalbums/<name> (<owner>)/` is an album someone else shared with the
 //! caller. Its photos work the same; `DELETE` leaves it. `places/` is empty.
+//!
+//! `/remote.php/dav/photospublic/<token>/` is an album for whoever has its
+//! public link, without an account, and read-only. [`super::album_page`]
+//! shows it in a browser.
+//!
 //! Who sees what is decided in [`super::albums`].
 //! Decision: `inplace/docs/decisions/nc-photo-albums.md`.
 
@@ -30,12 +35,15 @@ use axum::{
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use super::albums::{Album, Albums, Collaborator, GROUP, Photo, USER, Via, Wanted};
+use super::albums::{Album, Albums, Collaborator, GROUP, Photo, USER, VISITOR, Via, Wanted};
 use super::collection;
 use super::xml::{self, DAV, NC, OC, Value, qn};
 use crate::application::adapters::webdav_adapter::{PropFindType, QualifiedName};
 use crate::application::ports::folder_ports::FolderUseCase;
+use crate::application::ports::scope_ports::ScopeSet;
 use crate::common::di::AppState;
+use crate::domain::entities::presented_token::PresentedToken;
+use crate::domain::entities::user::{CallerKind, UserRole};
 use crate::interfaces::errors::AppError;
 use crate::interfaces::middleware::auth::{AuthUser, CurrentCaller};
 use crate::interfaces::nextcloud::preview_handler;
@@ -45,6 +53,7 @@ use crate::interfaces::nextcloud::webdav_handler::{
 };
 
 const PREFIX: &str = "/remote.php/dav/photos/";
+const PUBLIC: &str = "/remote.php/dav/photospublic/";
 
 fn no_album() -> AppError {
     AppError::not_found("album not found")
@@ -90,10 +99,32 @@ impl Place {
     }
 }
 
-fn place_of(album: &Album) -> Place {
-    match album.via {
-        Via::Own => Place::Own,
-        Via::User | Via::Group => Place::Shared,
+/// Whose view of the albums an answer describes, which decides its
+/// addresses.
+#[derive(Clone, Copy)]
+pub(super) enum View<'a> {
+    /// The account with this uid.
+    Account(&'a str),
+    /// Whoever has the public link with this token.
+    Link(&'a str),
+}
+
+impl View<'_> {
+    fn album(self, album: &Album) -> String {
+        match self {
+            Self::Account(uid) => {
+                let place = match album.via {
+                    Via::Own => Place::Own,
+                    Via::User | Via::Group | Via::Link => Place::Shared,
+                };
+                href(uid, &[place.segment(), &album.title()])
+            }
+            Self::Link(token) => format!("{}{PUBLIC}{}", super::base(), super::seg(token)),
+        }
+    }
+
+    pub(super) fn photo(self, album: &Album, photo: &Photo) -> String {
+        format!("{}/{}", self.album(album), super::seg(&photo.segment()))
     }
 }
 
@@ -242,7 +273,8 @@ async fn dispatch(state: &Arc<AppState>, req: Request) -> Result<Response, AppEr
         ("GET" | "HEAD", Target::Item(place, name, item)) => {
             let album = place.find(&albums, &name).await?;
             let photo = albums.photo(&album, &item).await?;
-            content(state, req, &session, &photo).await
+            let by = acting_as(&session.user, photo.by);
+            content(state, req, by, &photo).await
         }
         ("PROPPATCH", Target::Album(Place::Own, name)) => {
             let album = albums.find(&name).await?.ok_or_else(no_album)?;
@@ -269,7 +301,7 @@ async fn dispatch(state: &Arc<AppState>, req: Request) -> Result<Response, AppEr
         ("PROPPATCH", Target::Item(place, name, item)) => {
             let album = place.find(&albums, &name).await?;
             let photo = albums.photo(&album, &item).await?;
-            let href = photo_href(super::uid(&session), &album, &photo);
+            let href = View::Account(super::uid(&session)).photo(&album, &photo);
             let mut r = xml::Response::new(href);
             for (prop, value) in updates(req).await? {
                 if prop.namespace == OC && prop.name == "favorite" {
@@ -385,6 +417,16 @@ pub async fn preview(
     };
     // Whoever it is, the preview handler authorizes them for the file.
     let by = albums.contributor(file).await?.unwrap_or(user.id);
+    render_preview(state, acting_as(&user.0, by), id, &size, req).await
+}
+
+async fn render_preview(
+    state: Arc<AppState>,
+    by: Arc<CurrentCaller>,
+    id: i64,
+    size: &Size,
+    req: Request,
+) -> Result<Response, AppError> {
     let mut query = format!("/?fileId={id}");
     for (name, v) in [("x", size.x), ("y", size.y)] {
         if let Some(v) = v {
@@ -395,10 +437,9 @@ pub async fn preview(
         .parse()
         .ok()
         .and_then(|uri| Query::try_from_uri(&uri).ok())
-        .ok_or_else(gone)?;
-    let by = AuthUser(acting_as(&user.0, by));
+        .ok_or_else(|| AppError::not_found("no preview"))?;
     Ok(
-        preview_handler::handle_preview(State(state), by, params, req)
+        preview_handler::handle_preview(State(state), AuthUser(by), params, req)
             .await
             .into_response(),
     )
@@ -410,14 +451,131 @@ pub struct Size {
     y: Option<u32>,
 }
 
+// ─── Public links ────────────────────────────────────────────────────────
+
+/// The album behind a public link, and nothing else: what a visitor may see
+/// starts from the token.
+pub(super) async fn public_album(
+    state: &Arc<AppState>,
+    token: &str,
+) -> Result<(Album, Vec<Arc<Photo>>), AppError> {
+    let pool = pool(state)?;
+    let albums = visitor(state, &pool);
+    let album = albums.find_public(token).await?.ok_or_else(no_album)?;
+    let photos = albums.photos_of(&album).await?;
+    Ok((album, photos))
+}
+
+fn visitor<'a>(state: &'a Arc<AppState>, pool: &'a PgPool) -> Albums<'a> {
+    Albums {
+        state,
+        pool,
+        caller: VISITOR,
+    }
+}
+
+/// Whoever added `photo`, reduced to reading files: a visitor has no
+/// identity the file could be read with.
+fn contributor(photo: &Photo) -> Arc<CurrentCaller> {
+    Arc::new(CurrentCaller {
+        id: photo.by,
+        username: Arc::from(""),
+        email: Arc::from(""),
+        kind: CallerKind::Internal(UserRole::User),
+        dpop_jkt: None,
+        token: PresentedToken::default(),
+        scopes: ScopeSet::ring(),
+    })
+}
+
+/// `/remote.php/dav/photospublic/<token>[/<item>]`.
+pub async fn handle_public(State(state): State<Arc<AppState>>, req: Request) -> Response {
+    match dispatch_public(&state, req).await {
+        Ok(r) => r,
+        Err(e) => e.into_response(),
+    }
+}
+
+async fn dispatch_public(state: &Arc<AppState>, req: Request) -> Result<Response, AppError> {
+    let segs = collection::segments_after(&req, PUBLIC)
+        .ok_or_else(|| AppError::bad_request("invalid path"))?;
+    let (token, item) = match segs.as_slice() {
+        [token] => (token, None),
+        [token, item] => (token, Some(item)),
+        _ => return Err(no_album()),
+    };
+    let method = req.method().as_str().to_owned();
+    if method == "OPTIONS" {
+        return Ok(super::options_response(
+            "OPTIONS, GET, HEAD, PROPFIND",
+            "1, 3",
+        ));
+    }
+    let pool = pool(state)?;
+    let albums = visitor(state, &pool);
+    let album = albums.find_public(token).await?.ok_or_else(no_album)?;
+    let view = View::Link(token);
+    match (method.as_str(), item) {
+        ("PROPFIND", item) => {
+            let children = super::depth(&req) > 0;
+            let props = super::read_propfind(req)
+                .await
+                .map_err(|_| AppError::bad_request("invalid PROPFIND body"))?;
+            let photo = |p: &Photo| photo_response(view, &album, p, VISITOR, &props);
+            let out = match item {
+                Some(item) => vec![photo(&*albums.photo(&album, item).await?)],
+                None => {
+                    let photos = albums.photos_of(&album).await?;
+                    let mut out = vec![album_response(view, &album, &photos, &[], &props)];
+                    if children {
+                        out.extend(photos.iter().map(|p| photo(p)));
+                    }
+                    out
+                }
+            };
+            Ok(super::multistatus_response(xml::multistatus(&out)))
+        }
+        ("GET" | "HEAD", Some(item)) => {
+            let photo = albums.photo(&album, item).await?;
+            content(state, req, contributor(&photo), &photo).await
+        }
+        _ => Err(AppError::forbidden("a public album is read-only")),
+    }
+}
+
+#[derive(Debug, serde::Deserialize)]
+pub struct Link {
+    token: String,
+}
+
+/// `/apps/photos/api/v1/publicPreview/<fileid>?token=…`.
+pub async fn public_preview(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<i64>,
+    Query(link): Query<Link>,
+    Query(size): Query<Size>,
+    req: Request,
+) -> Result<Response, AppError> {
+    let pool = pool(&state)?;
+    let photo = {
+        let albums = visitor(&state, &pool);
+        let album = albums
+            .find_public(&link.token)
+            .await?
+            .ok_or_else(no_album)?;
+        albums.photo_by_id(&album, id).await?
+    };
+    render_preview(state, contributor(&photo), id, &size, req).await
+}
+
 /// The file itself, ranges and conditions included, from the files handler:
 /// the photo's folder as the tree and its name as the path. The handler
-/// authorizes the file again, for whoever added it: the album shows it on
+/// authorizes the file again, for `by`, who added it: the album shows it on
 /// their authority. Reading only; the caller stays out of the file's tree.
 async fn content(
     state: &Arc<AppState>,
     req: Request,
-    session: &NcSession,
+    by: Arc<CurrentCaller>,
     photo: &Photo,
 ) -> Result<Response, AppError> {
     let gone = || AppError::not_found("photo not found");
@@ -429,8 +587,8 @@ async fn content(
         .await
         .map_err(|_| gone())?;
     let session = SharedNcSession::from_arc(Arc::new(NcSession {
-        user: acting_as(&session.user, photo.by),
-        raw_username: session.raw_username.clone(),
+        raw_username: by.username.to_string(),
+        user: by,
         chroot: Some(Arc::new(folder)),
     }));
     let (parts, _) = req.into_parts();
@@ -453,6 +611,7 @@ async fn propfind(
     let props = super::read_propfind(req)
         .await
         .map_err(|_| AppError::bad_request("invalid PROPFIND body"))?;
+    let view = View::Account(uid);
     let mut out = Vec::new();
     match target {
         Target::Home => {
@@ -479,7 +638,7 @@ async fn propfind(
                 for album in &list {
                     let photos = photos.remove(&album.id).unwrap_or_default();
                     let people = people.remove(&album.id).unwrap_or_default();
-                    out.push(album_response(uid, album, &photos, &people, &props));
+                    out.push(album_response(view, album, &photos, &people, &props));
                 }
             }
         }
@@ -488,19 +647,19 @@ async fn propfind(
             let photos = albums.photos_of(&album).await?;
             let mut people = albums.collaborators(std::slice::from_ref(&album)).await?;
             let people = people.remove(&album.id).unwrap_or_default();
-            out.push(album_response(uid, &album, &photos, &people, &props));
+            out.push(album_response(view, &album, &photos, &people, &props));
             if children {
                 out.extend(
                     photos
                         .iter()
-                        .map(|p| photo_response(uid, &album, p, albums.caller, &props)),
+                        .map(|p| photo_response(view, &album, p, albums.caller, &props)),
                 );
             }
         }
         Target::Item(place, name, item) => {
             let album = place.find(albums, &name).await?;
             let photo = albums.photo(&album, &item).await?;
-            out.push(photo_response(uid, &album, &photo, albums.caller, &props));
+            out.push(photo_response(view, &album, &photo, albums.caller, &props));
         }
         Target::Nowhere => return Err(AppError::not_found("not found")),
     }
@@ -568,22 +727,19 @@ fn people(album: &Album, collaborators: &[Collaborator]) -> Value {
             .collect(),
         Via::User => one(&owner.uid, &owner.label, USER),
         Via::Group => one(&owner.uid, &owner.label, GROUP),
+        // The link says nothing about who is behind it.
+        Via::Link => String::new(),
     })
 }
 
-fn photo_href(uid: &str, album: &Album, photo: &Photo) -> String {
-    let place = place_of(album).segment();
-    href(uid, &[place, &album.title(), &photo.segment()])
-}
-
 fn album_response(
-    uid: &str,
+    view: View<'_>,
     album: &Album,
     photos: &[Arc<Photo>],
     collaborators: &[Collaborator],
     props: &PropFindType,
 ) -> xml::Response {
-    let href = collection_href(uid, &[place_of(album).segment(), &album.title()]);
+    let href = view.album(album) + "/";
     answer(href, props, &[(DAV, "resourcetype")], |ns, name| {
         match (ns, name) {
             (DAV, "resourcetype") => Some(is_collection()),
@@ -611,7 +767,7 @@ fn has_preview(mime: &str) -> bool {
 }
 
 fn photo_response(
-    uid: &str,
+    view: View<'_>,
     album: &Album,
     p: &Photo,
     caller: Uuid,
@@ -624,7 +780,7 @@ fn photo_response(
         (DAV, "getetag"),
         (DAV, "getcontenttype"),
     ];
-    let href = photo_href(uid, album, p);
+    let href = view.photo(album, p);
     answer(href, props, &ALL, |ns, name| match (ns, name) {
         (DAV, "resourcetype") => Some(Value::Empty),
         // Without quotes, unlike below files/.
@@ -646,7 +802,10 @@ fn photo_response(
             .map(|(w, h)| Value::Xml(format!("<width>{w}</width><height>{h}</height>"))),
         (NC, "metadata-photos-original_date_time") => text(p.taken),
         (NC, "has-preview") => text(has_preview(&p.file.mime_type)),
-        (OC, "permissions") => text("GDNVW"),
+        (OC, "permissions") => text(match view {
+            View::Account(_) => "GDNVW",
+            View::Link(_) => "G",
+        }),
         (OC, "fileid") => text(p.nc_id),
         (OC, "favorite") => text(u8::from(p.favorite)),
         _ => None,
@@ -714,7 +873,13 @@ mod tests {
     fn a_shared_album_names_its_owner() {
         let props = PropFindType::Prop(vec![qn(NC, "collaborators"), qn(NC, "original-name")]);
         for (via, kind) in [(Via::User, 0), (Via::Group, 1)] {
-            let xml = xml::multistatus(&[album_response("bob", &album(via), &[], &[], &props)]);
+            let xml = xml::multistatus(&[album_response(
+                View::Account("bob"),
+                &album(via),
+                &[],
+                &[],
+                &props,
+            )]);
             assert!(xml.contains("/photos/bob/sharedalbums/Ein%20%26%20Zwei%20(Alice)/</d:href>"));
             assert!(xml.contains(&format!(
                 "<id>Alice</id><label>Alice &lt;A&gt;</label><type>{kind}</type>"
@@ -729,7 +894,13 @@ mod tests {
             qn(NC, "dateRange"),
             qn(NC, "location"),
         ]);
-        let xml = xml::multistatus(&[album_response("Alice", &album(Via::Own), &[], &[], &props)]);
+        let xml = xml::multistatus(&[album_response(
+            View::Account("Alice"),
+            &album(Via::Own),
+            &[],
+            &[],
+            &props,
+        )]);
         assert!(xml.contains("/remote.php/dav/photos/Alice/albums/Ein%20%26%20Zwei/</d:href>"));
         assert!(xml.contains("<nc:last-photo>-1</nc:last-photo>"));
         assert!(xml.contains("&quot;start&quot;:null"));

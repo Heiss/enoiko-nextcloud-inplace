@@ -14,6 +14,7 @@
 //! the case-preserving uid (`super::nc_uid`) are the same as for `files/`.
 
 mod addressbooks;
+mod album_page;
 mod albums;
 mod calendars;
 mod collection;
@@ -111,7 +112,30 @@ pub fn routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
         ))
         .layer(middleware::from_fn_with_state(state, basic_auth_middleware));
 
-    Router::new().merge(root).merge(protected)
+    // The token in the address is the credential.
+    let mut public = Router::new()
+        .route(
+            "/remote.php/dav/photospublic/{token}",
+            any(photos::handle_public),
+        )
+        .route(
+            "/remote.php/dav/photospublic/{token}/",
+            any(photos::handle_public),
+        )
+        .route(
+            "/remote.php/dav/photospublic/{token}/{*rest}",
+            any(photos::handle_public),
+        );
+    for base in ["/index.php/apps/photos", "/apps/photos"] {
+        public = public
+            .route(&format!("{base}/public/{{token}}"), get(album_page::page))
+            .route(
+                &format!("{base}/api/v1/publicPreview/{{id}}"),
+                get(photos::public_preview),
+            );
+    }
+
+    Router::new().merge(root).merge(protected).merge(public)
 }
 
 async fn auth_unless_probe(state: State<Arc<AppState>>, request: Request, next: Next) -> Response {

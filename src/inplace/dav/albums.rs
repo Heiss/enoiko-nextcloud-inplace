@@ -8,6 +8,10 @@
 //! still be able to read the file, and, for anyone else to see it, still be
 //! allowed to share it. Both are asked of upstream's authorization engine on
 //! every read, so a photo from a share that ended is gone from the album too.
+//!
+//! Whoever knows the token of an album's public link sees its photos, and
+//! changes nothing. What the policy of a drive keeps from being shared, or
+//! from public links, does not show to them.
 //! Decision: `inplace/docs/decisions/nc-photo-albums.md`.
 
 use std::collections::{HashMap, HashSet};
@@ -21,6 +25,7 @@ use crate::application::dtos::file_dto::FileDto;
 use crate::application::ports::authorization_ports::AuthorizationEngine;
 use crate::application::ports::favorites_ports::FavoritesUseCase;
 use crate::common::di::AppState;
+use crate::domain::repositories::drive_repository::DriveRepository;
 use crate::domain::services::authorization::{Permission, Resource, Subject};
 use crate::interfaces::errors::AppError;
 use crate::interfaces::middleware::auth::CurrentCaller;
@@ -33,7 +38,13 @@ pub enum Via {
     User,
     /// Member of a group that is one.
     Group,
+    /// Through the public link.
+    Link,
 }
+
+/// The `caller` of [`Albums`] for a visitor with a public link, who has no
+/// account. No account has this id, so nothing is ever theirs.
+pub const VISITOR: Uuid = Uuid::nil();
 
 #[derive(Debug, Clone)]
 pub struct Album {
@@ -50,8 +61,8 @@ impl Album {
     /// Alice's.
     pub fn title(&self) -> String {
         match self.via {
-            Via::Own => self.name.clone(),
-            _ => format!("{} ({})", self.name, self.owner.uid),
+            Via::Own | Via::Link => self.name.clone(),
+            Via::User | Via::Group => format!("{} ({})", self.name, self.owner.uid),
         }
     }
 }
@@ -119,9 +130,17 @@ impl Photo {
     }
 }
 
+/// What a contributor may show others of the files on one drive.
+#[derive(Clone, Copy)]
+enum Sharing {
+    Nothing,
+    PerFile,
+    Everything,
+}
+
 /// The albums as `caller` sees them. [`Self::list`], [`Self::shared`] and
-/// the two `find`s are the only ways to an [`Album`], and each starts from
-/// the caller.
+/// the `find`s are the only ways to an [`Album`]. Each starts from the
+/// caller, or from the token of a public link.
 pub struct Albums<'a> {
     pub state: &'a Arc<AppState>,
     pub pool: &'a PgPool,
@@ -222,6 +241,29 @@ impl Albums<'_> {
     pub async fn find_shared(&self, title: &str) -> Result<Option<Album>, AppError> {
         let shared = self.shared().await?;
         Ok(shared.into_iter().find(|a| a.title() == title))
+    }
+
+    /// The album behind a public link, for a [`VISITOR`].
+    pub async fn find_public(&self, token: &str) -> Result<Option<Album>, AppError> {
+        // Absent when the administrator turned public links off.
+        if self.state.share_service.is_none() {
+            return Ok(None);
+        }
+        let rows = sqlx::query_as(
+            "SELECT a.id, a.name, a.location, a.user_id, u.username, TRUE
+               FROM inplace.nc_album_collaborators c
+               JOIN inplace.nc_albums a ON a.id = c.album_id
+               JOIN auth.users u ON u.id = a.user_id
+              WHERE c.link_token = $1 AND u.active",
+        )
+        .bind(token)
+        .fetch_all(self.pool)
+        .await
+        .map_err(db_error)?;
+        Ok(self.albums(rows, false).await.pop().map(|mut album| {
+            album.via = Via::Link;
+            album
+        }))
     }
 
     /// Whether the album was created; `false` when the name is taken.
@@ -363,11 +405,9 @@ impl Albums<'_> {
         if by == self.caller {
             return Ok(readable);
         }
-        // Whoever may share a drive may share every file on it, so a whole
-        // album is usually one question.
         let authz = &self.state.authorization;
         let by = Subject::User(by);
-        let mut drives: HashMap<Uuid, bool> = HashMap::new();
+        let mut drives: HashMap<Uuid, Sharing> = HashMap::new();
         let mut kept = Vec::with_capacity(readable.len());
         for file in readable.drain(..) {
             let Ok(id) = Uuid::parse_str(&file.id) else {
@@ -376,31 +416,77 @@ impl Albums<'_> {
             let Some(drive) = files.get(&id).copied() else {
                 continue;
             };
-            let whole = match drives.get(&drive) {
+            let sharing = match drives.get(&drive) {
                 Some(known) => *known,
                 None => {
-                    let known = authz
-                        .check(by, Permission::Share, Resource::Drive(drive))
-                        .await?;
+                    let known = self.sharing_from(by, drive, id).await?;
                     drives.insert(drive, known);
                     known
                 }
             };
-            if whole
-                || authz
-                    .check(by, Permission::Share, Resource::File(id))
-                    .await?
-            {
+            let shown = match sharing {
+                Sharing::Nothing => false,
+                Sharing::Everything => true,
+                Sharing::PerFile => {
+                    authz
+                        .check(by, Permission::Share, Resource::File(id))
+                        .await?
+                }
+            };
+            if shown {
                 kept.push(file);
             }
         }
         Ok(kept)
     }
 
+    /// What `by` may show the caller of the files on `drive`, `file` being
+    /// one of them.
+    async fn sharing_from(
+        &self,
+        by: Subject,
+        drive: Uuid,
+        file: Uuid,
+    ) -> Result<Sharing, AppError> {
+        let Ok(policies) = self.state.drive_repo.get_policies_for_file(file).await else {
+            return Ok(Sharing::Nothing);
+        };
+        // An album's link has no password and no end.
+        let closed = policies.forbid_sharing
+            || (self.caller == VISITOR
+                && (policies.forbid_public_links
+                    || policies.require_public_link_password
+                    || policies.max_public_link_days.is_some()));
+        if closed {
+            return Ok(Sharing::Nothing);
+        }
+        // Whoever may share a drive may share every file on it, so a whole
+        // album is usually one question.
+        let whole = self
+            .state
+            .authorization
+            .check(by, Permission::Share, Resource::Drive(drive))
+            .await?;
+        Ok(if whole {
+            Sharing::Everything
+        } else {
+            Sharing::PerFile
+        })
+    }
+
     /// The photos of each album, in the order they were added.
     pub async fn photos(
         &self,
         albums: &[Album],
+    ) -> Result<HashMap<i64, Vec<Arc<Photo>>>, AppError> {
+        self.photos_among(albums, None).await
+    }
+
+    /// [`Self::photos`], or only `file` where the albums have it.
+    async fn photos_among(
+        &self,
+        albums: &[Album],
+        file: Option<Uuid>,
     ) -> Result<HashMap<i64, Vec<Arc<Photo>>>, AppError> {
         #[derive(sqlx::FromRow)]
         struct Entry {
@@ -420,10 +506,11 @@ impl Albums<'_> {
                JOIN inplace.nc_albums a ON a.id = e.album_id
                JOIN storage.files f ON f.id = e.file_id
                LEFT JOIN storage.content_metadata m ON m.source_hash = f.blob_hash
-              WHERE e.album_id = ANY($1)
+              WHERE e.album_id = ANY($1) AND ($2::uuid IS NULL OR e.file_id = $2)
               ORDER BY e.added_at, e.file_id",
         )
         .bind(&ids)
+        .bind(file)
         .fetch_all(self.pool)
         .await
         .map_err(db_error)?;
@@ -505,10 +592,21 @@ impl Albums<'_> {
             .split_once('-')
             .and_then(|(id, _)| id.parse().ok())
             .ok_or_else(photo_not_found)?;
-        self.photos_of(album)
+        self.photo_by_id(album, id).await
+    }
+
+    /// By the number clients know the file by.
+    pub async fn photo_by_id(&self, album: &Album, id: i64) -> Result<Arc<Photo>, AppError> {
+        let nc = self.state.nextcloud.as_ref().ok_or_else(photo_not_found)?;
+        let file = nc.file_ids.get_oxicloud_id(id).await;
+        let file = file
+            .ok()
+            .and_then(|file| Uuid::parse_str(&file).ok())
+            .ok_or_else(photo_not_found)?;
+        self.photos_among(std::slice::from_ref(album), Some(file))
             .await?
-            .into_iter()
-            .find(|p| p.nc_id == id)
+            .remove(&album.id)
+            .and_then(|mut photos| photos.pop())
             .ok_or_else(photo_not_found)
     }
 
@@ -534,27 +632,14 @@ impl Albums<'_> {
 
     /// Who added `file` to an album the caller sees, if it shows there.
     pub async fn contributor(&self, file: Uuid) -> Result<Option<Uuid>, AppError> {
-        let having: HashSet<i64> =
-            sqlx::query_scalar("SELECT album_id FROM inplace.nc_album_files WHERE file_id = $1")
-                .bind(file)
-                .fetch_all(self.pool)
-                .await
-                .map_err(db_error)?
-                .into_iter()
-                .collect();
-        if having.is_empty() {
-            return Ok(None);
-        }
         let mut albums = self.list().await?;
         albums.extend(self.shared().await?);
-        albums.retain(|a| having.contains(&a.id));
-        let id = file.to_string();
         Ok(self
-            .photos(&albums)
+            .photos_among(&albums, Some(file))
             .await?
             .into_values()
             .flatten()
-            .find(|p| p.file.id == id)
+            .next()
             .map(|p| p.by))
     }
 
@@ -654,7 +739,18 @@ impl Albums<'_> {
             .map_err(db_error)?
             .map(Who::Group)
             .ok_or_else(unknown),
-            LINK => Err(AppError::bad_request("albums have no public links yet")),
+            LINK if self.state.share_service.is_none() => {
+                tracing::info!(
+                    target: "audit",
+                    event = "photo_album.denied",
+                    reason = "public_links_disabled",
+                    caller_id = %self.caller,
+                    "👮🏻‍♂️ no public link to an album: the server has them turned off",
+                );
+                Err(AppError::forbidden("public links are turned off"))
+            }
+            // The server chooses the token, whatever the client sent.
+            LINK => Ok(Who::Link(Uuid::new_v4().simple().to_string())),
             _ => Err(AppError::bad_request("unknown type of collaborator")),
         }
     }
@@ -674,10 +770,14 @@ impl Albums<'_> {
         let current = all.remove(&album.id).unwrap_or_default();
         let mut keep: HashSet<Who> = HashSet::new();
         for w in wanted {
-            // Who is in stays in, visible to the caller today or not.
-            let known = current
-                .iter()
-                .find(|c| c.kind() == w.kind && c.id.eq_ignore_ascii_case(&w.id));
+            // Who is in stays in, visible to the caller today or not. An
+            // album has one link, so any link means that one.
+            let known = current.iter().find(|c| {
+                c.kind() == w.kind && (w.kind == LINK || c.id.eq_ignore_ascii_case(&w.id))
+            });
+            if w.kind == LINK && keep.iter().any(|who| matches!(who, Who::Link(_))) {
+                continue;
+            }
             keep.insert(match known {
                 Some(c) => c.who.clone(),
                 None => self.resolve(w).await?,
@@ -706,18 +806,20 @@ impl Albums<'_> {
             }
         }
         for who in keep {
-            let (user, group) = match who {
-                Who::User(id) => (Some(id), None),
-                Who::Group(id) => (None, Some(id)),
-                Who::Link(_) => continue,
+            let (user, group, link) = match who {
+                Who::User(id) => (Some(id), None, None),
+                Who::Group(id) => (None, Some(id), None),
+                Who::Link(token) => (None, None, Some(token)),
             };
             sqlx::query(
-                "INSERT INTO inplace.nc_album_collaborators (album_id, user_id, group_id)
-                 VALUES ($1, $2, $3) ON CONFLICT DO NOTHING",
+                "INSERT INTO inplace.nc_album_collaborators
+                        (album_id, user_id, group_id, link_token)
+                 VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING",
             )
             .bind(album.id)
             .bind(user)
             .bind(group)
+            .bind(link)
             .execute(&mut *tx)
             .await
             .map_err(db_error)?;

@@ -44,6 +44,20 @@ remove photos; name, location and collaborators stay the owner's.
   `/apps/photos/api/v1/preview/<fileid>`; the file itself and
   `core/preview` stay closed. A favourite is set by whoever added it.
 
+An album has at most one public link (collaborator type 3). The server
+chooses its token. Whoever has it needs no account, reads
+`/remote.php/dav/photospublic/<token>/` and
+`/apps/photos/api/v1/publicPreview/<fileid>?token=…`, changes nothing, and
+is not told whose album it is. `/apps/photos/public/<token>` is a plain
+HTML page with the photos, without a script. No link is made, and none
+works, when public links are off on the server.
+
+**The policy of a drive holds inside albums.** Photos from a drive that
+forbids sharing show only to whoever added them. A visitor with the link
+also sees none from a drive that forbids public links, or that asks for a
+password or an end date, neither of which an album's link has. The policy
+is asked on each read, so a stricter one works at once.
+
 A photo's content comes from the files handler, with ranges and
 conditional requests.
 
@@ -59,14 +73,17 @@ against the 35.0.4 reference and against Enoiko.
   as a second `albums/`.
 * An unknown property in a `PROPPATCH` is refused (403) and not confirmed
   and dropped.
+* The page of a public link that does not exist is a 404. Nextcloud answers
+  200 and leaves it to its web app.
 * External accounts cannot create albums.
 * An unknown collaborator is a 400 and changes nothing. The reference
   answers 500, and changes nothing either.
 
 # Not yet
 
-* **Public links to an album** (collaborator type 3). The table has the
-  column for the token; asking for a new link is refused with 400.
+* **The `sharing` scope.** An app password that may write files may share an
+  album. It should need `sharing` too, once app passwords from the login
+  flow carry it.
 * **Places**. The collection is empty. Nextcloud derives place names from
   a GeoNames file it downloads.
 * **`PUT` into an album.** Nextcloud stores the file in the account's
