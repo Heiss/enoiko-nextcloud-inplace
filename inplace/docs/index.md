@@ -16,6 +16,8 @@ x-inplace-upstream: https://github.com/Enoiko/enoiko
 * [The layer ships a FROM scratch runtime image](decisions/scratch-runtime-image.md) - Why the container runs on an empty base, what it carries instead of an OS, and what it gives up.
 * [The Nextcloud importer is a subcommand of the enoiko binary](decisions/importer-is-an-enoiko-subcommand.md) - The import runs as `enoiko nextcloud …` CLI calls, not as a separate script.
 * [Accounts are imported one at a time, whole or not at all](decisions/importer-runs-per-account.md) - How `enoiko nextcloud import` works: per account, switched on only when complete, restartable, file ids and instance id kept.
+* [Shares come last, once, and never with more rights than before](decisions/importer-shares-last.md) - How `enoiko nextcloud shares` brings groups, shares, public links and shared calendars after the accounts, and what it leaves out.
+* [Unchanged files keep the ETag they had in Nextcloud](decisions/nc-etags-kept.md) - Why the importer records file ETags, so desktop clients do not download everything again.
 * [Nextcloud app passwords keep working](decisions/nc-app-passwords-keep-working.md) - Imported app passwords hold Nextcloud's token digest and are checked with its secret.
 * [Contacts are read back as they were written](decisions/nc-vcards-as-written.md) - The Nextcloud DAV front answers with the stored vCard, 4.0 converted to 3.0 on demand.
 * [Photo ML runs as pure-Rust inference in the binary](decisions/photo-ml-in-rust.md) - Face recognition and semantic search run inside the static binary by default; an external ML worker is optional by config.

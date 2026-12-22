@@ -217,10 +217,10 @@ fn format_expire(t: DateTime<Utc>) -> String {
 // ───────────────────────────── extra metadata ──────────────────────
 
 #[derive(Debug, Clone, Default, PartialEq)]
-struct Meta {
-    label: String,
-    note: String,
-    hide_download: bool,
+pub(crate) struct Meta {
+    pub(crate) label: String,
+    pub(crate) note: String,
+    pub(crate) hide_download: bool,
 }
 
 async fn load_meta(state: &AppState, ids: &[Uuid]) -> HashMap<Uuid, Meta> {
@@ -260,6 +260,17 @@ async fn save_meta(state: &AppState, id: Uuid, meta: &Meta) -> Result<(), AppErr
         .db_pool
         .as_deref()
         .ok_or_else(|| AppError::internal_error("no database"))?;
+    write_meta(pool, id, meta)
+        .await
+        .map_err(|e| AppError::internal_error(format!("share metadata: {e}")))
+}
+
+/// Also the importer's.
+pub(crate) async fn write_meta(
+    pool: &sqlx::PgPool,
+    id: Uuid,
+    meta: &Meta,
+) -> Result<(), sqlx::Error> {
     sqlx::query(
         "INSERT INTO inplace.nc_share_meta (share_id, label, note, hide_download)
          VALUES ($1, $2, $3, $4)
@@ -272,8 +283,7 @@ async fn save_meta(state: &AppState, id: Uuid, meta: &Meta) -> Result<(), AppErr
     .bind(&meta.note)
     .bind(meta.hide_download)
     .execute(pool)
-    .await
-    .map_err(|e| AppError::internal_error(format!("share metadata: {e}")))?;
+    .await?;
     Ok(())
 }
 
@@ -645,7 +655,7 @@ fn nc_permissions(perms: &[Permission], is_file: bool) -> i64 {
 /// chosen: any write bit is an editor, create alone a contributor, else a
 /// viewer. Resharing is off (`files_sharing.resharing`), so the share bit
 /// is not granted.
-fn role_for(bits: i64) -> RoleDto {
+pub(crate) fn role_for(bits: i64) -> RoleDto {
     if bits & (2 | 8) != 0 {
         RoleDto::Editor
     } else if bits & 4 != 0 {

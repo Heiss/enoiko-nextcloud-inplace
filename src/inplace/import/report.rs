@@ -2,8 +2,8 @@
 
 use serde::Serialize;
 
-/// Lines printed per list; the stored report has all of them.
-const SHOWN: usize = 20;
+/// Lines printed per list; an account's stored report has all of them.
+pub(super) const SHOWN: usize = 20;
 
 #[derive(Default, Serialize)]
 pub struct Report {
@@ -15,6 +15,8 @@ pub struct Report {
     pub versions: u64,
     pub trashed: u64,
     pub favorites: u64,
+    /// Tags on files and folders.
+    pub tagged: u64,
     pub app_passwords: u64,
     pub calendars: u64,
     pub calendar_objects: u64,
@@ -44,14 +46,15 @@ impl Report {
 
     pub fn print(&self) {
         println!(
-            "  {} files in {} folders ({} MiB, {} already stored), {} old versions, {} in the trash, {} favourites",
+            "  {} files in {} folders ({} MiB, {} already stored), {} old versions, {} in the trash, {} favourites, {} tags",
             self.files,
             self.folders,
             self.bytes.div_ceil(1024 * 1024),
             self.reused,
             self.versions,
             self.trashed,
-            self.favorites
+            self.favorites,
+            self.tagged
         );
         println!(
             "  {} calendars with {} objects, {} address books with {} contacts, {} app passwords",
@@ -66,7 +69,7 @@ impl Report {
     }
 }
 
-fn list(label: &str, lines: &[String]) {
+pub(super) fn list(label: &str, lines: &[String]) {
     for l in lines.iter().take(SHOWN) {
         println!("  {label}: {l}");
     }

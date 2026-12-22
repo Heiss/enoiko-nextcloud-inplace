@@ -56,7 +56,7 @@ same `insert_version` the server uses
 that cannot be read is a problem like a missing file.
 
 **What has no place in Enoiko yet is counted, not dropped silently:** TOTP,
-tags, shares and similar appear as notes in the report. They do not keep the
+shares and similar appear as notes in the report. They do not keep the
 account off.
 
 # Consequences
@@ -65,14 +65,21 @@ account off.
   clients reach is outside the importer.
 * Enoiko names a calendar object `<UID>.ics`. Where Nextcloud used another
   name, clients fetch that object again once.
-* ETags are Enoiko's own, so clients compare or fetch their files once after
-  the switch.
+* Desktop clients download no unchanged file again: file
+  [ETags are kept](nc-etags-kept.md).
 * File dates follow Nextcloud's own lower bound
   ([X-OC-Mtime](nc-client-mtime.md)).
 * CI runs the suite against MariaDB. PostgreSQL and SQLite sources were run by
-  hand (`NC_IMPORT_DB=pgsql|sqlite`); repeat that when a query changes.
-* Refused for now, with a message: S3 primary storage, server-side
-  encryption, and uids Enoiko does not allow as user names.
+  hand (`NC_IMPORT_DB=pgsql|sqlite`), as was S3 (`NC_IMPORT_STORAGE=s3`); repeat that when a query changes.
+* Files are read from the data directory or from an S3 bucket used as primary
+  storage, also with several stores or one bucket per account.
+* Tags come with the account's files. The tags themselves belong to the
+  instance: the first account brings them all. Where Nextcloud holds one name
+  for tags of different kinds (hidden, restricted), the later one gets a
+  number, because one tag would show or allow more than either did.
+* Refused for now, with a message: other object storages, buckets encrypted
+  with a client's key (`sse_c_key`), server-side encryption, and uids Enoiko
+  does not allow as user names.
 * Tested by `inplace/tests/nc-import/`: a real Nextcloud 35.0.4
   is filled over its own APIs, and each imported account must answer clients
   as it did there.

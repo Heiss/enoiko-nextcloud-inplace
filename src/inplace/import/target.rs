@@ -22,7 +22,7 @@ use crate::infrastructure::repositories::pg::{
     AddressBookPgRepository, AppPasswordPgRepository, CalendarEventPgRepository,
     CalendarPgRepository, CalendarTodoPgRepository, ContactGroupPgRepository, ContactPgRepository,
     DrivePgRepository, FileBlobReadRepository, FileBlobWriteRepository, FolderDbRepository,
-    SubjectGroupPgRepository, UserPgRepository,
+    SharePgRepository, SubjectGroupPgRepository, UserPgRepository,
 };
 use crate::infrastructure::services::audio_metadata_service::AudioMetadataService;
 use crate::infrastructure::services::blob_handler::BlobHandler;
@@ -48,6 +48,9 @@ pub struct Target {
     pub calendars: CalendarService,
     pub contacts: ContactService,
     pub usage: StorageUsageService,
+    pub authz: Arc<PgAclEngine>,
+    pub groups: Arc<SubjectGroupPgRepository>,
+    pub links: SharePgRepository,
 }
 
 impl Target {
@@ -82,11 +85,12 @@ impl Target {
         ));
         let files =
             FileBlobWriteRepository::new(pool.clone(), blobs.clone(), reads.blob_hash_cache());
+        let groups = Arc::new(SubjectGroupPgRepository::new(pool.clone()));
         let authz = Arc::new(PgAclEngine::new(
             pool.clone(),
             folders.clone(),
             reads,
-            Arc::new(SubjectGroupPgRepository::new(pool.clone())),
+            groups.clone(),
             Arc::new(std::sync::atomic::AtomicBool::new(false)),
         ));
         let users = Arc::new(UserPgRepository::new(pool.clone()));
@@ -108,8 +112,11 @@ impl Target {
             media: MediaMetadataService::new(pool.clone(), blobs.clone(), temp.clone()),
             audio: AudioMetadataService::new(pool.clone(), blobs.clone(), temp),
             calendars: CalendarService::new(calendar_storage, authz.clone()),
-            contacts: ContactService::new(contact_storage, authz),
+            contacts: ContactService::new(contact_storage, authz.clone()),
             usage: StorageUsageService::new(pool.clone(), users),
+            links: SharePgRepository::new(pool.clone()),
+            authz,
+            groups,
             folders,
             files,
             blobs,

@@ -273,6 +273,16 @@ class Seeder:
         tree = c.tree()
         c.label_version(tree[plan]["fileid"], min(c.versions({plan: tree[plan]})[plan]), "First draft")
         versions = c.versions(tree)
+        # Before the tree is read again: a tag changes the file's ETag.
+        c.request("POST", "/remote.php/dav/systemtags/", ok=(201,), body=json.dumps(
+            {"name": f"von {uid}", "userVisible": True, "userAssignable": True}).encode(),
+            headers={"Content-Type": "application/json"})
+        for path, tag in ((plan, "Wichtig 📌"), ("Photos", "Wichtig 📌"), (plan, f"von {uid}")):
+            c.tag(tree[path]["fileid"], tag)
+        # Only an admin assigns the other two, and only admins see "Hidden".
+        for where in ("name = 'Hidden'", "name = 'Wichtig 📌' AND editable = 0"):
+            self.sql("INSERT INTO oc_systemtag_object_mapping (objectid, objecttype, systemtagid)"
+                     f" SELECT '{tree[plan]['fileid']}', 'files', id FROM oc_systemtag WHERE {where}")
 
         return {
             "password": u["password"],
@@ -282,6 +292,7 @@ class Seeder:
             "tree": c.tree(),
             "sha256": {p: hashlib.sha256(r[-1][0]).hexdigest() for p, r in files_for(uid).items()},
             "versions": versions,
+            "tags": c.tags(tree),
             "favorites": c.favorites(),
             "trash": c.trash(),
             "calendars": c.collections(cals, "calendar"),
@@ -319,7 +330,7 @@ class Seeder:
                 "calendars": c.collections(cals, "calendar"),
                 "addressbooks": c.collections(books, "addressbook"),
                 "objects": c.objects(cals, c.collections(cals, "calendar")),
-                "cards": c.objects(books, c.collections(books, "addressbook")), "versions": {}}
+                "cards": c.objects(books, c.collections(books, "addressbook")), "versions": {}, "tags": {}}
 
     def sql(self, stmt: str):
         # Through Nextcloud's own connection, so it works on every database.
@@ -328,34 +339,69 @@ class Seeder:
                         " \\OCP\\Server::get(\\OCP\\IDBConnection::class)->executeStatement($argv[1]);",
                         stmt], check=True)
 
+    def tags(self):
+        """The instance's tags; two of one name, which Nextcloud allows when
+        their kind differs (its own API refuses it by now)."""
+        self.occ("tag:add", "Wichtig 📌", "public")
+        self.occ("tag:add", "Hidden", "invisible")
+        self.sql("UPDATE oc_systemtag SET color = 'ff7a66' WHERE name = 'Wichtig 📌'")
+        self.sql("INSERT INTO oc_systemtag (name, visibility, editable) VALUES ('Wichtig 📌', 1, 0)")
+
     def shares(self):
         """Cross-account state, imported by the separate last step."""
         users = self.expected["users"]
-        alice = Client(self.base, "Alice", users["Alice"]["app_passwords"][0])
-        self.occ("group:add", "family")
-        self.occ("group:adduser", "family", "bob")
-        self.occ("group:adduser", "family", "Carol.Smith")
+        alice, bob = (Client(self.base, u, users[u]["app_passwords"][0]) for u in ("Alice", "bob"))
+        # The second id is no valid Enoiko group name.
+        for group, members in {"family": ["bob", "Carol.Smith"], "Büro 2. OG": ["Alice", "bob"]}.items():
+            self.occ("group:add", group)
+            for m in members:
+                self.occ("group:adduser", group, m)
 
-        def share(path, **kw):
+        def share(path, by=alice, **kw):
             data = urllib.parse.urlencode({"path": path, **kw}).encode()
-            _, body = alice.request("POST", "/ocs/v2.php/apps/files_sharing/api/v1/shares?format=json",
+            _, body = by.request("POST", "/ocs/v2.php/apps/files_sharing/api/v1/shares?format=json",
                                     body=data, ok=(200,),
                                     headers={"Content-Type": "application/x-www-form-urlencoded"})
             d = json.loads(body)["ocs"]["data"]
-            self.expected["shares"].append({"path": path, "type": d["share_type"],
+            self.expected["shares"].append({"path": path, "by": by.uid, "type": d["share_type"],
+                                            "fileid": d["file_source"],
                                             "with": d.get("share_with"), "token": d.get("token"),
                                             "permissions": d["permissions"], "label": d.get("label"),
                                             "password": kw.get("password")})
+            return d
 
         share("/Documents", shareType=0, shareWith="bob", permissions=1)
         share("/Photos", shareType=1, shareWith="family", permissions=15)
         share("/archive.zip", shareType=3)
         share("/Music", shareType=3, password="LinkSecret1!", label="For the band",
               expireDate="2099-12-31")
+        # Editable for bob, who passes it on to Carol.
+        share("/Empty folder", shareType=0, shareWith="bob", permissions=31)
+        # He has a folder of that name; Nextcloud renames the shared one.
+        renamed = next(p for p in bob.tree() if p.startswith("Empty folder ("))
+        share(f"/{renamed}", by=bob, shareType=0, shareWith="Carol.Smith", permissions=17)
+        # Carol removes the group's folder from her tree.
+        carol = Client(self.base, "Carol.Smith", users["Carol.Smith"]["app_passwords"][0])
+        carol.delete_file(next(p for p in carol.tree() if p.startswith("Photos (")))
+        # Visitors may only upload: must not become a link that shows it.
+        share("/dup", shareType=3, permissions=4)
+        # Looking without downloading: Enoiko cannot enforce it.
+        share("/a", shareType=0, shareWith="bob", permissions=1, attributes=json.dumps(
+            [{"scope": "permissions", "key": "download", "value": False}]))
+        # Three downloads, one of them used.
+        limited = share("/Documents/plan.md", shareType=3, note="Please read")["token"]
+        alice.request("PUT", f"/ocs/v2.php/apps/files_downloadlimit/api/v1/{limited}/limit",
+                      body=b'{"limit": 3}', headers={"Content-Type": "application/json"}, ok=(200,))
+        urllib.request.urlopen(f"{self.base}/index.php/s/{limited}/download").read()
         # Alice's work calendar for bob, read-write.
         alice.request("POST", "/remote.php/dav/calendars/Alice/work/", ok=(200, 204), body=(
             '<?xml version="1.0"?><o:share xmlns:d="DAV:" xmlns:o="http://owncloud.org/ns">'
             "<o:set><d:href>principal:principals/users/bob</d:href><o:read-write/></o:set></o:share>"
+        ).encode(), headers={"Content-Type": "application/xml"})
+        # Her address book for a group, read-only.
+        alice.request("POST", "/remote.php/dav/addressbooks/users/Alice/contacts/", ok=(200, 204), body=(
+            '<?xml version="1.0"?><o:share xmlns:d="DAV:" xmlns:o="http://owncloud.org/ns">'
+            "<o:set><d:href>principal:principals/groups/family</d:href></o:set></o:share>"
         ).encode(), headers={"Content-Type": "application/xml"})
 
 
@@ -370,6 +416,7 @@ def main():
     s = Seeder(a.base_url, a.container)
     for u in ACCOUNTS:  # one at a time: parallel user:add calls collide in Nextcloud
         s.create(u)
+    s.tags()
     with ThreadPoolExecutor(a.workers) as pool:
         active = [u for u in ACCOUNTS if u["uid"] != "eve space"]
         for u, got in zip(active, pool.map(s.fill, active)):

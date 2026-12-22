@@ -12,7 +12,10 @@ mod files;
 mod php_config;
 mod pim;
 mod report;
+mod shares;
 mod source;
+mod store;
+mod tags;
 mod target;
 
 use std::path::PathBuf;
@@ -52,6 +55,15 @@ pub enum Action {
         /// Show what would be imported; writes nothing.
         #[arg(long)]
         dry_run: bool,
+    },
+    /// The last step, after the accounts: groups, shares, public links,
+    /// shared calendars and address books.
+    ///
+    /// Between accounts that are imported; run it again when more are. What
+    /// it imported once it leaves alone.
+    Shares {
+        #[command(flatten)]
+        from: From,
     },
     /// Show which accounts have been imported.
     Status {
@@ -133,6 +145,12 @@ async fn dispatch(action: Action) -> Result<u8, String> {
             }
             import(&src, users, all, replace).await
         }
+        Action::Shares { from } => {
+            let src = from.open().await?;
+            let dst = Target::open().await?;
+            remember_instance(&src, &dst).await?;
+            shares::import(&src, &dst).await
+        }
         Action::Status { user } => status(user).await,
     }
 }
@@ -159,7 +177,7 @@ async fn preview(src: &Source, uids: &[String]) -> Result<u8, String> {
                  JOIN {storages} s ON s.numeric_id = f.storage \
                  JOIN {mimetypes} m ON m.id = f.mimetype \
                  WHERE s.id = ? AND m.mimetype <> 'httpd/unix-directory' AND f.path LIKE 'files/%'",
-                &[Arg::S(&format!("home::{uid}"))],
+                &[Arg::S(&src.storage_key(uid))],
             )
             .await?;
         let (n, bytes) = sum.first().map_or((0, 0), |r| (r.int("n"), r.int("bytes")));

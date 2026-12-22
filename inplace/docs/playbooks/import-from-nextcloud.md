@@ -1,7 +1,7 @@
 ---
 type: Playbook
 title: Move accounts from Nextcloud
-description: Check, import and try out accounts one by one with enoiko nextcloud, and what to do when one is incomplete.
+description: Check, import and try out accounts one by one with enoiko nextcloud, then their shares, and what to do when one is incomplete.
 tags: [importer, migration]
 status: draft
 generated: { by: claude-code/claude-opus-5-6, at: "2026-12-22T00:20:00Z" }
@@ -17,6 +17,10 @@ generated: { by: claude-code/claude-opus-5-6, at: "2026-12-22T00:20:00Z" }
    database. Where that is reached under another address than `config.php`
    says, set `ENOIKO_NEXTCLOUD_DB_URL` (`mysql://…`, `postgres://…` or
    `sqlite://…`).
+4. With S3 as Nextcloud's primary storage, `config.php` says where the bucket
+   is. If that address is only valid inside Nextcloud's container, set the
+   `OBJECTSTORE_S3_…` variables of Nextcloud's image for the import, all of
+   them: they replace what `config.php` says.
 
 # One account
 
@@ -49,6 +53,15 @@ to five minutes and until then looks for the files of the deleted account.
 
 `--all` skips accounts that are done. `status --user Alice` prints the
 stored report.
+
+# Shares, groups and links: the last step
+
+    enoiko nextcloud shares --config /nc/config/config.php --data-dir /nc/data
+
+Brings what connects the imported accounts, and says which accounts the rest
+waits for. Run it again after those. It imports each share once, so what users
+change in Enoiko stays. What it leaves out and why:
+[decision](../decisions/importer-shares-last.md).
 
 # Test it
 

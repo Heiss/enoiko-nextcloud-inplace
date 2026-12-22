@@ -94,6 +94,25 @@ class Client:
             'xmlns:oc="http://owncloud.org/ns"><d:set><d:prop><oc:favorite>1</oc:favorite>'
             "</d:prop></d:set></d:propertyupdate>").encode())
 
+    def _tags(self, url: str) -> list[list[str]]:
+        """id, name, visible, assignable and colour of the tags listed at `url`."""
+        _, data = self.request("PROPFIND", url, ok=(207,), headers={"Depth": "1"}, body=propfind_body(
+            "oc:id", "oc:display-name", "oc:user-visible", "oc:user-assignable", "nc:color"))
+        rows = ([prop(p, k) or "" for k in ("oc:id", "oc:display-name", "oc:user-visible",
+                                            "oc:user-assignable", "nc:color")]
+                for p in multistatus(data).values())
+        return sorted((r for r in rows if r[1]), key=lambda r: r[1])
+
+    def tag(self, fileid: str, name: str):
+        tag = next(t[0] for t in self._tags("/remote.php/dav/systemtags/") if t[1] == name and t[3] == "true")
+        self.request("PUT", f"/remote.php/dav/systemtags-relations/files/{fileid}/{tag}", ok=(201,))
+
+    def tags(self, tree: dict[str, dict]) -> dict[str, list]:
+        """path → the tags the account sees on it, without their ids."""
+        found = {path: [t[1:] for t in self._tags(f"/remote.php/dav/systemtags-relations/files/{f['fileid']}/")]
+                 for path, f in tree.items()}
+        return {path: t for path, t in found.items() if t}
+
     def tree(self) -> dict[str, dict]:
         """path → what the desktop client compares against its journal."""
         out, todo = {}, [""]

@@ -290,6 +290,57 @@ const STEPS: &[(i32, &str)] = &[
             user_id    UUID NOT NULL REFERENCES auth.users (id) ON DELETE CASCADE
          );",
     ),
+    (
+        101,
+        // What `enoiko nextcloud shares` has imported (src/inplace/import/
+        // shares.rs), so a later run leaves it alone. A NULL group was
+        // deleted in Enoiko and does not come back.
+        // nc_share_targets: where a recipient has a shared item in their own
+        // Nextcloud tree (`/Documents (2)`); NULL when they removed it from
+        // there. No row: nothing is known, the item goes where a new share
+        // would. The step that resolves these places in the tree creates the
+        // same table; whichever runs first does.
+        "CREATE TABLE inplace.nc_import_groups (
+            gid      TEXT PRIMARY KEY,
+            group_id UUID REFERENCES auth.subject_groups (id) ON DELETE SET NULL
+         );
+         CREATE TABLE inplace.nc_import_shared (
+            kind         TEXT NOT NULL CHECK (kind IN ('member', 'share', 'dav')),
+            nc_id        TEXT NOT NULL,
+            owner_id     UUID NOT NULL REFERENCES auth.users (id) ON DELETE CASCADE,
+            recipient_id UUID REFERENCES auth.users (id) ON DELETE CASCADE,
+            PRIMARY KEY (kind, nc_id)
+         );
+         CREATE TABLE IF NOT EXISTS inplace.nc_share_targets (
+            recipient_id  UUID NOT NULL REFERENCES auth.users (id) ON DELETE CASCADE,
+            resource_type TEXT NOT NULL CHECK (resource_type IN ('file', 'folder')),
+            resource_id   UUID NOT NULL,
+            target        TEXT,
+            updated_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+            PRIMARY KEY (recipient_id, resource_type, resource_id)
+         );
+         CREATE INDEX nc_import_shared_owner ON inplace.nc_import_shared (owner_id);
+         CREATE INDEX nc_import_shared_recipient ON inplace.nc_import_shared (recipient_id);",
+    ),
+    (
+        102,
+        // Nextcloud's ETag of an imported file, sent as long as the one
+        // Enoiko computes is still `own_etag` (src/inplace/nc_etags.rs).
+        "CREATE TABLE inplace.nc_file_etags (
+            file_id  UUID PRIMARY KEY REFERENCES storage.files (id) ON DELETE CASCADE,
+            own_etag TEXT NOT NULL,
+            nc_etag  TEXT NOT NULL
+         );",
+    ),
+    (
+        103,
+        // Which tag each of Nextcloud's became (src/inplace/import/tags.rs).
+        // NULL: deleted in Enoiko, and it does not come back.
+        "CREATE TABLE inplace.nc_import_tags (
+            nc_id  BIGINT PRIMARY KEY,
+            tag_id BIGINT REFERENCES inplace.nc_systemtags (id) ON DELETE SET NULL
+         );",
+    ),
 ];
 
 /// Arbitrary, fixed: the advisory-lock key of the layer's migrator.

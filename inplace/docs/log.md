@@ -1,6 +1,10 @@
 # Update Log
 
 ## 2026-12-22
+* **Update**: The importer brings system tags (`src/inplace/import/tags.rs`).
+* **Update**: The importer reads files from S3 primary storage (`src/inplace/import/store.rs`), tested against a Nextcloud 35.0.4 on an S3 server (`NC_IMPORT_STORAGE=s3`).
+* **Creation**: Decision [Unchanged files keep the ETag they had in Nextcloud](decisions/nc-etags-kept.md): a desktop client switched to an imported account downloads nothing again.
+* **Creation**: Decision [Shares come last, once, and never with more rights than before](decisions/importer-shares-last.md): `enoiko nextcloud shares`, and Nextcloud's other link addresses (`src/inplace/links.rs`).
 * **Update**: The importer brings old file versions with dates and labels ([decision](decisions/importer-runs-per-account.md)); the importer suite compares them over `/remote.php/dav/versions/`.
 * **Creation**: Decision [Contacts are read back as they were written](decisions/nc-vcards-as-written.md), a data loss the importer suite found. Calendar events without `DTEND` or `SUMMARY` are accepted (`src/inplace/ical.rs`), found the same way. So was a deadlock between parallel uploads of the same content (`ORDER BY h` seam in `blob_handler.rs`).
 * **Creation**: Decisions [Accounts are imported one at a time, whole or not at all](decisions/importer-runs-per-account.md) and [Nextcloud app passwords keep working](decisions/nc-app-passwords-keep-working.md), [playbook](playbooks/import-from-nextcloud.md), and the importer suite `inplace/tests/nc-import/` (a real Nextcloud 35.0.4 on MariaDB, filled over its APIs, imported and compared account by account).

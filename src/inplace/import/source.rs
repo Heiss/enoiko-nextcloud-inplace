@@ -1,5 +1,5 @@
 //! Read access to a Nextcloud installation: its database, its
-//! configuration and its data directory. Nothing here can write: the
+//! configuration and its files. Nothing here can write: the
 //! database session is switched to read-only before the first query.
 
 use std::path::{Path, PathBuf};
@@ -9,6 +9,7 @@ use sqlx::any::{AnyConnectOptions, AnyPoolOptions, AnyRow};
 use sqlx::{AnyPool, ConnectOptions, Row, ValueRef};
 
 use super::php_config::{self, Value};
+use super::store::{S3Stores, Store};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Dialect {
@@ -21,6 +22,8 @@ pub struct Source {
     pool: AnyPool,
     dialect: Dialect,
     prefix: String,
+    /// `None`: files are in the data directory.
+    s3: Option<S3Stores>,
     pub data_dir: PathBuf,
     pub instance_id: String,
     /// `secret` of config.php: part of every stored app-password hash.
@@ -41,13 +44,7 @@ impl Source {
             .map_err(|e| format!("cannot read {}: {e}", config_php.display()))?;
         let conf =
             php_config::parse(&text).map_err(|e| format!("{}: {e}", config_php.display()))?;
-        if conf.get("objectstore").is_some() || conf.get("objectstore_multibucket").is_some() {
-            return Err(
-                "this Nextcloud keeps its files in object storage (S3/Swift); \
-                        importing from it is not implemented yet"
-                    .into(),
-            );
-        }
+        let s3 = S3Stores::read(&conf, |k| std::env::var(k).ok())?;
         let need = |k: &str| {
             conf.str(k)
                 .filter(|v| !v.is_empty())
@@ -69,7 +66,7 @@ impl Source {
             Some(d) => d,
             None => PathBuf::from(need("datadirectory")?),
         };
-        if !data_dir.is_dir() {
+        if !data_dir.is_dir() && s3.is_none() {
             return Err(format!(
                 "data directory {} does not exist here; name it with --data-dir",
                 data_dir.display()
@@ -116,20 +113,70 @@ impl Source {
             .connect_with(opts)
             .await
             .map_err(|e| format!("cannot connect to the Nextcloud database: {e}"))?;
-        Ok(Self {
+        let src = Self {
             pool,
             dialect,
             prefix,
+            s3,
             data_dir,
             instance_id: need("instanceid")?,
             secret: need("secret")?,
             version,
-        })
+        };
+        let in_s3 = "SELECT COUNT(*) AS n FROM {storages} WHERE id LIKE 'object::user:%'";
+        if src.s3.is_none() && src.rows(in_s3, &[]).await?.iter().any(|r| r.int("n") > 0) {
+            return Err(
+                "this Nextcloud keeps its files in object storage, but config.php does not say \
+                 where; set the OBJECTSTORE_S3_… variables its container has"
+                    .into(),
+            );
+        }
+        Ok(src)
+    }
+
+    /// `oc_storages.id` of an account's own files. Over 64 characters it is
+    /// stored as its MD5.
+    pub fn storage_key(&self, uid: &str) -> String {
+        let kind = if self.s3.is_some() {
+            "object::user:"
+        } else {
+            "home::"
+        };
+        let id = format!("{kind}{uid}");
+        if id.len() > 64 {
+            md5_hex(id.as_bytes())
+        } else {
+            id
+        }
+    }
+
+    /// Where the content of an account's files is.
+    pub async fn store(&self, uid: &str) -> Result<Store, String> {
+        let Some(s3) = &self.s3 else {
+            let dir = self.data_dir.join(uid);
+            if !dir.is_dir() {
+                return Err(format!("{} does not exist", dir.display()));
+            }
+            return Ok(Store::Disk(dir));
+        };
+        let own = self
+            .preference(uid, "homeobjectstore", "objectstore")
+            .await?;
+        let conf = s3.get(own.as_deref())?;
+        let bucket = if conf.per_account {
+            // Nextcloud settles it when the account first signs in.
+            let b = self.preference(uid, "homeobjectstore", "bucket").await?;
+            Some(b.ok_or("Nextcloud has no bucket for this account")?)
+        } else {
+            None
+        };
+        conf.store(bucket).await
     }
 
     /// Run a query written with these markers, so one text serves all three
     /// databases: `{x}` is table `x` with its prefix, `?` a parameter,
-    /// `int(c)` / `text(c)` / `bool(c)` a column as integer / string / 0-1,
+    /// `int(c)` / `text(c)` / `bool(c)` / `when(c)` a column as integer /
+    /// string / 0-1 / `YYYY-MM-DD HH:MM:SS`,
     /// `"name"` a quoted identifier.
     pub async fn rows(&self, sql: &str, args: &[Arg<'_>]) -> Result<Vec<Rec>, String> {
         let sql = render(self.dialect, &self.prefix, sql);
@@ -201,6 +248,11 @@ impl Source {
     }
 }
 
+fn md5_hex(data: &[u8]) -> String {
+    use md5::{Digest, Md5};
+    hex::encode(Md5::digest(data))
+}
+
 pub enum Arg<'a> {
     S(&'a str),
     I(i64),
@@ -255,7 +307,7 @@ fn render(d: Dialect, prefix: &str, sql: &str) -> String {
     let mut rest = sql;
     let mut n = 0;
     while let Some(c) = rest.chars().next() {
-        let call = ["int(", "text(", "bool("].iter().find(|f| {
+        let call = ["int(", "text(", "bool(", "when("].iter().find(|f| {
             rest.starts_with(**f) && !out.ends_with(|p: char| p.is_alphanumeric() || p == '_')
         });
         if let Some(f) = call
@@ -266,7 +318,8 @@ fn render(d: Dialect, prefix: &str, sql: &str) -> String {
                 ("int(", Dialect::MySql) => format!("CAST({col} AS SIGNED)"),
                 ("int(", _) => format!("CAST({col} AS BIGINT)"),
                 ("text(", Dialect::MySql) => col.clone(),
-                ("text(", _) => format!("CAST({col} AS TEXT)"),
+                ("when(", Dialect::MySql) => format!("CAST({col} AS CHAR)"),
+                ("text(" | "when(", _) => format!("CAST({col} AS TEXT)"),
                 _ => format!(
                     "CAST(CASE WHEN {col} THEN 1 ELSE 0 END AS {})",
                     if d == Dialect::MySql {

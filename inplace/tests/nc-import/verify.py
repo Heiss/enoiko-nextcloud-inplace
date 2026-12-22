@@ -55,6 +55,26 @@ def imports(*args: str) -> tuple[int, str]:
     return code, out
 
 
+def take_away(uid: str, fileid: str):
+    """Remove the content of an account's archive.zip; returns the way back."""
+    bucket = os.environ.get("OBJECTSTORE_S3_BUCKET")
+    if not bucket:
+        file, away = SOURCE / f"data/{uid}/files/archive.zip", SOURCE / "data/taken.away"
+        file.rename(away)
+        return lambda: away.rename(file)
+    e = {k: os.environ[f"OBJECTSTORE_S3_{k}"] for k in ("HOST", "PORT", "KEY", "SECRET", "REGION")}
+    kept = SOURCE / "taken.away"
+
+    def curl(*args: str):
+        subprocess.run(["curl", "-sSf", "--aws-sigv4", f"aws:amz:{e['REGION']}:s3", "--user",
+                        f"{e['KEY']}:{e['SECRET']}", *args,
+                        f"http://{e['HOST']}:{e['PORT']}/{bucket}/urn%3Aoid%3A{fileid}"], check=True)
+
+    curl("-o", str(kept))
+    curl("-X", "DELETE")
+    return lambda: curl("-T", str(kept))
+
+
 class Server:
     """The Enoiko under test. Imports run while it is up, as in real life."""
 
@@ -138,7 +158,7 @@ def compare(base: str, uid: str, want: dict):
         if g is None:
             continue
         g, w = ({**x, "mtime": parsedate_to_datetime(x["mtime"]).timestamp()} for x in (g, w))
-        keys = ["dir", "fileid", "id", "favorite"] + ([] if w["dir"] else ["mtime", "size"])
+        keys = ["dir", "fileid", "id", "favorite"] + ([] if w["dir"] else ["mtime", "size", "etag"])
         for k in keys:
             same(g[k], w[k], f"{uid}: {path or '(root)'}: {k}")
         # Folder dates move when Enoiko touches the folder; the import alone
@@ -148,8 +168,23 @@ def compare(base: str, uid: str, want: dict):
     for path, digest in want["sha256"].items():
         s, content = c.request("GET", f"{c.files}/{q(path)}")
         same((s, hashlib.sha256(content).hexdigest()), (200, digest), f"{uid}: {path}: content")
+    # A client that asks with the ETag it remembers is not sent the file again.
+    etag = want["tree"]["archive.zip"]["etag"] if "archive.zip" in want["tree"] else None
+    if etag:
+        s, _ = c.request("GET", f"{c.files}/archive.zip", headers={"If-None-Match": etag})
+        same(s, 304, f"{uid}: the old ETag still counts")
     same(c.versions(got), want["versions"], f"{uid}: old versions, their labels and content")
     same(c.trash(), want["trash"], f"{uid}: trash")
+    # A second tag of one name gets a number in Enoiko, where names are unique.
+    numbered = {p: sorted([t[0] + (" (2)" if t[0] == "Wichtig 📌" and t[2] == "false" else ""), *t[1:]]
+                          for t in tags) for p, tags in want.get("tags", {}).items()}
+    same(c.tags(got), numbered, f"{uid}: tags")
+    if numbered:
+        plan = want["tree"]["Documents/plan.md"]["fileid"]
+        same(sql("SELECT t.name, t.user_visible FROM inplace.nc_systemtag_objects a"
+                 " JOIN inplace.nc_systemtags t ON t.id = a.tag_id"
+                 " JOIN storage.nextcloud_object_ids o ON o.object_id = a.file_id"
+                 f" WHERE o.id = {plan} AND NOT t.user_visible"), "Hidden|f", f"{uid}: the hidden tag stays hidden")
 
     # ── calendars and contacts ───────────────────────────────────────────
     cals = f"/remote.php/dav/calendars/{q(uid)}"
@@ -168,6 +203,97 @@ def compare(base: str, uid: str, want: dict):
         same(sorted(got), sorted(wanted), f"{uid}: objects in {home}")
         for key in got.keys() & wanted.keys():
             same(lines(got[key]), lines(wanted[key]), f"{uid}: {key}")
+
+
+def fetch(url: str, method="GET", body=None, headers=None) -> tuple[int, bytes, str]:
+    """Without an account; follows redirects and says where they led."""
+    req = urllib.request.Request(url, method=method, data=json.dumps(body).encode() if body else None,
+                                 headers={"Content-Type": "application/json", **(headers or {})})
+    try:
+        with urllib.request.urlopen(req, timeout=60) as r:
+            return r.status, r.read(), r.url
+    except urllib.error.HTTPError as e:
+        return e.code, e.read(), e.url
+
+
+GRANTS = """SELECT COALESCE(u.username, g.name) || ' ' || r.resource_type || ' ' ||
+  COALESCE(o.id::text, c.uri, b.uri) || ' ' || r.role || ' by ' || w.username
+  FROM storage.role_grants r JOIN auth.users w ON w.id = r.granted_by
+  LEFT JOIN auth.users u ON r.subject_type = 'user' AND u.id = r.subject_id
+  LEFT JOIN auth.subject_groups g ON r.subject_type = 'group' AND g.id = r.subject_id
+  LEFT JOIN storage.nextcloud_object_ids o ON o.object_id = r.resource_id
+  LEFT JOIN inplace.nc_calendars c ON c.calendar_id = r.resource_id
+  LEFT JOIN inplace.nc_address_books b ON b.address_book_id = r.resource_id
+  WHERE r.subject_type <> 'token' AND r.role <> 'owner' ORDER BY 1"""
+
+
+def shares(base: str, want: dict):
+    """The last step, once every account is there."""
+    users, made = want["users"], want["shares"]
+    ids = {s["path"]: s["fileid"] for s in made if s["by"] == "Alice"}
+    code, out = cli("shares", *FROM)
+    same(code, 0, "shares")
+    check("waiting" not in out, "nothing waits any more", out)
+    for note in ("only take uploads", "looking but not downloading", "let recipients delete"):
+        check(note in out, f"the report says: {note}", out)
+    same(sql(GRANTS).splitlines(), sorted([
+        f"bob folder {ids['/Documents']} viewer by alice",
+        f"bob folder {ids['/Empty folder']} editor by alice",
+        f"carol.smith folder {ids['/Empty folder']} viewer by bob",
+        f"family folder {ids['/Photos']} editor by alice",
+        "bob calendar work editor by alice",
+        "family address_book contacts viewer by alice",
+    ]), "who may do what")
+    same(sql("SELECT g.name, g.description, string_agg(u.username, ',' ORDER BY u.username)"
+             " FROM auth.subject_groups g JOIN auth.subject_group_members m ON m.group_id = g.id"
+             " JOIN auth.users u ON u.id = m.member_user_id GROUP BY 1, 2 ORDER BY 1"),
+         "Buero-2.-OG|Büro 2. OG|alice,bob\nfamily||bob,carol.smith", "groups and their members")
+    same(sql("SELECT u.username, o.id, t.target FROM inplace.nc_share_targets t"
+             " JOIN auth.users u ON u.id = t.recipient_id"
+             " JOIN storage.nextcloud_object_ids o ON o.object_id = t.resource_id ORDER BY 1, 2").splitlines(),
+         sorted([f"bob|{ids['/Documents']}|/Documents (2)", f"bob|{ids['/Photos']}|/Photos (2)",
+          f"bob|{ids['/Empty folder']}|/Empty folder (2)", f"carol.smith|{ids['/Photos']}|",
+          f"carol.smith|{ids['/Empty folder']}|/Empty folder (2)"], key=lambda x: (x.split("|")[0], int(x.split("|")[1]))),
+         "where recipients had what was shared with them")
+
+    print("  recipients reach what was shared with them, and nothing else")
+    folder = {p: sql(f"SELECT object_id FROM storage.nextcloud_object_ids WHERE id = {i}")
+              for p, i in ids.items()}
+    for uid, path, status in (("bob", "/Documents", 200), ("bob", "/Photos", 200), ("bob", "/a", 404),
+                              ("Carol.Smith", "/Photos", 200), ("Carol.Smith", "/Documents", 404)):
+        _, body, _ = fetch(f"{base}/api/auth/login", "POST",
+                           {"username": uid, "password": users[uid]["password"]})
+        # A running server remembers who is in which group for 30 seconds.
+        for _ in range(35):
+            s, _, _ = fetch(f"{base}/api/folders/{folder[path]}/resources",
+                            headers={"Authorization": f"Bearer {json.loads(body)['access_token']}"})
+            if s == status:
+                break
+            time.sleep(1)
+        same(s, status, f"{uid} opens Alice's {path}")
+
+    print("  links keep their address, password, expiry date and limit")
+    for s in (s for s in made if s["type"] == 3):
+        api, opens = f"{base}/api/s/{s['token']}", {"/Music": 401, "/dup": 404}.get(s["path"], 200)
+        same(fetch(api)[0], opens, f"link to {s['path']}")
+        if s["password"]:
+            same(fetch(f"{api}/verify", "POST", {"password": "Wrong-1!"})[0], 401, "wrong link password")
+            same(fetch(f"{api}/verify", "POST", {"password": s["password"]})[0], 200, "link password")
+        for old in (f"/index.php/s/{s['token']}", f"/s/{s['token']}/download"):
+            same(fetch(base + old)[2], f"{base}/s/{s['token']}", f"{old} leads to the link's page")
+    same(sql("SELECT item_name, max_downloads, download_count, m.label, m.note, to_char(r.expires_at"
+             " AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS') FROM storage.shares s"
+             " JOIN inplace.nc_share_meta m ON m.share_id = s.id"
+             " JOIN storage.role_grants r ON r.subject_id = s.id ORDER BY 1"),
+         "Music|||For the band||2099-12-31 23:59:59".replace("|||", "||0|")
+         + "\narchive.zip||0|||\nplan.md|3|1||Please read|", "links in detail")
+
+    print("  a second run changes nothing, also not what was changed in Enoiko")
+    sql(f"DELETE FROM storage.role_grants WHERE resource_id = '{folder['/Documents']}'")
+    before = sql(GRANTS)
+    code, out = cli("shares", *FROM)
+    same((code, sql(GRANTS)), (0, before), "second run")
+    check("0 shares, 0 public links" in out, "second run imports nothing", out)
 
 
 def scenario(server: Server, want: dict):
@@ -195,10 +321,21 @@ def scenario(server: Server, want: dict):
     s, _ = Client(base, "bob", users["bob"]["app_passwords"][0]).request("GET", "/ocs/v2.php/cloud/user")
     same(s, 401, "bob cannot sign in yet")
 
+    print("shares wait for the accounts they are for")
+    code, out = cli("shares", *FROM)
+    same(code, 0, "shares with only Alice")
+    check("3 public links" in out and "waiting" in out and "bob" in out, "links come, bob's shares wait", out)
+
     print("a second import is refused; --replace starts over from stored content")
     c = Client(base, "Alice", users["Alice"]["app_passwords"][0])
     c.put_file("only in Enoiko.txt", b"new\n", 1_700_000_000)
     new_id = c.tree()["only in Enoiko.txt"]["fileid"]
+    # Changed under the old ETag, as a client's upload does; then it has a new one.
+    old = users["Alice"]["tree"][".hidden"]["etag"]
+    for body, status in ((b"changed\n", 204), (b"again\n", 412)):
+        s, _ = c.request("PUT", f"{c.files}/.hidden", body=body, headers={"If-Match": old})
+        same(s, status, "an upload over the old ETag")
+    check(c.tree()[".hidden"]["etag"] != old, "a changed file has another ETag")
     highest = max(int(v["fileid"]) for u in users.values() for v in u["tree"].values())
     check(int(new_id) > highest + 1000, "ids of new files stay clear of Nextcloud's", new_id)
     code, out = imports("--user", "Alice")
@@ -212,15 +349,14 @@ def scenario(server: Server, want: dict):
     server.start()
 
     print("an account with missing content stays switched off until it is complete")
-    victim, away = SOURCE / "data/bob/files/archive.zip", SOURCE / "data/bob.archive.zip"
-    victim.rename(away)
+    bring_back = take_away("bob", users["bob"]["tree"]["archive.zip"]["fileid"])
     try:
         code, out = imports("--user", "bob")
         same(code, 1, "import with a missing file fails")
-        check("files/archive.zip" in out, "the missing file is named", out)
+        check("files/archive.zip: cannot read its content" in out, "the missing file is named", out)
         same(sql("SELECT active FROM auth.users WHERE username = 'bob'"), "f", "bob is switched off")
     finally:
-        away.rename(victim)
+        bring_back()
 
     print("the rest")
     code, out = imports("--all")
@@ -247,6 +383,8 @@ def scenario(server: Server, want: dict):
     same(sql("SELECT COUNT(*) FROM inplace.nc_file_versions v JOIN storage.files f ON f.id = v.file_id"
              " JOIN storage.drives d ON d.id = f.drive_id JOIN auth.users u ON u.id = d.default_for_user"
              " WHERE f.is_trashed AND u.username = 'alice'"), "1", "a deleted file keeps its versions")
+    print("shares, the last step")
+    shares(base, want)
     code, out = cli("status")
     check(all(f"{u}: imported" in out for u in users), "status lists every account", out)
 
