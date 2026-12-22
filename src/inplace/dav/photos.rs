@@ -45,7 +45,8 @@ use super::places;
 use super::xml::{self, DAV, NC, OC, Value, qn};
 use crate::application::adapters::webdav_adapter::{PropFindType, QualifiedName};
 use crate::application::ports::folder_ports::FolderUseCase;
-use crate::application::ports::scope_ports::ScopeSet;
+use crate::application::ports::scope_ports::{Access, Scope, ScopeSet};
+use crate::application::services::scope_policy::Denial;
 use crate::common::di::AppState;
 use crate::domain::entities::presented_token::PresentedToken;
 use crate::domain::entities::user::{CallerKind, UserRole};
@@ -290,7 +291,14 @@ async fn dispatch(state: &Arc<AppState>, req: Request) -> Result<Response, AppEr
             let album = albums.find(&name).await?.ok_or_else(no_album)?;
             let href = href(super::uid(&session), &["albums", &name]);
             let mut r = xml::Response::new(href);
-            for (prop, value) in updates(req).await? {
+            let updates = updates(req).await?;
+            if updates
+                .iter()
+                .any(|(p, _)| (p.namespace.as_str(), p.name.as_str()) == (NC, "collaborators"))
+            {
+                may_share(&session.user)?;
+            }
+            for (prop, value) in updates {
                 match (prop.namespace.as_str(), prop.name.as_str()) {
                     (NC, "location") => {
                         albums
@@ -323,6 +331,32 @@ fn pool(state: &AppState) -> Result<Arc<PgPool>, AppError> {
         .db_pool
         .clone()
         .ok_or_else(|| AppError::internal_error("no database"))
+}
+
+/// Whether the credential may change whom an album is shared with: `sharing`
+/// on top of the `files` its path asks for, as `/api/photos/albums` declares
+/// for its route. Which property a PROPPATCH sets is only known from its
+/// body, so no declaration can say it.
+fn may_share(caller: &CurrentCaller) -> Result<(), AppError> {
+    let (scope, access) = (Scope::Sharing, Access::ReadWrite);
+    if caller.scopes.allows(scope, access) {
+        return Ok(());
+    }
+    let (event, reason) = Denial::ScopeNotGranted { scope, access }.audit();
+    tracing::info!(
+        target: "audit",
+        event = event,
+        reason = reason,
+        op = "PROPPATCH nc:collaborators",
+        required_area = scope.name(),
+        required_access = access.as_str(),
+        granted = caller.scopes.to_wire(),
+        caller_id = %caller.id,
+        "👮🏻‍♂️ photo album not shared: the credential may not share",
+    );
+    Err(AppError::forbidden(
+        "This credential was not issued for this area",
+    ))
 }
 
 /// The JSON array clients write into `nc:collaborators`.

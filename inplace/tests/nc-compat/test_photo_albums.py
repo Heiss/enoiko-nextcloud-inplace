@@ -273,6 +273,39 @@ def test_an_album_shared_with_a_user(target):
         bob.delete(f"{bf}/{his}")
 
 
+def test_an_app_password_shares_albums_only_with_the_sharing_scope(target):
+    """An app password for files alone could share an album over DAV, while
+    ``/api/photos/albums`` and the share API refused it."""
+    if target.get("target") != "enoiko":
+        pytest.skip("app passwords have no scopes on Nextcloud")
+    s, _, photos = _session(target, "Alice")
+    narrow = requests.Session()
+    r = requests.post(f"{target['base_url']}/api/auth/app-passwords",
+                      headers=_token(target, "Alice"),
+                      json={"label": "no sharing", "scopes": "enoiko:files:rw,enoiko:sharing:ro"})
+    assert r.status_code in (200, 201), r.text
+    narrow.auth = (s.auth[0], r.json()["password"])
+    album = f"{photos}/albums/pa-{uuid.uuid4().hex[:8]}"
+    assert narrow.request("MKCOL", album).status_code == 201
+    try:
+        both = "<nc:location>Rome</nc:location><nc:collaborators>[]</nc:collaborators>"
+        assert _patch(narrow, album, both).status_code == 403
+        assert _share(narrow, album, ("bob", 0)).status_code == 403
+        [entry] = _list(s, album, "0")
+        props = entry[1]
+        assert _people(entry) == [] and props.get("location", "") == ""
+        # Everything else about the album stays possible, and with the scope
+        # so does sharing.
+        r = _patch(narrow, album, "<nc:location>Rome</nc:location>")
+        assert r.status_code == 207 and " 200 " in r.text
+        assert " 200 " in _share(s, album, ("bob", 0)).text
+        [entry] = _list(s, album, "0")
+        assert len(_people(entry)) == 1
+        assert _share(narrow, album).status_code == 403
+    finally:
+        s.request("DELETE", album)
+
+
 def test_an_album_shared_with_a_group(target):
     alice, _, ap = _session(target, "Alice")
     bob, bf, bp = _session(target, "bob")
