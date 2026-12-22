@@ -115,7 +115,15 @@ def test_incoming_share_is_mounted(target):
             r = alice.request("PROPFIND", f"{af}/", headers={"Depth": "0"},
                               data='<d:propfind xmlns:d="DAV:"><d:prop><d:getetag/></d:prop></d:propfind>')
             return re.search(r"<d:getetag>([^<]*)</d:getetag>", r.text).group(1)
-        before = root_etag()
+        # Enoiko's folder ETags settle asynchronously after the writes above
+        # (upstream's tree-ETag queue); wait until it holds still.
+        before, deadline = root_etag(), time.monotonic() + 15
+        while time.monotonic() < deadline:
+            time.sleep(1)
+            now = root_etag()
+            if now == before:
+                break
+            before = now
         assert root_etag() == before, "the root ETag must be stable while nothing changes"
         assert bob.put(f"{bf}/by-owner.txt", data=b"x").status_code in (201, 204)
         # Enoiko bumps folder ETags asynchronously (upstream's tree-ETag
