@@ -42,6 +42,12 @@ Measured on the reference (35.0.4, activity 8.0.0):
 * A rename is `file_changed` with subject "You renamed {oldfile} to
   {newfile}"; an overwrite is `file_changed` "You changed {file}"; an
   upload is `file_created`.
+* A comment is `app: comments`, `type: comments`: "You commented on
+  {file}" for the author, "{author} commented on {file}" for the others,
+  with the plain subject naming the author without `@`. The text is the
+  `message`; `object_name` and `link` are empty. A deleted comment keeps
+  its entry with an empty message. The "File changes" filter leaves
+  comments out; the "Comments" filter shows only them.
 * Capability: `{"activity": {"apiv2": ["filters", "filters-api",
   "previews", "rich-strings"]}}`.
 
@@ -55,6 +61,10 @@ Measured on the reference (35.0.4, activity 8.0.0):
   name or folder where it matters, and the time. This is lossless and
   covers every door (REST, WebDAV, Nextcloud, importer) without a seam;
   the bus is best effort and has no event for an overwrite.
+* **Comments** (layer step 19) are queued by a trigger on
+  `inplace.nc_comments`, so they reach the same users as a change to the
+  item. The entry keeps the comment's id, not its text: the text is read
+  when the stream is shown, so a deleted comment leaves no copy behind.
 * Triggers only fire when the columns that mean the change actually
   move (`content_modified_at`, `name`, `folder_id`, `is_trashed`), and
   only when `updated_at` moves too. Upstream backfills do not touch

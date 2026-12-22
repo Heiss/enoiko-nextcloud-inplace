@@ -223,3 +223,78 @@ def test_shared_folder_reaches_both_sides(target):
     bob.request("DELETE", f"{base}/remote.php/dav/files/bob/{d}")
     # The share also notified Alice; later tests compare her notifications.
     alice.delete(f"{base}/ocs/v2.php/apps/notifications/api/v2/notifications", headers=OCS)
+
+
+def _comments_since(s, base, since, n):
+    """The first ``n`` comment entries above ``since``, oldest first."""
+    for _ in range(40):
+        r = _stream(s, base, "/comments", since=since, sort="asc", limit=50)
+        if r.status_code == 200 and len(r.json()["ocs"]["data"]) >= n:
+            return r.json()["ocs"]["data"][::-1][:n]
+        time.sleep(0.5)
+    raise AssertionError(f"fewer than {n} comment activities after {since}")
+
+
+def test_comment_reaches_both_sides(target):
+    """A comment on a shared file lands in the comments stream of both sides.
+
+    Regression it would catch: comments were served over DAV but never
+    reached the activity stream, so the sidebar's activity tab and the
+    "Comments" filter stayed empty after the move. Pins the comments app's
+    shape (no ``@`` in the plain subject, the text as the message, an empty
+    message once the comment is deleted) and that the "File changes" filter
+    leaves comments out.
+    """
+    from test_share_mounts import _share
+
+    base = target["base_url"]
+    bob, alice = _session(target, "bob"), _session(target, "Alice")
+    alice_uid = target["users"]["Alice"]["login"]
+    d = f"actcom-{uuid.uuid4().hex[:8]}"
+    bob_dir = f"{base}/remote.php/dav/files/bob/{d}"
+    assert bob.request("MKCOL", bob_dir).status_code == 201
+    assert bob.put(f"{bob_dir}/c.txt", data=b"x").status_code == 201
+    _share(target, "bob", "Alice", d)
+    p = bob.request(
+        "PROPFIND",
+        f"{bob_dir}/c.txt",
+        headers={"Depth": "0"},
+        data='<?xml version="1.0"?><d:propfind xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns">'
+        "<d:prop><oc:fileid/></d:prop></d:propfind>",
+    )
+    fid = re.search(r"<oc:fileid>(\d+)</oc:fileid>", p.text).group(1)
+    bob_since, alice_since = _newest(bob, base), _newest(alice, base)
+
+    url = f"{base}/remote.php/dav/comments/files/{fid}"
+    r = bob.post(url, json={"actorType": "users", "verb": "comment", "message": "hello there"})
+    assert r.status_code == 201, r.text
+    comment_url = r.headers["Content-Location"]
+
+    (mine,) = _comments_since(bob, base, bob_since, 1)
+    assert mine["app"] == "comments" and mine["type"] == "comments"
+    assert mine["subject_rich"][0] == "You commented on {file}"
+    assert mine["subject"] == f"You commented on {d}/c.txt"
+    assert mine["message"] == "hello there"
+    assert mine["user"] == "bob"
+    assert mine["object_type"] == "files" and str(mine["object_id"]) == fid
+    assert mine["icon"].endswith("/core/img/actions/comment.svg")
+
+    (theirs,) = _comments_since(alice, base, alice_since, 1)
+    assert theirs["subject_rich"][0] == "{author} commented on {file}"
+    assert theirs["subject_rich"][1]["author"]["id"] == "bob"
+    assert theirs["subject_rich"][1]["file"]["path"] == f"{d}/c.txt"
+    assert theirs["subject"] == f"bob commented on {d}/c.txt"
+    assert theirs["message"] == "hello there"
+
+    files = _stream(bob, base, "/files", since=bob_since, sort="asc", limit=50)
+    if files.status_code == 200:
+        assert all(e["type"] != "comments" for e in files.json()["ocs"]["data"])
+
+    # A deleted comment keeps its entry, with the text gone.
+    if comment_url.startswith("/"):
+        comment_url = base + comment_url
+    assert bob.delete(comment_url).status_code == 204
+    r = _stream(alice, base, "/comments", since=alice_since, sort="asc", limit=50)
+    assert [e["message"] for e in r.json()["ocs"]["data"]] == [""]
+    bob.request("DELETE", bob_dir)
+    alice.delete(f"{base}/ocs/v2.php/apps/notifications/api/v2/notifications", headers=OCS)

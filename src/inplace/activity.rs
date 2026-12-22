@@ -161,7 +161,7 @@ pub async fn drain(pool: &PgPool) -> Result<u64, sqlx::Error> {
          ), owners AS (
              INSERT INTO inplace.nc_activity
                  (affected_user, actor, kind, object_kind, object_id, path, old_path,
-                  dest_folder, dest_path, subject_type, subject_id, at)
+                  dest_folder, dest_path, subject_type, subject_id, comment_id, at)
              SELECT owner, actor, kind, object_kind, object_id, p,
                     CASE kind
                       WHEN 'renamed' THEN concat_ws('/', nullif(dir, ''), old_name)
@@ -169,14 +169,14 @@ pub async fn drain(pool: &PgPool) -> Result<u64, sqlx::Error> {
                     END,
                     dest_folder,
                     CASE WHEN kind = 'moved' THEN dir END,
-                    subject_type, subject_id, at
+                    subject_type, subject_id, comment_id, at
                FROM placed
               ORDER BY id
              RETURNING 1
          ), recipients AS (
              INSERT INTO inplace.nc_activity
                  (affected_user, actor, kind, object_kind, object_id, path, old_path,
-                  dest_folder, dest_path, at)
+                  dest_folder, dest_path, comment_id, at)
              SELECT m.user_id, pl.actor, pl.kind, pl.object_kind, pl.object_id,
                     inplace.nc_mounted(pl.p, m.rp, m.name),
                     CASE pl.kind
@@ -187,7 +187,7 @@ pub async fn drain(pool: &PgPool) -> Result<u64, sqlx::Error> {
                     END,
                     pl.dest_folder,
                     CASE WHEN pl.kind = 'moved' THEN inplace.nc_mounted(pl.dir, m.rp, m.name) END,
-                    pl.at
+                    pl.comment_id, pl.at
                FROM mount m JOIN placed pl ON pl.id = m.qid
               WHERE inplace.nc_mounted(pl.p, m.rp, m.name) IS NOT NULL
               ORDER BY pl.id
@@ -248,6 +248,7 @@ enum Filter {
     ByOthers,
     Files,
     FilesSharing,
+    Comments,
     Nothing,
 }
 
@@ -290,6 +291,7 @@ fn filter_of(name: &str) -> Option<Filter> {
         "by" => Filter::ByOthers,
         "files" => Filter::Files,
         "files_sharing" => Filter::FilesSharing,
+        "comments" => Filter::Comments,
         _ if FILTER_LIST.iter().any(|(id, ..)| *id == name) => Filter::Nothing,
         _ => return None,
     })
@@ -343,6 +345,8 @@ struct Row {
     subject_type: Option<String>,
     subject_id: Option<Uuid>,
     subject_name: Option<String>,
+    /// The comment's text; `None` once it is deleted.
+    comment: Option<String>,
     at: chrono::DateTime<chrono::Utc>,
 }
 
@@ -459,7 +463,8 @@ async fn object_filter(state: &AppState, q: &StreamQuery) -> Result<Option<Uuid>
 /// Whose stream, which filter, which object.
 const SCOPE: &str = "a.affected_user = $1
      AND ($2 = 'all'
-          OR ($2 = 'files' AND a.kind NOT IN ('shared', 'unshared'))
+          OR ($2 = 'files' AND a.kind NOT IN ('shared', 'unshared', 'commented'))
+          OR ($2 = 'comments' AND a.kind = 'commented')
           OR ($2 = 'files_sharing' AND a.kind IN ('shared', 'unshared'))
           OR ($2 = 'self' AND a.actor = $1)
           OR ($2 = 'by' AND a.actor IS DISTINCT FROM $1))
@@ -472,6 +477,7 @@ fn filter_key(f: Filter) -> &'static str {
         Filter::ByOthers => "by",
         Filter::Files => "files",
         Filter::FilesSharing => "files_sharing",
+        Filter::Comments => "comments",
     }
 }
 
@@ -492,8 +498,10 @@ async fn fetch(
         "SELECT a.activity_id, a.actor, coalesce(nu.nc_uid, u.username) AS actor_name, a.kind, a.object_kind,
                 a.object_id, a.path, a.old_path, a.dest_folder, a.dest_path,
                 a.subject_type, a.subject_id,
-                coalesce(ns.nc_uid, su.username, sg.name::text) AS subject_name, a.at
+                coalesce(ns.nc_uid, su.username, sg.name::text) AS subject_name,
+                c.message AS comment, a.at
            FROM inplace.nc_activity a
+           LEFT JOIN inplace.nc_comments c ON c.id = a.comment_id
            LEFT JOIN auth.users u ON u.id = a.actor
            LEFT JOIN inplace.nc_uids nu ON nu.user_id = a.actor
            LEFT JOIN inplace.nc_uids ns ON a.subject_type = 'user' AND ns.user_id = a.subject_id
@@ -558,6 +566,9 @@ fn parent_dir(path: &str) -> &str {
 fn render(base: &str, me: &str, my_id: Uuid, r: &Row, ids: &HashMap<Uuid, i64>) -> Value {
     if matches!(r.kind.as_str(), "shared" | "unshared") {
         return render_share(base, me, my_id, r, ids);
+    }
+    if r.kind == "commented" {
+        return render_comment(base, me, my_id, r, ids);
     }
     let mine = r.actor == Some(my_id);
     let object = ids.get(&r.object_id).copied();
@@ -700,6 +711,45 @@ fn render_share(base: &str, me: &str, my_id: Uuid, r: &Row, ids: &HashMap<Uuid, 
     })
 }
 
+/// A comment, as the comments app renders it (measured on 35.0.4): no
+/// `@` before the author in the plain subject, the text as the message,
+/// and no object name or link.
+fn render_comment(base: &str, me: &str, my_id: Uuid, r: &Row, ids: &HashMap<Uuid, i64>) -> Value {
+    let object = ids.get(&r.object_id).copied();
+    let mut params = serde_json::Map::new();
+    params.insert("file".into(), file_param(base, object, &r.path));
+    let (rich, plain, uid) = if r.actor == Some(my_id) {
+        let rich = "You commented on {file}".to_owned();
+        let plain = format!("You commented on {}", r.path);
+        (rich, plain, me.to_owned())
+    } else {
+        let uid = r.actor_name.clone().unwrap_or_default();
+        let shown = super::nc_profile::display_name_for(&uid).to_string();
+        params.insert("author".into(), user_param(&uid));
+        let plain = format!("{shown} commented on {}", r.path);
+        ("{author} commented on {file}".to_owned(), plain, uid)
+    };
+    let object_id = object.unwrap_or_default();
+    let message = r.comment.clone().unwrap_or_default();
+    json!({
+        "activity_id": r.activity_id,
+        "app": "comments",
+        "type": "comments",
+        "user": uid,
+        "subject": plain,
+        "subject_rich": [rich, Value::Object(params)],
+        "message": message,
+        "message_rich": [message, []],
+        "object_type": "files",
+        "object_id": object_id,
+        "object_name": "",
+        "objects": { object_id.to_string(): "" },
+        "link": "",
+        "icon": format!("{base}/core/img/actions/comment.svg"),
+        "datetime": r.at.to_rfc3339_opts(chrono::SecondsFormat::Secs, false),
+    })
+}
+
 /// The rich subject with each parameter written out: a user as
 /// `@display name`, a file by its path.
 fn plain_subject(rich: &str, params: &serde_json::Map<String, Value>) -> String {
@@ -742,6 +792,7 @@ mod tests {
             subject_type: None,
             subject_id: None,
             subject_name: None,
+            comment: None,
             at: chrono::DateTime::from_timestamp(1_800_000_000, 0).unwrap(),
         }
     }
@@ -816,6 +867,30 @@ mod tests {
 
     // `since` counts down in the default order and up with sort=asc; a
     // limit outside Nextcloud's range is clamped, not refused.
+    // The comments app's shape (35.0.4): the plain subject names the
+    // author without `@`, the text is the message, no object name or link;
+    // a deleted comment keeps its entry with an empty message.
+    #[test]
+    fn renders_comments_like_nextcloud() {
+        let me = Uuid::from_u128(1);
+        let ids = HashMap::from([(Uuid::nil(), 98)]);
+        let mut r = row("commented", Some(Uuid::from_u128(2)));
+        r.comment = Some("hi".into());
+        let v = render("https://x", "bob", me, &r, &ids);
+        assert_eq!(v["app"], "comments");
+        assert_eq!(v["subject_rich"][0], "{author} commented on {file}");
+        assert_eq!(v["subject"], "Alice commented on docs/b.txt");
+        assert_eq!(v["message"], "hi");
+        assert_eq!(v["object_name"], "");
+        assert_eq!(v["link"], "");
+        r.actor = Some(me);
+        r.comment = None;
+        let v = render("https://x", "bob", me, &r, &ids);
+        assert_eq!(v["subject"], "You commented on docs/b.txt");
+        assert_eq!(v["user"], "bob");
+        assert_eq!(v["message"], "");
+    }
+
     #[test]
     fn window_follows_nextcloud() {
         let q = StreamQuery {

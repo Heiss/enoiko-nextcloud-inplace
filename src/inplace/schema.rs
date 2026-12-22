@@ -622,6 +622,41 @@ const STEPS: &[(i32, &str)] = &[
             clear_at        BIGINT
          );",
     ),
+    (
+        19,
+        // Comments in the activity stream (decision nc-activity.md): a
+        // posted comment is queued like a file change, so it reaches the
+        // owner and every recipient who sees the item, each under their own
+        // path. The text is read from the comment when the stream is shown,
+        // so a deleted comment shows an empty message, as on Nextcloud.
+        "ALTER TABLE inplace.nc_activity_queue ADD COLUMN comment_id BIGINT;
+         ALTER TABLE inplace.nc_activity ADD COLUMN comment_id BIGINT;
+         CREATE FUNCTION inplace.nc_activity_comment() RETURNS trigger AS $$
+         BEGIN
+             IF inplace.nc_activity_off() THEN RETURN NULL; END IF;
+             IF NEW.file_id IS NOT NULL THEN
+                 INSERT INTO inplace.nc_activity_queue
+                     (object_kind, object_id, kind, actor, drive_id, name, dir, parent, comment_id)
+                 SELECT 'file', f.id, 'commented', NEW.actor_user, d.id, f.name,
+                        inplace.nc_folder_rel(f.folder_id, d.root_folder_id), f.folder_id, NEW.id
+                   FROM storage.files f JOIN storage.drives d ON d.id = f.drive_id
+                  WHERE f.id = NEW.file_id AND NOT f.is_trashed AND f.folder_id IS NOT NULL
+                    AND d.default_for_user IS NOT NULL;
+             ELSE
+                 INSERT INTO inplace.nc_activity_queue
+                     (object_kind, object_id, kind, actor, drive_id, name, dir, parent, comment_id)
+                 SELECT 'folder', f.id, 'commented', NEW.actor_user, d.id, f.name,
+                        inplace.nc_folder_rel(f.parent_id, d.root_folder_id), f.parent_id, NEW.id
+                   FROM storage.folders f JOIN storage.drives d ON d.id = f.drive_id
+                  WHERE f.id = NEW.folder_id AND NOT f.is_trashed AND f.parent_id IS NOT NULL
+                    AND d.default_for_user IS NOT NULL;
+             END IF;
+             RETURN NULL;
+         END;
+         $$ LANGUAGE plpgsql;
+         CREATE TRIGGER inplace_nc_activity_comment AFTER INSERT ON inplace.nc_comments
+             FOR EACH ROW EXECUTE FUNCTION inplace.nc_activity_comment();",
+    ),
     // 100-199: the Nextcloud importer (src/inplace/import/).
     (
         100,
