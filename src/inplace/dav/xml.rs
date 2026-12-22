@@ -69,6 +69,8 @@ pub struct Response {
     href: String,
     found: Vec<(QualifiedName, Value)>,
     missing: Vec<QualifiedName>,
+    /// Props with another status (PROPPATCH failures), e.g. `403 Forbidden`.
+    other: Vec<(QualifiedName, &'static str)>,
 }
 
 impl Response {
@@ -77,7 +79,12 @@ impl Response {
             href: href.into(),
             found: Vec::new(),
             missing: Vec::new(),
+            other: Vec::new(),
         }
+    }
+
+    pub fn with_status(&mut self, name: &QualifiedName, status: &'static str) {
+        self.other.push((name.clone(), status));
     }
 
     pub fn found(&mut self, name: &QualifiedName, value: Value) {
@@ -105,6 +112,21 @@ impl Response {
                 element(out, name, &Value::Empty);
             }
             out.push_str("</d:prop><d:status>HTTP/1.1 404 Not Found</d:status></d:propstat>");
+        }
+        let mut statuses: Vec<&str> = Vec::new();
+        for (_, s) in &self.other {
+            if !statuses.contains(s) {
+                statuses.push(s);
+            }
+        }
+        for status in statuses {
+            out.push_str("<d:propstat><d:prop>");
+            for (name, _) in self.other.iter().filter(|(_, s)| *s == status) {
+                element(out, name, &Value::Empty);
+            }
+            out.push_str("</d:prop><d:status>HTTP/1.1 ");
+            out.push_str(status);
+            out.push_str("</d:status></d:propstat>");
         }
         out.push_str("</d:response>");
     }
@@ -150,6 +172,97 @@ pub fn qn(ns: &str, name: &str) -> QualifiedName {
     QualifiedName::new(ns, name)
 }
 
+/// One property a PROPPATCH body sets (`Some(text)`) or removes (`None`),
+/// in document order.
+pub type PropUpdate = (QualifiedName, Option<String>);
+
+/// Parse a PROPPATCH body. `None` when it is not well-formed XML.
+///
+/// Parsed here rather than with upstream's PROPPATCH parser, which trims
+/// text around entity references (`Final &amp; done` came back as
+/// `Final&done`). A property's value is its text content, trimmed at the
+/// ends only; nested markup inside a value is not kept (no Nextcloud
+/// property this layer handles has any).
+pub fn proppatch(body: &[u8]) -> Option<Vec<PropUpdate>> {
+    use quick_xml::events::Event;
+    use quick_xml::name::ResolveResult;
+    let mut reader = quick_xml::NsReader::from_reader(body);
+    let mut buf = Vec::new();
+    let mut out = Vec::new();
+    // set | remove, then prop, then the property itself.
+    let mut remove = false;
+    let mut in_prop = false;
+    let mut current: Option<(QualifiedName, u32)> = None;
+    let mut text = String::new();
+    let name_of = |r: &quick_xml::NsReader<&[u8]>, n: quick_xml::name::QName| {
+        let (ns, local) = r.resolver().resolve_element(n);
+        let ns = match ns {
+            ResolveResult::Bound(n) => String::from_utf8_lossy(n.as_ref()).into_owned(),
+            _ => String::new(),
+        };
+        QualifiedName::new(&ns, &String::from_utf8_lossy(local.as_ref()).into_owned())
+    };
+    loop {
+        match reader.read_event_into(&mut buf).ok()? {
+            Event::Start(e) => match current.as_mut() {
+                Some((_, depth)) => *depth += 1,
+                None if in_prop => {
+                    current = Some((name_of(&reader, e.name()), 1));
+                    text.clear();
+                }
+                None => {
+                    let n = name_of(&reader, e.name());
+                    if n.namespace == DAV {
+                        match n.name.as_str() {
+                            "set" => remove = false,
+                            "remove" => remove = true,
+                            "prop" => in_prop = true,
+                            _ => {}
+                        }
+                    }
+                }
+            },
+            Event::Empty(e) if in_prop && current.is_none() => {
+                let n = name_of(&reader, e.name());
+                out.push((n, (!remove).then(String::new)));
+            }
+            Event::Text(t) if current.is_some() => text.push_str(&t.decode().ok()?),
+            Event::CData(t) if current.is_some() => {
+                text.push_str(std::str::from_utf8(&t).ok()?);
+            }
+            Event::GeneralRef(r) if current.is_some() => {
+                if let Ok(Some(c)) = r.resolve_char_ref() {
+                    text.push(c);
+                } else {
+                    text.push(match r.decode().ok()?.as_ref() {
+                        "amp" => '&',
+                        "lt" => '<',
+                        "gt" => '>',
+                        "apos" => '\'',
+                        "quot" => '"',
+                        _ => return None,
+                    });
+                }
+            }
+            Event::End(e) => match current.take() {
+                Some((n, 1)) => {
+                    out.push((n, (!remove).then(|| text.trim().to_owned())));
+                }
+                Some((n, depth)) => current = Some((n, depth - 1)),
+                None => {
+                    if name_of(&reader, e.name()).name == "prop" {
+                        in_prop = false;
+                    }
+                }
+            },
+            Event::Eof => break,
+            _ => {}
+        }
+        buf.clear();
+    }
+    Some(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -165,5 +278,22 @@ mod tests {
         ));
         assert!(xml.contains("<x:odd xmlns:x=\"urn:x\"/>"));
         assert!(xml.contains("404 Not Found"));
+    }
+
+    #[test]
+    fn proppatch_keeps_entities_and_order() {
+        let body = br#"<d:propertyupdate xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns">
+            <d:set><d:prop><oc:display-name> Final &amp; done </oc:display-name><oc:empty/></d:prop></d:set>
+            <d:remove><d:prop><oc:gone/></d:prop></d:remove></d:propertyupdate>"#;
+        let got = proppatch(body).unwrap();
+        assert_eq!(
+            got,
+            vec![
+                (qn(OC, "display-name"), Some("Final & done".to_owned())),
+                (qn(OC, "empty"), Some(String::new())),
+                (qn(OC, "gone"), None),
+            ]
+        );
+        assert!(proppatch(b"<d:propertyupdate").is_none());
     }
 }
