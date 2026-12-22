@@ -556,7 +556,7 @@ async fn activities(
     rep.left_behind(
         out.left,
         "activities on calendars, contacts, tags, security and the like: Enoiko only has \
-         those on files and shares",
+         those on files, shares and comments",
     );
     Ok(())
 }

@@ -14,8 +14,12 @@ use super::report::Report;
 use super::source::{Arg, Source, timestamp};
 use super::target::Target;
 
+/// Room left above Nextcloud's highest comment id.
+const ID_GAP: i64 = 1_000_000;
+
 #[derive(Serialize)]
 struct Comment {
+    id: i64,
     fileid: i64,
     actor: String,
     message: String,
@@ -54,9 +58,22 @@ pub async fn import(
     if !src.has_table("comments").await? {
         return Ok(());
     }
+    // They keep their ids: entries in the activity stream name them.
+    let highest = src
+        .rows("SELECT int(MAX(id)) AS n FROM {comments}", &[])
+        .await?
+        .first()
+        .map_or(0, |r| r.int("n"));
+    let moves = [
+        "UPDATE inplace.nc_comments SET id = id + $1",
+        "UPDATE inplace.nc_activity SET comment_id = comment_id + $1",
+        "UPDATE inplace.nc_activity_queue SET comment_id = comment_id + $1",
+    ];
+    dst.reserve_ids("inplace.nc_comments", "id", highest, ID_GAP, &moves)
+        .await?;
     let rows = src
         .rows(
-            "SELECT int(c.object_id) AS fileid, c.actor_id, c.message, c.verb, \
+            "SELECT int(c.id) AS id, int(c.object_id) AS fileid, c.actor_id, c.message, c.verb, \
                     when(c.creation_timestamp) AS at \
              FROM {comments} c JOIN {filecache} f ON text(f.fileid) = c.object_id \
              JOIN {storages} s ON s.numeric_id = f.storage \
@@ -69,6 +86,7 @@ pub async fn import(
     for r in &rows {
         match r.text("verb").as_str() {
             "comment" => comments.push(Comment {
+                id: r.int("id"),
                 fileid: r.int("fileid"),
                 actor: r.text("actor_id"),
                 message: r.text("message"),
@@ -81,15 +99,13 @@ pub async fn import(
     let wanted = comments.len() as u64;
     rep.comments = sqlx::query(&format!(
         "INSERT INTO inplace.nc_comments
-                (file_id, folder_id, actor_uid, actor_user, verb, message, created_at)
-         SELECT fi.id, fo.id, r.actor, i.user_id, 'comment', r.message, to_timestamp(r.at)
-           FROM ROWS FROM (jsonb_to_recordset($1)
-                    AS (fileid bigint, actor text, message text, at bigint))
-                WITH ORDINALITY AS r(fileid, actor, message, at, n)
+                (id, file_id, folder_id, actor_uid, actor_user, verb, message, created_at)
+         SELECT r.id, fi.id, fo.id, r.actor, i.user_id, 'comment', r.message, to_timestamp(r.at)
+           FROM jsonb_to_recordset($1)
+                AS r(id bigint, fileid bigint, actor text, message text, at bigint)
            {ITEM}
            LEFT JOIN inplace.nc_imports i ON i.nc_uid = r.actor
-          WHERE coalesce(fi.id, fo.id) IS NOT NULL
-          ORDER BY r.n"
+          WHERE coalesce(fi.id, fo.id) IS NOT NULL"
     ))
     .bind(Json(comments))
     .execute(dst.pool.as_ref())

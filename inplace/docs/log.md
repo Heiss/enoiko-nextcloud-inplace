@@ -6,6 +6,7 @@
 * **Update**: Enoiko's photo page has a tab "Albums" (`/api/photos/albums`): create, fill, rename, share and leave [photo albums](decisions/nc-photo-albums.md).
 * **Update**: [photo albums](decisions/nc-photo-albums.md) can be shared with accounts, groups and by public link (`nc:collaborators`, `sharedalbums/`, schema step 202), measured on the reference and pinned by `test_photo_albums.py`. Only a file one may share goes into an album, and the policies of a drive hold in albums.
 * **Update**: The photo catalogue's default models fit a small machine and understand search sentences in German and some fifty other languages: 242 MB instead of 646 MB ([decision](decisions/photo-ml-in-rust.md), "Small machines").
+* **Activity**: comments reach the stream of the owner and every recipient (layer step 19, "Comments" filter), as the comments app renders them; pinned in `test_activity.py` on both targets.
 * **Sharees** also offer addresses from the caller's address books; capabilities `systemtags` and `bruteforce` as on the reference.
 * **Decision** (draft): [online status](decisions/nc-user-status.md), the user_status API over layer step 18, scopeless like the notifications. `test_user_status.py` passes on both targets.
 * **Capabilities**: `files.delete_from_trash` and Nextcloud's forbidden-filename lists (the names the clients refuse locally; upstream refuses `/`, `\` and NUL and takes the rest).

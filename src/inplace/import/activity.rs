@@ -22,7 +22,7 @@ use crate::inplace::activity::{KEEP_DAYS, kind};
 /// while accounts move one after the other.
 const ID_GAP: i64 = 10_000_000;
 
-const APPS: &str = "'files', 'files_sharing', 'sharebymail'";
+const APPS: &str = "'files', 'files_sharing', 'sharebymail', 'comments'";
 
 #[derive(Default)]
 pub struct Outcome {
@@ -44,6 +44,8 @@ struct Event {
     dest: Option<(i64, String)>,
     /// `user`, `group`, `mail` or `token` (a public link), and its name.
     with: Option<(&'static str, String)>,
+    /// The comment it is about; they keep Nextcloud's ids, too.
+    comment: Option<i64>,
 }
 
 /// One row of `inplace.nc_activity`.
@@ -63,6 +65,7 @@ struct Row {
     subject_type: Option<&'static str>,
     subject_id: Option<Uuid>,
     subject_name: Option<String>,
+    comment_id: Option<i64>,
     at: i64,
 }
 
@@ -89,7 +92,7 @@ pub async fn carry(
         .rows(
             &format!(
                 "SELECT int(a.activity_id) AS id, int(a.\"timestamp\") AS at, a.\"user\" AS actor, \
-                        a.subject, a.subjectparams, a.file, a.link, int(a.object_id) AS fileid, \
+                        a.subject, a.subjectparams, a.messageparams, a.file, a.link, int(a.object_id) AS fileid, \
                         s.id AS storage \
                  FROM {{activity}} a LEFT JOIN {{filecache}} f ON f.fileid = a.object_id \
                  LEFT JOIN {{storages}} s ON s.numeric_id = f.storage \
@@ -117,7 +120,7 @@ pub async fn carry(
     let mut folders = HashSet::new();
     for e in &entries {
         let actor = e.text("actor");
-        let Some(event) = event(
+        let Some(mut event) = event(
             &e.text("subject"),
             &e.text("subjectparams"),
             &e.text("file"),
@@ -127,6 +130,9 @@ pub async fn carry(
             out.left += 1;
             continue;
         };
+        if event.kind == kind::COMMENTED {
+            event.comment = comment_id(&e.text("messageparams"));
+        }
         if event.with.is_some() && links_into(&e.text("link"), &event.path) {
             folders.insert(e.int("fileid"));
         }
@@ -170,6 +176,7 @@ pub async fn carry(
                         .filter(|(t, _)| *t == "user")
                         .and_then(|(_, name)| here.get(name).copied()),
                     subject_name: e.with.as_ref().map(|(_, name)| name.clone()),
+                    comment_id: e.comment,
                     at: *at,
                 })
             })
@@ -177,14 +184,16 @@ pub async fn carry(
         out.added += sqlx::query(
             "INSERT INTO inplace.nc_activity
                  (activity_id, affected_user, actor, actor_name, kind, object_kind, object_id,
-                  path, old_path, dest_folder, dest_path, subject_type, subject_id, subject_name, at)
+                  path, old_path, dest_folder, dest_path, subject_type, subject_id, subject_name,
+                  comment_id, at)
              SELECT activity_id, affected_user, actor, actor_name, kind, object_kind, object_id,
                     path, old_path, dest_folder, dest_path, subject_type, subject_id, subject_name,
-                    to_timestamp(at)
+                    comment_id, to_timestamp(at)
                FROM jsonb_to_recordset($1) AS r(
                     activity_id bigint, affected_user uuid, actor uuid, actor_name text, kind text,
                     object_kind text, object_id uuid, path text, old_path text, dest_folder uuid,
-                    dest_path text, subject_type text, subject_id uuid, subject_name text, at bigint)
+                    dest_path text, subject_type text, subject_id uuid, subject_name text,
+                    comment_id bigint, at bigint)
              ON CONFLICT (activity_id) DO NOTHING",
         )
         .bind(Json(rows))
@@ -240,6 +249,10 @@ fn event(subject: &str, params: &str, file: &str, me: &str, fileid: i64) -> Opti
                 kind::UNFAVORITED
             }
         }
+        "add_comment_subject" => {
+            e.path = trimmed(params.get("filePath")?.as_str()?);
+            kind::COMMENTED
+        }
         // "{actor} shared {file} with you", and its end.
         "shared_with" | "unshared" if by_other => {
             e.with = Some(("user", me.to_owned()));
@@ -271,6 +284,12 @@ fn event(subject: &str, params: &str, file: &str, me: &str, fileid: i64) -> Opti
     };
     // Nextcloud wrote some without a path, and shows none of them.
     (!e.path.is_empty()).then_some(e)
+}
+
+/// `{"commentId":"4"}`
+fn comment_id(params: &str) -> Option<i64> {
+    let params: Value = serde_json::from_str(params).ok()?;
+    params.get("commentId")?.as_str()?.parse().ok()
 }
 
 /// `{"<fileid>": "<path>"}`
@@ -345,32 +364,15 @@ async fn reserve_ids(src: &Source, dst: &Target) -> Result<(), String> {
         .await?
         .first()
         .map_or(0, |r| r.int("n"));
-    let mut tx = dst.pool.begin().await.map_err(db)?;
-    // A running server adds entries.
-    sqlx::query("LOCK TABLE inplace.nc_activity IN EXCLUSIVE MODE")
-        .execute(&mut *tx)
-        .await
-        .map_err(db)?;
-    let last: i64 =
-        sqlx::query_scalar("SELECT last_value FROM inplace.nc_activity_activity_id_seq")
-            .fetch_one(&mut *tx)
-            .await
-            .map_err(db)?;
-    if last <= highest {
-        // What happened in Enoiko before the first import moves up, too.
-        let up = highest + ID_GAP;
-        sqlx::query("UPDATE inplace.nc_activity SET activity_id = activity_id + $1")
-            .bind(up)
-            .execute(&mut *tx)
-            .await
-            .map_err(db)?;
-        sqlx::query("SELECT setval('inplace.nc_activity_activity_id_seq', $1)")
-            .bind(last + up)
-            .execute(&mut *tx)
-            .await
-            .map_err(db)?;
-    }
-    tx.commit().await.map_err(db)
+    let moves = ["UPDATE inplace.nc_activity SET activity_id = activity_id + $1"];
+    dst.reserve_ids(
+        "inplace.nc_activity",
+        "activity_id",
+        highest,
+        ID_GAP,
+        &moves,
+    )
+    .await
 }
 
 fn db(e: sqlx::Error) -> String {
@@ -423,6 +425,14 @@ mod tests {
         assert_eq!((e.kind, e.path.as_str()), (kind::FAVORITED, "m/f"));
         let e = read("created_public", r#"[{"7":"\/m\/p"},""]"#, "/m/p");
         assert_eq!(e.kind, kind::PUBLIC_CREATED);
+        // A comment has its path elsewhere, and `file` is empty.
+        let e = read(
+            "add_comment_subject",
+            r#"{"actor":"bob","fileId":7,"filePath":"m\/f.txt"}"#,
+            "",
+        );
+        assert_eq!((e.kind, e.path.as_str()), (kind::COMMENTED, "m/f.txt"));
+        assert_eq!(comment_id(r#"{"commentId":"4"}"#), Some(4));
     }
 
     #[test]

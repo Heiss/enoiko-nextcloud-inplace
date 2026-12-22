@@ -55,7 +55,8 @@ Measured on the reference (35.0.4):
 Pinned by `test_comments.py` on both targets and unit tests in
 `src/inplace/dav/comments.rs` and `src/inplace/notifications.rs`. The
 importer carries `oc_comments` and `oc_comments_read_markers` over into
-the two tables (`src/inplace/import/comments.rs`): comments with the
+the two tables (`src/inplace/import/comments.rs`): comments under
+their old ids, which the activity stream names, with the
 account whose file they are on, whoever wrote them; until an author's
 account is imported too, they show as a deleted account's. Read marks on
 files of others come with the `shares` step. Replies come over as plain

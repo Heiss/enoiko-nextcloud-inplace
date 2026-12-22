@@ -251,13 +251,13 @@ class Client:
                 continue
             (e,), empty = json.loads(data)["ocs"]["data"], 0
             since = e["activity_id"]
-            if e["app"] not in ("files", "files_sharing", "sharebymail"):
+            if e["app"] not in ("files", "files_sharing", "sharebymail", "comments"):
                 continue
             rich, params = e["subject_rich"]
             shown = {k: [p["type"], str(p["id"]), p["name"], p.get("path")] for k, p in params.items()
                      if k != "remote-address-hash"}
             entry = {k: e[k] for k in ("activity_id", "app", "type", "user", "subject", "object_id",
-                                       "object_name", "link", "icon", "datetime")}
+                                       "object_name", "message", "link", "icon", "datetime")}
             text = json.dumps({**entry, "rich": rich, "params": shown}, ensure_ascii=False)
             # Nextcloud leaks its storage path into favourites, and doubles
             # the slash of the top folder.
