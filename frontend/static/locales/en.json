@@ -246,6 +246,22 @@
       "drive_root": "Drive root",
       "readonly_note": "{{n}} copy / copies live where you only have read access — they cannot be trashed from here.",
       "confirm": "Trash {{n}} file(s)"
+    },
+    "album": {
+      "tab": "Albums",
+      "new": "New album",
+      "name": "Album name",
+      "empty": "No albums yet",
+      "empty_hint": "Select photos under Moments to add them to an album.",
+      "count": "{{n}} photos",
+      "add": "Add to album",
+      "added": "{{n}} added to {{name}}.",
+      "refused": "{{n}} not added: you may not share these photos.",
+      "leave": "Leave album",
+      "leave_hint": "Photos you added leave the album with you.",
+      "remove": "Remove from album",
+      "delete_hint": "The photos stay in your files.",
+      "location": "Location"
     }
   },
   "people": {

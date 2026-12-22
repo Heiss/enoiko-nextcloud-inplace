@@ -57,6 +57,10 @@ pub struct Album {
 }
 
 impl Album {
+    pub fn is_own(&self) -> bool {
+        self.via == Via::Own
+    }
+
     /// The caller's name for it: `Tour`, or `Tour (Alice)` for an album of
     /// Alice's.
     pub fn title(&self) -> String {
@@ -79,10 +83,13 @@ pub const USER: i64 = 0;
 pub const GROUP: i64 = 1;
 pub const LINK: i64 = 3;
 
-/// One entry of `nc:collaborators`, as clients write it.
+/// One entry of `nc:collaborators`, as clients write it. Enoiko's own API
+/// names accounts and groups by `uuid`, which then counts instead of `id`.
 #[derive(Debug, Deserialize)]
 pub struct Wanted {
     pub id: String,
+    #[serde(skip)]
+    pub uuid: Option<Uuid>,
     #[serde(rename = "type")]
     pub kind: i64,
 }
@@ -102,6 +109,24 @@ pub struct Collaborator {
 }
 
 impl Collaborator {
+    /// The account or group; none behind a link.
+    pub fn uuid(&self) -> Option<Uuid> {
+        match self.who {
+            Who::User(id) | Who::Group(id) => Some(id),
+            Who::Link(_) => None,
+        }
+    }
+
+    fn is(&self, wanted: &Wanted) -> bool {
+        self.kind() == wanted.kind
+            && match (&self.who, wanted.uuid) {
+                // An album has one link, so any link means that one.
+                (Who::Link(_), _) => true,
+                (_, Some(uuid)) => self.uuid() == Some(uuid),
+                (_, None) => self.id.eq_ignore_ascii_case(&wanted.id),
+            }
+    }
+
     pub fn kind(&self) -> i64 {
         match self.who {
             Who::User(_) => USER,
@@ -157,7 +182,15 @@ fn photo_not_found() -> AppError {
 
 type Row = (i64, String, String, Uuid, String, bool);
 
-impl Albums<'_> {
+impl<'a> Albums<'a> {
+    pub fn of(state: &'a Arc<AppState>, pool: &'a PgPool, caller: Uuid) -> Self {
+        Self {
+            state,
+            pool,
+            caller,
+        }
+    }
+
     async fn person(&self, id: Uuid, username: &str) -> Person {
         let uid = crate::inplace::nc_uid::resolve(Some(self.pool), id, &Arc::from(username)).await;
         let label = crate::inplace::nc_profile::display_name(Some(self.pool), id, &uid).await;
@@ -243,6 +276,15 @@ impl Albums<'_> {
         Ok(shared.into_iter().find(|a| a.title() == title))
     }
 
+    /// An album the caller sees, by its number.
+    pub async fn by_id(&self, id: i64) -> Result<Album, AppError> {
+        let mut all = self.list().await?;
+        all.extend(self.shared().await?);
+        all.into_iter()
+            .find(|a| a.id == id)
+            .ok_or_else(|| AppError::not_found("album not found"))
+    }
+
     /// The album behind a public link, for a [`VISITOR`].
     pub async fn find_public(&self, token: &str) -> Result<Option<Album>, AppError> {
         // Absent when the administrator turned public links off.
@@ -317,7 +359,26 @@ impl Albums<'_> {
         Ok(replaced)
     }
 
+    /// Rename, unless an album has the name. Answers whether it was free.
+    pub async fn rename_to_free(&self, album: &Album, name: &str) -> Result<bool, AppError> {
+        owner_only(album)?;
+        sqlx::query(
+            "UPDATE inplace.nc_albums SET name = $3
+              WHERE user_id = $1 AND id = $2
+                AND NOT EXISTS (SELECT 1 FROM inplace.nc_albums
+                                 WHERE user_id = $1 AND name = $3)",
+        )
+        .bind(self.caller)
+        .bind(album.id)
+        .bind(name)
+        .execute(self.pool)
+        .await
+        .map(|r| r.rows_affected() == 1)
+        .map_err(db_error)
+    }
+
     pub async fn set_location(&self, album: &Album, location: &str) -> Result<(), AppError> {
+        owner_only(album)?;
         sqlx::query("UPDATE inplace.nc_albums SET location = $3 WHERE user_id = $1 AND id = $2")
             .bind(self.caller)
             .bind(album.id)
@@ -603,6 +664,10 @@ impl Albums<'_> {
             .ok()
             .and_then(|file| Uuid::parse_str(&file).ok())
             .ok_or_else(photo_not_found)?;
+        self.photo_of_file(album, file).await
+    }
+
+    pub async fn photo_of_file(&self, album: &Album, file: Uuid) -> Result<Arc<Photo>, AppError> {
         self.photos_among(std::slice::from_ref(album), Some(file))
             .await?
             .remove(&album.id)
@@ -712,16 +777,27 @@ impl Albums<'_> {
                 let users = self.state.auth_service.as_ref().ok_or_else(unknown)?;
                 // Upstream's lookup decides whom the caller may know about,
                 // and writes the audit line.
-                let user = users
-                    .auth_application_service
-                    .get_user_profile_by_username_with_perms(
-                        self.caller,
-                        &wanted.id.to_ascii_lowercase(),
-                        self.state.core.config.features.expose_system_users,
-                        self.pool,
-                    )
-                    .await
-                    .map_err(|_| unknown())?;
+                let users = &users.auth_application_service;
+                let expose = self.state.core.config.features.expose_system_users;
+                let user = match wanted.uuid {
+                    Some(id) => {
+                        users
+                            .get_user_profile(self.caller, id, expose, self.pool)
+                            .await
+                    }
+                    None => {
+                        let name = wanted.id.to_ascii_lowercase();
+                        users
+                            .get_user_profile_by_username_with_perms(
+                                self.caller,
+                                &name,
+                                expose,
+                                self.pool,
+                            )
+                            .await
+                    }
+                }
+                .map_err(|_| unknown())?;
                 // An external has no photos view.
                 if user.is_external {
                     return Err(unknown());
@@ -731,9 +807,12 @@ impl Albums<'_> {
                     .map_err(|_| unknown())
             }
             GROUP => sqlx::query_scalar(
-                "SELECT id FROM auth.subject_groups WHERE name = $1::citext AND NOT is_virtual",
+                "SELECT id FROM auth.subject_groups
+                  WHERE CASE WHEN $2::uuid IS NULL THEN name = $1::citext ELSE id = $2 END
+                    AND NOT is_virtual",
             )
             .bind(&wanted.id)
+            .bind(wanted.uuid)
             .fetch_optional(self.pool)
             .await
             .map_err(db_error)?
@@ -763,18 +842,13 @@ impl Albums<'_> {
         album: &Album,
         wanted: &[Wanted],
     ) -> Result<(), AppError> {
-        if album.via != Via::Own {
-            return Err(AppError::forbidden("only the owner shares an album"));
-        }
+        owner_only(album)?;
         let mut all = self.collaborators(std::slice::from_ref(album)).await?;
         let current = all.remove(&album.id).unwrap_or_default();
         let mut keep: HashSet<Who> = HashSet::new();
         for w in wanted {
-            // Who is in stays in, visible to the caller today or not. An
-            // album has one link, so any link means that one.
-            let known = current.iter().find(|c| {
-                c.kind() == w.kind && (w.kind == LINK || c.id.eq_ignore_ascii_case(&w.id))
-            });
+            // Who is in stays in, visible to the caller today or not.
+            let known = current.iter().find(|c| c.is(w));
             if w.kind == LINK && keep.iter().any(|who| matches!(who, Who::Link(_))) {
                 continue;
             }
@@ -841,6 +915,14 @@ impl Albums<'_> {
         .map_err(db_error)?;
         take_photos_along(&mut tx, album, self.caller).await?;
         tx.commit().await.map_err(db_error)
+    }
+}
+
+fn owner_only(album: &Album) -> Result<(), AppError> {
+    if album.is_own() {
+        Ok(())
+    } else {
+        Err(AppError::forbidden("the album is someone else's"))
     }
 }
 

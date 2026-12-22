@@ -156,6 +156,22 @@
       "drive_root": "Laufwerk-Wurzel",
       "readonly_note": "{{n}} Kopie(n) liegen dort, wo Sie nur Lesezugriff haben — sie können von hier nicht in den Papierkorb verschoben werden.",
       "confirm": "{{n}} Datei(en) in den Papierkorb"
+    },
+    "album": {
+      "tab": "Alben",
+      "new": "Neues Album",
+      "name": "Name des Albums",
+      "empty": "Noch keine Alben",
+      "empty_hint": "Wähle unter „Momente“ Fotos aus, um sie einem Album hinzuzufügen.",
+      "count": "{{n}} Fotos",
+      "add": "Zu Album hinzufügen",
+      "added": "{{n}} zu {{name}} hinzugefügt.",
+      "refused": "{{n}} nicht hinzugefügt: Du darfst diese Fotos nicht teilen.",
+      "leave": "Album verlassen",
+      "leave_hint": "Fotos, die du hinzugefügt hast, verlassen das Album mit dir.",
+      "remove": "Aus Album entfernen",
+      "delete_hint": "Die Fotos bleiben in deinen Dateien.",
+      "location": "Ort"
     }
   },
   "music": {

@@ -403,3 +403,85 @@ def test_an_album_respects_the_policy_of_the_drive(target):
         policy(forbid_public_links=False, forbid_sharing=False)
         alice.delete(own)
         alice.delete(f"{af}/{name}")
+
+
+def test_the_same_albums_on_the_photo_page(target):
+    """``/api/photos/albums``, which Enoiko's own photo page uses, shows the
+    albums of the DAV tree and keeps to the same rules."""
+    if target.get("target") != "enoiko":
+        pytest.skip("Enoiko's own API")
+    alice, af, ap = _session(target, "Alice")
+    bob, bf, _ = _session(target, "bob")
+    base, stem = target["base_url"], f"pin-{uuid.uuid4().hex[:8]}"
+    api = f"{base}/api/photos/albums"
+    hers, his = f"{stem}-a.png", f"{stem}-b.png"
+
+    def call(who, method, url="", **kw):
+        return requests.request(method, api + url, headers=_token(target, who), **kw)
+
+    def me(who):
+        return requests.get(f"{base}/api/auth/me",
+                            headers=_token(target, who)).json()["full"]["user"]["id"]
+
+    r = call("Alice", "POST", json={"name": stem})
+    assert r.status_code == 201, r.text
+    album = r.json()["id"]
+    try:
+        assert call("Alice", "POST", json={"name": stem}).status_code == 409
+        assert call("Alice", "POST", json={"name": "a/b"}).status_code == 400
+        assert _put(alice, af, hers, f"{ap}/albums/{stem}") == 201
+        [photo] = call("Alice", "GET", f"/{album}/photos").json()
+        assert (photo["name"], photo["added_by_me"]) == (hers, True)
+        content = f"/{album}/photos/{photo['file_id']}/content?size="
+        for size in ("preview", "large", "original"):
+            assert call("Alice", "GET", content + size).status_code == 200
+
+        # Bob sees nothing of it until he is let in, and then only the album.
+        assert call("bob", "GET", f"/{album}/photos").status_code == 404
+        assert call("bob", "GET", content + "original").status_code == 404
+        r = call("Alice", "PUT", f"/{album}/collaborators", json={"collaborators": [
+            {"kind": "user", "id": me("bob")}, {"kind": "link"}]})
+        assert r.status_code == 200, r.text
+        assert {c["kind"] for c in r.json()["collaborators"]} == {"user", "link"}
+        [seen] = [a for a in call("bob", "GET").json() if a["id"] == album]
+        assert (seen["own"], seen["photo_count"], seen["collaborators"]) == (False, 1, [])
+        assert call("bob", "GET", content + "original").content == FIXTURE
+        file = f"{base}/api/files/{photo['file_id']}"
+        assert requests.get(file, headers=_token(target, "bob")).status_code == 404
+        for method, url, body in [
+            ("PATCH", "", {"name": "mine"}),
+            ("PATCH", "", {"location": "here"}),
+            ("PUT", "/collaborators", {"collaborators": []}),
+        ]:
+            assert call("bob", method, f"/{album}{url}", json=body).status_code == 403
+
+        # He adds his own photos, and cannot pass on hers.
+        assert bob.put(f"{bf}/{his}", data=FIXTURE).status_code in (201, 204)
+        own = _list(bob, f"{bf}/{his}", "0")[0][1]["fileid"]
+        r = call("bob", "POST", json={"name": stem})
+        copy = r.json()["id"]
+        r = call("bob", "POST", f"/{copy}/photos", json={"file_ids": [photo["file_id"]]})
+        assert r.json() == {"added": 0, "refused": 1}
+        assert call("bob", "DELETE", f"/{copy}").status_code == 204
+        assert bob.request("COPY", f"{bf}/{his}", headers={
+            "Destination": f"{base}/remote.php/dav/photos/bob/sharedalbums/"
+                           f"{stem}%20({target['users']['Alice']['login']})/{own}"}).status_code == 201
+        [added] = [p for p in call("Alice", "GET", f"/{album}/photos").json() if not p["added_by_me"]]
+        assert added["name"] == his
+
+        # A rename never replaces another album, as a DAV MOVE would.
+        other = call("Alice", "POST", json={"name": f"{stem}-2"}).json()["id"]
+        assert call("Alice", "PATCH", f"/{other}", json={"name": stem}).status_code == 409
+        r = call("Alice", "PATCH", f"/{other}", json={"location": " here "})
+        assert (r.json()["name"], r.json()["location"]) == (f"{stem}-2", "here")
+        assert call("Alice", "DELETE", f"/{other}").status_code == 204
+
+        # Leaving takes his photo along.
+        assert call("bob", "DELETE", f"/{album}").status_code == 204
+        assert [p["name"] for p in call("Alice", "GET", f"/{album}/photos").json()] == [hers]
+        assert call("Alice", "DELETE", f"/{album}/photos/{photo['file_id']}").status_code == 204
+        assert alice.get(f"{af}/{hers}").status_code == 200
+    finally:
+        call("Alice", "DELETE", f"/{album}")
+        alice.delete(f"{af}/{hers}")
+        bob.delete(f"{bf}/{his}")

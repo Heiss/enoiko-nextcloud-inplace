@@ -663,6 +663,8 @@ pub fn create_api_routes(app_state: &Arc<AppState>) -> GatedRouter<Arc<AppState>
         // inplace seam: search in the photo catalogue (src/inplace/photos/web.rs).
         photos_router =
             photos_router.route("/search", get(crate::inplace::photos::web::search_photos));
+        // inplace seam: photo albums (src/inplace/photos/albums_api.rs).
+        photos_router = photos_router.nest("/albums", crate::inplace::photos::albums_api::routes());
         let photos_router = photos_router.with_state(app_state.clone());
 
         router = router.nest("/photos", photos_router.policy(FILES));
