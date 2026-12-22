@@ -1,6 +1,7 @@
 # Update Log
 
 ## 2026-12-22
+* **Update**: The importer brings [photo albums](decisions/nc-photo-albums.md) (schema step 106). Photos others added to a shared album come with `enoiko nextcloud shares`.
 * **Update**: An imported app password without file access no longer sees shares either ([decision](decisions/nc-app-passwords-keep-working.md)), as measured on the reference.
 * **Update**: The importer brings TOTP secrets, backup codes, OAuth2 clients and their grants ([TOTP](decisions/nc-totp.md), [OAuth2](decisions/nc-oauth2.md)). `src/inplace/import/icrypto.rs` reads what Nextcloud encrypted with its instance secret, checked against the reference.
 * **Update**: Enoiko's photo view has a tab "Search" (`GET /api/photos/search`). Words like "on" and "von" no longer count in a photo search, and a photo must match most of the others.

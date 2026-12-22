@@ -476,6 +476,21 @@ const STEPS: &[(i32, &str)] = &[
             PRIMARY KEY (calendar_id, uid)
          );",
     ),
+    (
+        106,
+        // Which album each of Nextcloud's became (src/inplace/import/
+        // albums.rs). No foreign key on album_id: the albums table is made by
+        // a later step, and the id of a deleted album is never used again.
+        "ALTER TABLE inplace.nc_import_shared
+            DROP CONSTRAINT nc_import_shared_kind_check,
+            ADD CONSTRAINT nc_import_shared_kind_check
+                CHECK (kind IN ('member', 'share', 'dav', 'reminder', 'photo'));
+         CREATE TABLE inplace.nc_import_albums (
+            nc_album BIGINT PRIMARY KEY,
+            album_id BIGINT NOT NULL,
+            user_id  UUID NOT NULL REFERENCES auth.users (id) ON DELETE CASCADE
+         );",
+    ),
     // 200-299: the photo catalogue (src/inplace/photos/).
     (
         200,
