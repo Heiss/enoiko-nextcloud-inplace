@@ -27,6 +27,8 @@ jobs:
           fetch-depth: 0
       - name: Baseline is regenerated from known_gaps.toml
         run: python3 inplace/tests/nc-compat/report.py --check
+      - name: Log entries have the form of the bundle
+        run: python3 inplace/tools/log.py --check
       - name: Every changed upstream file is a registered seam
         run: bash inplace/tools/upstream.sh setup && bash inplace/tools/upstream.sh seams
 

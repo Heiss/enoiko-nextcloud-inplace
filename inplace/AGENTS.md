@@ -19,8 +19,10 @@ It is a **layer on top of upstream Enoiko**: everything in the root
    and regenerates the baseline (`python3 inplace/tests/nc-compat/report.py`)
    in the same commit.
 5. **Record decisions and progress in OKF.** A new decision is a
-   `type: Decision` concept with `status: draft`; add a line to
-   `inplace/docs/log.md`. Never mark anything `verified` by a `human:`
+   `type: Decision` concept with `status: draft`. Every
+   change of substance adds a file `inplace/docs/log/<date>-<slug>.md`
+   (`type: Log Entry`; copy an existing one), never a line in
+   `inplace/docs/log.md`, which conflicts on every merge. Never mark anything `verified` by a `human:`
    actor — only the person does that.
 6. **Upstream syncs are merges, never rebases** (`just inplace upstream-sync`,
    rerere on). Never squash a sync PR.

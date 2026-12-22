@@ -39,3 +39,7 @@ x-inplace-upstream: https://github.com/Enoiko/enoiko
 * [Move accounts from Nextcloud](playbooks/import-from-nextcloud.md) - The whole move in order: import early, try accounts out, a short run at the switch, shares last.
 * [Run the photo catalogue](playbooks/photo-catalogue.md) - Fetch the models, switch faces on, follow the first scan, move the models to a worker.
 * [Merge an Enoiko upstream update](playbooks/upstream-sync.md) - Fetch, merge with rerere, check the seams.
+
+# History
+
+* [Log](log.md) - What changed up to 2026-12-22. Later entries are one file each in `log/`; `just inplace log` prints everything as one log.
