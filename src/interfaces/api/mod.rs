@@ -416,6 +416,18 @@ use crate::interfaces::middleware::server_status::{HeaderPayload, ProgressHeader
         handlers::app_password_handler::delete_app_password,
         handlers::app_password_handler::update_app_password,
         handlers::app_password_handler::rotate_app_password,
+        // inplace seam: TOTP enrolment (src/inplace/totp_api.rs).
+        crate::inplace::totp_api::get_totp,
+        crate::inplace::totp_api::setup_totp,
+        crate::inplace::totp_api::confirm_totp,
+        crate::inplace::totp_api::disable_totp,
+        crate::inplace::totp_api::regenerate_totp_backup_codes,
+        // inplace seam: Nextcloud OAuth2 clients (src/inplace/oauth2_api.rs).
+        crate::inplace::oauth2_api::get_oauth2_client,
+        crate::inplace::oauth2_api::grant_oauth2,
+        crate::inplace::oauth2_api::list_oauth2_clients,
+        crate::inplace::oauth2_api::create_oauth2_client,
+        crate::inplace::oauth2_api::delete_oauth2_client,
     ),
     components(
         // ── DO NOT delete a registration just because a linter calls it
@@ -543,6 +555,16 @@ use crate::interfaces::middleware::server_status::{HeaderPayload, ProgressHeader
             // App-password management.
             crate::application::dtos::app_password_dto::CreateAppPasswordRequestDto,
             crate::application::dtos::app_password_dto::AppPasswordCreatedResponseDto,
+            // inplace seam: TOTP enrolment DTOs.
+            crate::inplace::totp_api::TotpStatusDto,
+            crate::inplace::totp_api::TotpSetupDto,
+            crate::inplace::totp_api::TotpCodeDto,
+            crate::inplace::totp_api::TotpBackupCodesDto,
+            crate::inplace::oauth2_api::OAuth2ClientPublicDto,
+            crate::inplace::oauth2_api::OAuth2GrantRequestDto,
+            crate::inplace::oauth2_api::OAuth2GrantResponseDto,
+            crate::inplace::oauth2_api::OAuth2ClientDto,
+            crate::inplace::oauth2_api::CreateOAuth2ClientDto,
             crate::application::dtos::app_password_dto::AppPasswordInstructions,
             crate::application::dtos::app_password_dto::AppPasswordSummaryDto,
             crate::application::dtos::app_password_dto::AppPasswordListResponseDto,
