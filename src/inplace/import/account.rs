@@ -467,7 +467,9 @@ async fn app_passwords(
 }
 
 /// Nextcloud's one per-token restriction: `{"filesystem":false}` ("no
-/// access to files"). An unreadable scope restricts, too.
+/// access to files"). Such a token creates and sees no shares there either: a
+/// link would be a way around the restriction. An unreadable scope restricts,
+/// too.
 fn token_scopes(default: ScopeSet, scope: Option<&str>) -> ScopeSet {
     let Some(raw) = scope else {
         return default;
@@ -485,7 +487,7 @@ fn token_scopes(default: ScopeSet, scope: Option<&str>) -> ScopeSet {
     } else {
         default
             .iter()
-            .filter(|(s, _)| *s != Scope::Files)
+            .filter(|(s, _)| !matches!(s, Scope::Files | Scope::Sharing))
             .fold(ScopeSet::empty(), |set, (s, a)| set.with(s, a))
     }
 }
@@ -599,7 +601,13 @@ mod tests {
             "{\"filesystem\":\"x\"}",
             "garbage",
         ] {
-            assert!(!wire(Some(restricted)).contains(":files"), "{restricted}");
+            let got = wire(Some(restricted));
+            // Sharing would reach the files again, through a link.
+            assert!(
+                !got.contains(":files") && !got.contains(":sharing"),
+                "{restricted}: {got}"
+            );
+            assert!(got.contains(":calendar"), "{restricted}: {got}");
         }
     }
 }

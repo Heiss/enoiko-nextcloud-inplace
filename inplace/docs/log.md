@@ -2,6 +2,7 @@
 
 ## 2026-12-22
 * **Progress**: share mounts step 3. MOVE and COPY across a mount boundary are measured on the reference and implemented (`src/inplace/mount_transfer.rs`); `test_move_and_copy_across_a_share_boundary` passes on both targets. Chunked uploads into a mount are written there too (`test_chunked_upload_into_a_share`). `shared_with_me=true` in the OCS share API lists the mounts (`test_shared_with_me_lists_mounts`), and `oc:owner-id` carries the Nextcloud uid as spelled (`Alice`), not the stored lowercase name.
+* **Update**: An imported app password without file access no longer sees shares either ([decision](decisions/nc-app-passwords-keep-working.md)), as measured on the reference.
 * **Update**: The importer brings TOTP secrets, backup codes, OAuth2 clients and their grants ([TOTP](decisions/nc-totp.md), [OAuth2](decisions/nc-oauth2.md)). `src/inplace/import/icrypto.rs` reads what Nextcloud encrypted with its instance secret, checked against the reference.
 * **Decision** (draft): [OAuth2 clients](decisions/nc-oauth2.md). The reference's authorize, token and Bearer behaviour is measured, and every grant is proposed to be backed by an app password.
 * **Progress**: OAuth2 clients implemented (layer schema step 12, `src/inplace/oauth2.rs`, consent page `/oauth2/authorize`, Bearer seam in the Nextcloud auth middleware); `test_oauth2.py` passes on the reference and on Enoiko.

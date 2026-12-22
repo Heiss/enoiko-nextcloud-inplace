@@ -25,7 +25,10 @@ derives the digest from what the client sends; two small seams in
 
 * Listing, revoking, scopes, rate limiting and audit are upstream's and
   apply unchanged.
-* A token restricted to "no file access" loses the files scope.
+* A token restricted to "no file access" loses the files and the sharing
+  scope. Measured on the reference with such a token: creating a share
+  answers `404`, and the list of shares is empty. A public link would be a
+  way around the restriction.
 * Browser sessions, expired tokens, tokens marked for remote wipe and tokens
   whose password became invalid are not taken over.
 * A client that signs in with a login name other than the uid (an email
