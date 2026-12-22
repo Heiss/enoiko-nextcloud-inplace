@@ -15,14 +15,19 @@ use axum::{
 };
 use uuid::Uuid;
 
-use super::collection::{self, ADDRESSBOOK_RO, HOME, HOME_ALL, Privileges};
+use super::collection::{
+    self, ADDRESSBOOK_RO, ADDRESSBOOK_SHARED_RO, ADDRESSBOOK_SHARED_RW, HOME, HOME_ALL, Privileges,
+};
 use super::delegate::{self, Upstream};
+use super::shared::{self, Shared};
 use super::uris::{self, Kind};
-use super::xml::{self, CARDDAV, CS, DAV, Value, qn};
+use super::xml::{self, CARDDAV, CS, DAV, OC, Value, qn};
 use crate::application::adapters::webdav_adapter::{PropFindType, QualifiedName};
 use crate::application::dtos::address_book_dto::{AddressBookDto, CreateAddressBookDto};
+use crate::application::ports::authorization_ports::AuthorizationEngine;
 use crate::application::ports::carddav_ports::AddressBookUseCase;
 use crate::common::di::AppState;
+use crate::domain::services::authorization::{Permission, Resource, Subject};
 
 const PREFIX: &str = "/remote.php/dav/addressbooks/users/";
 
@@ -66,9 +71,26 @@ pub async fn handle(State(state): State<Arc<AppState>>, req: Request) -> Respons
         );
     }
 
-    let books = match visible_books(&state, pool, caller).await {
+    let mut books = match visible_books(&state, pool, caller).await {
         Ok(b) => b,
         Err(r) => return r,
+    };
+    let ids: Vec<Uuid> = books
+        .list
+        .iter()
+        .filter_map(|b| b.id.parse().ok())
+        .collect();
+    let shared = match shared::add(pool, Kind::AddressBook, caller, &ids, &mut books.mapped).await {
+        Ok(s) => s,
+        Err(e) => return super::webcal::failed("reading shared address books", &e),
+    };
+    let view = View {
+        state: &state,
+        caller,
+        uid: &uid,
+        home: &home,
+        mapped: &books.mapped,
+        shared: &shared,
     };
 
     let Some((book_uri, object)) = rest.split_first() else {
@@ -84,10 +106,10 @@ pub async fn handle(State(state): State<Arc<AppState>>, req: Request) -> Respons
         let mut out = vec![home_response(&home, &names)];
         if depth > 0 {
             for b in &books.list {
-                out.push(book_response(&state, caller, &home, b, &books.mapped, &names).await);
+                out.push(view.book(b, &names).await);
             }
             for name in [RECENT, SYSTEM] {
-                out.push(synthetic_response(&home, name, &names));
+                out.push(synthetic_response(&uid, &home, name, &names));
             }
         }
         return super::multistatus_response(xml::multistatus(&out));
@@ -105,7 +127,7 @@ pub async fn handle(State(state): State<Arc<AppState>>, req: Request) -> Respons
                 };
                 let names = requested(props);
                 super::multistatus_response(xml::multistatus(&[synthetic_response(
-                    &home, book_uri, &names,
+                    &uid, &home, book_uri, &names,
                 )]))
             }
             "REPORT" => super::multistatus_response(xml::multistatus(&[])),
@@ -113,11 +135,6 @@ pub async fn handle(State(state): State<Arc<AppState>>, req: Request) -> Respons
         };
     }
 
-    let ids: Vec<Uuid> = books
-        .list
-        .iter()
-        .filter_map(|b| b.id.parse().ok())
-        .collect();
     let Some(id) = uris::resolve(&books.mapped, &ids, book_uri) else {
         return super::status(StatusCode::NOT_FOUND);
     };
@@ -131,7 +148,7 @@ pub async fn handle(State(state): State<Arc<AppState>>, req: Request) -> Respons
         let Some(b) = books.list.iter().find(|b| b.id == id.to_string()) else {
             return super::status(StatusCode::NOT_FOUND);
         };
-        let resp = book_response(&state, caller, &home, b, &books.mapped, &names).await;
+        let resp = view.book(b, &names).await;
         return super::multistatus_response(xml::multistatus(&[resp]));
     }
     let rest = object.join("/");
@@ -297,51 +314,91 @@ fn home_response(home: &str, names: &[QualifiedName]) -> xml::Response {
     r
 }
 
-async fn book_response(
-    state: &Arc<AppState>,
+/// What a listing of the caller's address books draws on.
+struct View<'a> {
+    state: &'a Arc<AppState>,
     caller: Uuid,
-    home: &str,
-    b: &AddressBookDto,
-    mapped: &HashMap<Uuid, String>,
-    names: &[QualifiedName],
-) -> xml::Response {
-    let id: Uuid = b.id.parse().unwrap_or_default();
-    let uri = uris::uri_of(mapped, id);
-    let mut r = xml::Response::new(format!("{home}{}/", super::seg(&uri)));
-    // The book listing carries no access level; a book someone else owns
-    // reached this caller through a share, which may be read-only.
-    let privileges: Privileges = if b.owner_id == caller.to_string() {
-        HOME
-    } else {
-        ADDRESSBOOK_RO
-    };
-    let mut token: Option<Option<String>> = None;
-    for n in names {
-        match (n.namespace.as_str(), n.name.as_str()) {
-            (DAV, "resourcetype") => {
-                r.found(n, Value::Xml("<d:collection/><card:addressbook/>".into()))
-            }
-            (DAV, "displayname") => r.found(n, Value::Text(b.name.clone())),
-            (DAV, "current-user-privilege-set") => {
-                r.found(n, collection::privilege_set(privileges))
-            }
-            (CARDDAV, "addressbook-description") => match &b.description {
-                Some(d) if !d.is_empty() => r.found(n, Value::Text(d.clone())),
-                _ => r.missing(n),
-            },
-            (CS, "getctag") | (DAV, "sync-token") => {
-                if token.is_none() {
-                    token = Some(sync_token(state, id, caller).await);
+    uid: &'a str,
+    home: &'a str,
+    mapped: &'a HashMap<Uuid, String>,
+    shared: &'a HashMap<Uuid, Shared>,
+}
+
+impl View<'_> {
+    async fn book(&self, b: &AddressBookDto, names: &[QualifiedName]) -> xml::Response {
+        let Self {
+            state,
+            caller,
+            uid,
+            home,
+            mapped,
+            ..
+        } = *self;
+        let id: Uuid = b.id.parse().unwrap_or_default();
+        let uri = uris::uri_of(mapped, id);
+        let mut r = xml::Response::new(format!("{home}{}/", super::seg(&uri)));
+        // The book listing carries no access level.
+        let shared = match self.shared.get(&id) {
+            Some(s) => Some((s, writable(state, caller, id).await)),
+            None => None,
+        };
+        let privileges: Privileges = match shared {
+            None => HOME,
+            Some((_, true)) => ADDRESSBOOK_SHARED_RW,
+            Some((_, false)) => ADDRESSBOOK_SHARED_RO,
+        };
+        let mut token: Option<Option<String>> = None;
+        for n in names {
+            match (n.namespace.as_str(), n.name.as_str()) {
+                (DAV, "resourcetype") => {
+                    r.found(n, Value::Xml("<d:collection/><card:addressbook/>".into()))
                 }
-                match token.clone().flatten() {
-                    Some(t) => r.found(n, Value::Text(t)),
-                    None => r.missing(n),
+                (DAV, "displayname") => r.found(
+                    n,
+                    Value::Text(match shared {
+                        Some((s, _)) => s.name(&b.name),
+                        None => b.name.clone(),
+                    }),
+                ),
+                (DAV, "current-user-privilege-set") => {
+                    r.found(n, collection::privilege_set(privileges))
+                }
+                (CARDDAV, "addressbook-description") => match &b.description {
+                    Some(d) if !d.is_empty() => r.found(n, Value::Text(d.clone())),
+                    _ => r.missing(n),
+                },
+                (CS, "getctag") | (DAV, "sync-token") => {
+                    if token.is_none() {
+                        token = Some(sync_token(state, id, caller).await);
+                    }
+                    match token.clone().flatten() {
+                        Some(t) => r.found(n, Value::Text(t)),
+                        None => r.missing(n),
+                    }
+                }
+                _ => {
+                    if !shared::sharing_prop(&mut r, n, uid, shared) {
+                        r.missing(n);
+                    }
                 }
             }
-            _ => r.missing(n),
         }
+        r
     }
-    r
+}
+
+/// Whether the caller may change the cards of a book shared with them. Only
+/// says what to announce: the service checks every write.
+async fn writable(state: &AppState, caller: Uuid, book: Uuid) -> bool {
+    state
+        .authorization
+        .check(
+            Subject::User(caller),
+            Permission::Update,
+            Resource::AddressBook(book),
+        )
+        .await
+        .unwrap_or(false)
 }
 
 async fn sync_token(state: &Arc<AppState>, id: Uuid, caller: Uuid) -> Option<String> {
@@ -352,7 +409,7 @@ async fn sync_token(state: &Arc<AppState>, id: Uuid, caller: Uuid) -> Option<Str
         .map(|t| t.to_string())
 }
 
-fn synthetic_response(home: &str, name: &str, names: &[QualifiedName]) -> xml::Response {
+fn synthetic_response(uid: &str, home: &str, name: &str, names: &[QualifiedName]) -> xml::Response {
     let mut r = xml::Response::new(format!("{home}{name}/"));
     let system = name == SYSTEM;
     let privileges = if system { ADDRESSBOOK_RO } else { RECENT_PRIVS };
@@ -384,6 +441,12 @@ fn synthetic_response(home: &str, name: &str, names: &[QualifiedName]) -> xml::R
             (DAV, "sync-token") if system => {
                 r.found(n, Value::Text("http://sabre.io/ns/sync/0".into()))
             }
+            (OC, "read-only") => r.found(n, Value::Text("1".into())),
+            (OC, "owner-principal") if system => {
+                r.found(n, Value::Text("principals/system/system".into()))
+            }
+            (DAV, "owner") if system => r.found(n, Value::href(&super::system_principal_href())),
+            _ if shared::sharing_prop(&mut r, n, uid, None) => {}
             _ => r.missing(n),
         }
     }

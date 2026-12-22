@@ -933,6 +933,29 @@ const STEPS: &[(i32, &str)] = &[
             ADD COLUMN actor_name TEXT,
             ADD COLUMN subject_name TEXT;",
     ),
+    (
+        109,
+        // nc_calendar_recipients: what a recipient made of a calendar shared
+        // with them: their own name and colour for it, or that they no longer
+        // want it (src/inplace/dav/uris.rs).
+        "CREATE TABLE inplace.nc_calendar_recipients (
+            calendar_id UUID NOT NULL REFERENCES caldav.calendars (id) ON DELETE CASCADE,
+            user_id     UUID NOT NULL REFERENCES auth.users (id) ON DELETE CASCADE,
+            name        TEXT,
+            color       TEXT,
+            left_at     TIMESTAMPTZ,
+            PRIMARY KEY (calendar_id, user_id)
+         );
+         CREATE INDEX nc_calendar_recipients_user ON inplace.nc_calendar_recipients (user_id);
+         ALTER TABLE inplace.nc_import_shared
+            DROP CONSTRAINT nc_import_shared_kind_check,
+            ADD CONSTRAINT nc_import_shared_kind_check
+                CHECK (kind IN ('member', 'share', 'dav', 'reminder', 'photo', 'album',
+                                'own_name')),
+            ADD COLUMN item_owner_id UUID REFERENCES auth.users (id) ON DELETE CASCADE;
+         CREATE INDEX nc_import_shared_item_owner
+             ON inplace.nc_import_shared (item_owner_id);",
+    ),
     // 200-299: the photo catalogue (src/inplace/photos/).
     (
         200,

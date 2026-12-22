@@ -22,6 +22,37 @@ const RW: [(&str, &str); 10] = [
     (DAV, "write-properties"),
 ];
 
+/// What a recipient may do with a writable address book: all but share it on.
+pub const ADDRESSBOOK_SHARED_RW: Privileges = &[
+    (DAV, "bind"),
+    (DAV, "read"),
+    (DAV, "read-acl"),
+    (DAV, "read-current-user-privilege-set"),
+    (DAV, "unbind"),
+    (DAV, "unlock"),
+    (DAV, "write"),
+    (DAV, "write-content"),
+    (DAV, "write-properties"),
+];
+/// The same for one they may only read.
+pub const ADDRESSBOOK_SHARED_RO: Privileges = &[
+    (DAV, "read"),
+    (DAV, "read-acl"),
+    (DAV, "read-current-user-privilege-set"),
+];
+/// A calendar shared with the caller, writable.
+pub const CALENDAR_SHARED_RW: Privileges = &[
+    (DAV, "bind"),
+    (DAV, "read"),
+    (DAV, "read-acl"),
+    (DAV, "read-current-user-privilege-set"),
+    (DAV, "unbind"),
+    (DAV, "unlock"),
+    (DAV, "write"),
+    (DAV, "write-content"),
+    (DAV, "write-properties"),
+    (CALDAV, "read-free-busy"),
+];
 /// The two homes and a writable address book (Nextcloud 35).
 pub const HOME: Privileges = &RW;
 /// Address-book home and calendar trashbin: `all` on top.
@@ -60,7 +91,7 @@ pub const CALENDAR_RO: Privileges = &[
     (DAV, "write-properties"),
     (CALDAV, "read-free-busy"),
 ];
-/// An address book the caller may only read (also the system book).
+/// The system address book.
 pub const ADDRESSBOOK_RO: Privileges = &[
     (DAV, "read"),
     (DAV, "read-acl"),

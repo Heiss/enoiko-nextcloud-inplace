@@ -104,7 +104,8 @@ pub async fn import(
            FROM jsonb_to_recordset($1)
                 AS r(id bigint, fileid bigint, actor text, message text, at bigint)
            {ITEM}
-           LEFT JOIN inplace.nc_imports i ON i.nc_uid = r.actor
+           LEFT JOIN (SELECT n.nc_uid, u.id AS user_id FROM inplace.nc_imports n
+                        JOIN auth.users u ON u.id = n.user_id) i ON i.nc_uid = r.actor
           WHERE coalesce(fi.id, fo.id) IS NOT NULL"
     ))
     .bind(Json(comments))

@@ -32,6 +32,14 @@ command again removes the partial account and starts over. A finished
 account is only imported again with `--replace`, which deletes it first. An
 account the importer did not create is never touched.
 
+**A second run brings what changed.** There is no separate delta mode: `--all
+--replace` imports every finished account again and reads only new and changed
+content. It leaves out accounts that were used in Enoiko since their import (a
+sign-in or an app password), because those may hold what Nextcloud does not;
+`--user` names them on purpose. What other accounts brought along about a
+replaced one (shares, activities, reminders, names of shared calendars) is
+forgotten with it, and `shares` brings it again.
+
 **Content is read once.** `inplace.nc_import_content` remembers which blob a
 Nextcloud file id, ETag and size became, so a repeated import only writes
 metadata.
@@ -87,7 +95,8 @@ account off.
   does not allow as user names.
 * Tested by `inplace/tests/nc-import/`: a real Nextcloud 35.0.4
   is filled over its own APIs, and each imported account must answer clients
-  as it did there.
+  as it did there. `run.sh rehearsal` goes through the whole move with a
+  Nextcloud in use and a real desktop client that is switched over.
 
 # Rejected alternatives
 

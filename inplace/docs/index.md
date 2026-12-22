@@ -22,6 +22,7 @@ x-inplace-upstream: https://github.com/Enoiko/enoiko
 * [Contacts are read back as they were written](decisions/nc-vcards-as-written.md) - The Nextcloud DAV front answers with the stored vCard, 4.0 converted to 3.0 on demand.
 * [File reminders end in an Enoiko notification that Nextcloud clients read too](decisions/nc-file-reminders.md) - The files_reminders API, how due reminders are sent, and the Nextcloud notification list.
 * [A subscribed web calendar is an Enoiko calendar the server keeps up to date](decisions/nc-calendar-subscriptions.md) - Creating calendars and webcal subscriptions over DAV; feeds are fetched from public addresses only.
+* [Shared calendars and address books keep their Nextcloud address](decisions/nc-shared-collections.md) - `<uri>_shared_by_<owner>` in the recipient's home, with their own name and colour; removing one hides it for them only.
 * [Photo ML runs as pure-Rust inference in the binary](decisions/photo-ml-in-rust.md) - Face recognition and semantic search run inside the static binary by default; an external ML worker is optional by config.
 * [HEIC and AVIF are decoded by heifer, once it is measured](decisions/heic-and-avif.md) - Which decoder could give iPhone photos previews, faces and tags, what is checked about it and what is not.
 * [Photo albums are lists of files in the layer's own tables](decisions/nc-photo-albums.md) - Albums under /remote.php/dav/photos, authorized on every read; what differs from Nextcloud and what is missing.
@@ -36,6 +37,10 @@ x-inplace-upstream: https://github.com/Enoiko/enoiko
 # Playbooks
 
 * [Run the compatibility suite](playbooks/run-compat-suite.md) - Compare Enoiko with Nextcloud 35.0.4, re-record the reference.
-* [Move accounts from Nextcloud](playbooks/import-from-nextcloud.md) - Check, import and try out accounts one by one; what to do when one is incomplete.
+* [Move accounts from Nextcloud](playbooks/import-from-nextcloud.md) - The whole move in order: import early, try accounts out, a short run at the switch, shares last.
 * [Run the photo catalogue](playbooks/photo-catalogue.md) - Fetch the models, switch faces on, follow the first scan, move the models to a worker.
 * [Merge an Enoiko upstream update](playbooks/upstream-sync.md) - Fetch, merge with rerere, check the seams.
+
+# History
+
+* [Log](log.md) - What changed up to 2026-12-22. Later entries are one file each in `log/`; `just inplace log` prints everything as one log.

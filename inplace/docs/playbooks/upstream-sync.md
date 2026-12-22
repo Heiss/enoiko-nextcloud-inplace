@@ -27,7 +27,7 @@ just inplace upstream-setup   # remote 'upstream', rerere on, rr-cache trained f
    compatibility gap; update `known_gaps.toml` and the
    [baseline](../progress/compat-baseline.md) accordingly.
 5. Push the branch, open a PR titled "Merge upstream Enoiko <short sha>",
-   and add a line to [log.md](../log.md).
+   and add a [log entry](../decisions/okf-for-decisions-and-progress.md#history).
 
 Never rebase the fork onto upstream and never squash the sync PR: the merge
 commit is what `upstream.sh train` learns resolutions from

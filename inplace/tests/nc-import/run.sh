@@ -5,6 +5,9 @@
 #   run.sh             source.sh up if needed, fresh Enoiko database, import,
 #                      compare (verify.py)
 #   run.sh --reseed    build the Nextcloud source from scratch first
+#   run.sh rehearsal   the whole move, in the playbook's order (rehearse.py):
+#                      Nextcloud goes on running until the switch. Uses the
+#                      source up; the next run builds a new one.
 #
 # The source is built once and kept, so the importer can be run over and
 # over against the same data; every run starts from an empty Enoiko.
@@ -14,7 +17,7 @@
 #        NC_IMPORT_STORAGE=disk|s3, where Nextcloud keeps its files,
 #        NC_IMPORT_KEEP=1 leaves server and databases running.
 #
-# Requires: docker, python3 (>= 3.11)
+# Requires: docker, python3 (>= 3.11); the rehearsal also nextcloudcmd
 
 set -euo pipefail
 
@@ -67,5 +70,23 @@ export NC_IMPORT_CLI="$BIN" NC_IMPORT_SOURCE="$WORK/source"
 export NC_IMPORT_PSQL="docker compose -f $COMMON/docker-compose.test.yml exec -T postgres-test psql -U oxicloud_test -d oxicloud_test"
 export NC_IMPORT_SERVER_LOG="$WORK/server.log" NC_IMPORT_KEEP="${NC_IMPORT_KEEP:-0}"
 cd "$REPO_ROOT"  # the server serves its assets from here
+if [[ "${1:-}" == rehearsal ]]; then
+    export NC_REF_CONTAINER=nc-import-nextcloud NC_IMPORT_WORK="$WORK" NC_IMPORT_SOURCE=/var/www/html
+    NEXTCLOUD="http://localhost:${NC_IMPORT_NC_PORT:-8096}"
+    log "starting the prepared Nextcloud again"
+    # It goes on from here, so it no longer matches expected.json.
+    rm -f "$WORK/source/engine"
+    docker start "$NC_REF_CONTAINER" >/dev/null
+    for _ in $(seq 60); do curl -sf "$NEXTCLOUD/status.php" >/dev/null && break; sleep 1; done
+    # As an operator does it: a container that sees Nextcloud's volume,
+    # read-only, as a member of the web server's group.
+    names=$(compgen -e | grep -E '^(OXICLOUD|ENOIKO|OBJECTSTORE)_' | sed 's/^/-e /' | tr '\n' ' ')
+    export NC_IMPORT_RUN="docker run --rm --network host --user $(id -u):$(id -g) --group-add 33 \
+--volumes-from $NC_REF_CONTAINER:ro -v $REPO_ROOT:$REPO_ROOT -w $REPO_ROOT -e RUST_LOG $names \
+--entrypoint $BIN $(docker inspect -f '{{.Image}}' "$NC_REF_CONTAINER")"
+    python3 "$HERE/rehearse.py" --base-url "http://localhost:$PORT" --nextcloud-url "$NEXTCLOUD" \
+        --server-config "$COMMON/server.env" --expected "$WORK/expected.json"
+    exit
+fi
 python3 "$HERE/verify.py" --base-url "http://localhost:$PORT" \
     --server-config "$COMMON/server.env" --expected "$WORK/expected.json"

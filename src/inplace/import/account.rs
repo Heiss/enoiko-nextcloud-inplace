@@ -1,6 +1,6 @@
 //! One account: identity, credentials, and the order everything runs in.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use chrono::{DateTime, Utc};
 use sqlx::PgPool;
@@ -64,6 +64,36 @@ pub async fn uids(src: &Source) -> Result<Vec<String>, String> {
     }
     out.sort_by_key(|u| u.to_lowercase());
     Ok(out)
+}
+
+/// The imported accounts Enoiko still has.
+pub async fn here(dst: &Target) -> Result<HashMap<String, Uuid>, String> {
+    sqlx::query_as::<_, (String, Uuid)>(
+        "SELECT i.nc_uid, i.user_id FROM inplace.nc_imports i
+           JOIN auth.users u ON u.id = i.user_id WHERE i.state = 'done'",
+    )
+    .fetch_all(dst.pool.as_ref())
+    .await
+    .map(|rows| rows.into_iter().collect())
+    .map_err(|e| format!("Enoiko database: {e}"))
+}
+
+/// The accounts that are imported, and whether each was used in Enoiko since:
+/// then it may hold what Nextcloud does not have.
+pub async fn done(dst: &Target) -> Result<BTreeMap<String, bool>, String> {
+    // Imported app passwords arrive without a date of last use.
+    sqlx::query_as::<_, (String, bool)>(
+        "SELECT i.nc_uid,
+                COALESCE(GREATEST(u.last_login_at, u.last_seen_at,
+                    (SELECT MAX(p.last_used_at) FROM auth.app_passwords p WHERE p.user_id = u.id))
+                  > i.finished_at, FALSE)
+           FROM inplace.nc_imports i LEFT JOIN auth.users u ON u.id = i.user_id
+          WHERE i.state = 'done'",
+    )
+    .fetch_all(dst.pool.as_ref())
+    .await
+    .map(|rows| rows.into_iter().collect())
+    .map_err(|e| format!("Enoiko database: {e}"))
 }
 
 /// The part of one of Nextcloud's password hashes that verifies as it is:
@@ -245,6 +275,18 @@ async fn clear_way(dst: &Target, acc: &NcAccount, replace: bool) -> Result<(), S
 
 async fn remove(pool: &PgPool, user: Uuid) -> Result<(), sqlx::Error> {
     let mut tx = pool.begin().await?;
+    // What other accounts brought along about its files: the shares step
+    // brings it again, for the files as they are then. Only imported entries
+    // name their actor.
+    sqlx::query(
+        "DELETE FROM inplace.nc_activity a USING storage.drives d
+          WHERE d.default_for_user = $1 AND a.affected_user <> $1 AND a.actor_name IS NOT NULL
+            AND (EXISTS (SELECT 1 FROM storage.files f WHERE f.id = a.object_id AND f.drive_id = d.id)
+              OR EXISTS (SELECT 1 FROM storage.folders f WHERE f.id = a.object_id AND f.drive_id = d.id))",
+    )
+    .bind(user)
+    .execute(&mut *tx)
+    .await?;
     // Not tied to the account by a foreign key; the ids are needed again.
     sqlx::query(
         "DELETE FROM storage.nextcloud_object_ids o USING storage.drives d
@@ -538,14 +580,7 @@ async fn activities(
     user: Uuid,
     rep: &mut Report,
 ) -> Result<(), String> {
-    let mut here: HashMap<String, Uuid> = sqlx::query_as::<_, (String, Uuid)>(
-        "SELECT nc_uid, user_id FROM inplace.nc_imports WHERE state = 'done'",
-    )
-    .fetch_all(dst.pool.as_ref())
-    .await
-    .map_err(|e| format!("Enoiko database: {e}"))?
-    .into_iter()
-    .collect();
+    let mut here = here(dst).await?;
     here.insert(uid.to_owned(), user);
     let out = activity::carry(src, dst, uid, &here, uids(src).await?).await?;
     rep.activities = out.added;

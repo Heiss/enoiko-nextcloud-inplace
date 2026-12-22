@@ -7,6 +7,7 @@
 #   just inplace nc-import            import a prepared Nextcloud, compare accounts
 #   just inplace upstream-sync        merge Enoiko upstream (rerere)
 #   just inplace seams                list upstream files this layer touches
+#   just inplace log                  the layer's history, newest first
 #   just inplace image                build enoiko-nc-dropin (FROM scratch)
 #
 # Module recipes run with the module's directory as cwd.
@@ -28,7 +29,8 @@ nc-reference-up:
 nc-reference-down:
     bash tests/nc-compat/nc-reference.sh down
 
-# Importer suite. --reseed builds the Nextcloud source from scratch.
+# Importer suite. --reseed builds the Nextcloud source from scratch;
+# `rehearsal` runs the whole move, up to the switch with Nextcloud in use.
 nc-import *ARGS:
     cargo build --features dev --bin enoiko --manifest-path ../Cargo.toml
     bash tests/nc-import/run.sh {{ARGS}}
@@ -45,6 +47,10 @@ upstream-sync:
 # Upstream files this layer changes, each checked against the seam registry.
 seams:
     bash tools/upstream.sh seams
+
+# Print the history of the layer: docs/log/ (one file per entry) and log.md.
+log:
+    python3 tools/log.py
 
 # Build enoiko-nc-dropin, the FROM scratch image (upstream build, our runtime stage).
 image *ARGS:
