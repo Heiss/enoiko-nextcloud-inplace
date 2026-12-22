@@ -23,6 +23,7 @@ x-inplace-upstream: https://github.com/Enoiko/enoiko
 * [File reminders end in an Enoiko notification that Nextcloud clients read too](decisions/nc-file-reminders.md) - The files_reminders API, how due reminders are sent, and the Nextcloud notification list.
 * [A subscribed web calendar is an Enoiko calendar the server keeps up to date](decisions/nc-calendar-subscriptions.md) - Creating calendars and webcal subscriptions over DAV; feeds are fetched from public addresses only.
 * [Photo ML runs as pure-Rust inference in the binary](decisions/photo-ml-in-rust.md) - Face recognition and semantic search run inside the static binary by default; an external ML worker is optional by config.
+* [Photo albums are lists of files in the layer's own tables](decisions/nc-photo-albums.md) - Albums under /remote.php/dav/photos, authorized on every read; what differs from Nextcloud and what is missing.
 * [Decisions and progress are written in OKF v0.3](decisions/okf-for-decisions-and-progress.md) - Conventions this bundle follows: types, lifecycle, who verifies.
 
 # Progress

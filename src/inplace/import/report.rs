@@ -18,6 +18,8 @@ pub struct Report {
     /// Tags on files and folders.
     pub tagged: u64,
     pub reminders: u64,
+    /// Photo albums.
+    pub albums: u64,
     pub app_passwords: u64,
     /// OAuth2 clients the account gave access.
     pub oauth_grants: u64,
@@ -53,7 +55,7 @@ impl Report {
 
     pub fn print(&self) {
         println!(
-            "  {} files in {} folders ({} MiB, {} already stored), {} old versions, {} in the trash, {} favourites, {} tags, {} reminders",
+            "  {} files in {} folders ({} MiB, {} already stored), {} old versions, {} in the trash, {} favourites, {} tags, {} reminders, {} albums",
             self.files,
             self.folders,
             self.bytes.div_ceil(1024 * 1024),
@@ -62,7 +64,8 @@ impl Report {
             self.trashed,
             self.favorites,
             self.tagged,
-            self.reminders
+            self.reminders,
+            self.albums
         );
         println!(
             "  {} calendars with {} objects, {} calendar subscriptions, {} address books with {} contacts, {} app passwords, {} OAuth2 clients{}",

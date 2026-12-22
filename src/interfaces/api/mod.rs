@@ -210,6 +210,8 @@ use crate::interfaces::middleware::server_status::{HeaderPayload, ProgressHeader
         // Photos handler (free function)
         handlers::photos_handler::list_photos_resources,
         handlers::photos_handler::list_photos_geo,
+        // inplace seam: search in the photo catalogue.
+        crate::inplace::photos::web::search_photos,
         // People / face-clustering handlers — mounted only when
         // `OXICLOUD_ENABLE_FACES` is on; each handler is defensive
         // (`disabled()` returns 404 otherwise). All work is strictly

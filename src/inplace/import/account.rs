@@ -494,21 +494,6 @@ fn token_scopes(default: ScopeSet, scope: Option<&str>) -> ScopeSet {
 
 /// Everything of the account that has no home in Enoiko yet.
 async fn left_behind(src: &Source, acc: &NcAccount, rep: &mut Report) -> Result<(), String> {
-    for (table, sql, arg, what) in [(
-        "photos_albums",
-        "SELECT COUNT(*) AS n FROM {photos_albums} WHERE \"user\" = ?",
-        acc.uid.as_str(),
-        "photo albums not imported yet",
-    )] {
-        if src.has_table(table).await? {
-            let n = src
-                .rows(sql, &[Arg::S(arg)])
-                .await?
-                .first()
-                .map_or(0, |r| r.int("n"));
-            rep.left_behind(n, what);
-        }
-    }
     let shares = src
         .rows(
             "SELECT COUNT(*) AS n FROM {share} WHERE uid_owner = ? OR uid_initiator = ?",

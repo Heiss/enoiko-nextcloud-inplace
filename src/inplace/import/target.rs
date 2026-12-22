@@ -60,7 +60,9 @@ impl Target {
         let config = AppConfig::from_env();
         // The server must be able to read the secrets stored here.
         crate::inplace::totp::set_key_material(&config.auth.jwt_secret);
-        let pools = create_database_pools(&config)
+        let mut quiet = config.clone();
+        quiet.database.connection_string = without_activity(&config.database.connection_string)?;
+        let pools = create_database_pools(&quiet)
             .await
             .map_err(|e| format!("Enoiko database: {e}"))?;
         let pool = Arc::new(pools.primary);
@@ -128,6 +130,17 @@ impl Target {
     }
 }
 
+/// The database URL with `inplace.no_activity` set for every connection:
+/// bringing a file over is nothing the account did, so the activity stream
+/// must not say "you created" for each. On the connection, because upstream's
+/// repositories open their own transactions.
+fn without_activity(url: &str) -> Result<String, String> {
+    let mut url = url::Url::parse(url).map_err(|e| format!("Enoiko database URL: {e}"))?;
+    url.query_pairs_mut()
+        .append_pair("options[inplace.no_activity]", "on");
+    Ok(url.into())
+}
+
 /// The backend the server would boot on (`create_core_services`), without
 /// the read cache.
 async fn backend(config: &AppConfig, pool: &PgPool) -> Result<Arc<dyn BlobStorageBackend>, String> {
@@ -163,4 +176,25 @@ async fn backend(config: &AppConfig, pool: &PgPool) -> Result<Arc<dyn BlobStorag
             backoff_multiplier: retry.backoff_multiplier,
         },
     )))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_setting_is_added_and_the_url_kept() {
+        for (url, options) in [
+            ("postgres://u:p%2Fw@db:5433/x", "-c inplace.no_activity=on"),
+            (
+                "postgres://u:p%2Fw@db:5433/x?sslmode=disable&options=-c%20a.b%3D1",
+                "-c a.b=1 -c inplace.no_activity=on",
+            ),
+        ] {
+            let got: sqlx::postgres::PgConnectOptions =
+                without_activity(url).unwrap().parse().unwrap();
+            assert_eq!(got.get_options(), Some(options));
+            assert_eq!((got.get_host(), got.get_port()), ("db", 5433));
+        }
+    }
 }

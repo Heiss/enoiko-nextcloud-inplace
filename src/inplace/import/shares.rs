@@ -13,6 +13,7 @@ use chrono::{DateTime, Utc};
 use uuid::Uuid;
 
 use super::account;
+use super::albums::{self, Photo};
 use super::reminders;
 use super::report::{SHOWN, list};
 use super::source::{Rec, Source, timestamp};
@@ -56,6 +57,7 @@ struct Shared {
     calendars: u64,
     address_books: u64,
     reminders: u64,
+    photos: u64,
     already: u64,
     /// Nextcloud accounts something still waits for, and how much.
     waiting: BTreeMap<String, u64>,
@@ -72,7 +74,8 @@ impl Shared {
     fn print(&self) {
         println!(
             "{} groups with {} members, {} shares, {} public links, {} shared calendars, \
-             {} shared address books, {} file reminders ({} imported earlier)",
+             {} shared address books, {} file reminders, \
+             {} photos in albums ({} imported earlier)",
             self.groups,
             self.members,
             self.shares,
@@ -80,6 +83,7 @@ impl Shared {
             self.calendars,
             self.address_books,
             self.reminders,
+            self.photos,
             self.already
         );
         let notes: Vec<String> = self
@@ -131,6 +135,12 @@ struct People {
 }
 
 impl People {
+    fn sorted(&self) -> Vec<(String, Uuid)> {
+        let mut here: Vec<_> = self.here.iter().map(|(u, id)| (u.clone(), *id)).collect();
+        here.sort();
+        here
+    }
+
     fn find(&self, uid: &str) -> Result<Uuid, Skip> {
         match self.here.get(uid) {
             Some(id) => Ok(*id),
@@ -187,6 +197,7 @@ pub async fn import(src: &Source, dst: &Target) -> Result<u8, String> {
     run.files().await?;
     run.dav().await?;
     run.reminders().await?;
+    run.albums().await?;
     run.unsupported().await?;
     run.out.print();
     Ok(u8::from(!run.out.problems.is_empty()))
@@ -730,14 +741,7 @@ impl Run<'_> {
 
     /// Reminders accounts set on files shared with them.
     async fn reminders(&mut self) -> Result<(), String> {
-        let mut here: Vec<(String, Uuid)> = self
-            .people
-            .here
-            .iter()
-            .map(|(uid, id)| (uid.clone(), *id))
-            .collect();
-        here.sort();
-        for (uid, user) in here {
+        for (uid, user) in self.people.sorted() {
             for r in reminders::list(self.src, &uid, false).await? {
                 let key = format!("{uid}\n{}", r.fileid);
                 if self.is_done("reminder", &key) {
@@ -761,21 +765,10 @@ impl Run<'_> {
         fileid: i64,
         due: Result<DateTime<Utc>, String>,
     ) -> Result<(), Skip> {
-        let object = sqlx::query_as::<_, (String, Uuid)>(
-            "SELECT object_type, object_id FROM storage.nextcloud_object_ids WHERE id = $1",
-        )
-        .bind(fileid)
-        .fetch_optional(self.dst.pool.as_ref())
-        .await
-        .map_err(db)?;
-        let object = match object {
-            Some((kind, id)) if kind == "file" => Object::File(id),
-            Some((_, id)) => Object::Folder(id),
-            None => {
-                return Err(Skip::Never(
-                    "reminders are on files that are not here (yet); a later run looks again",
-                ));
-            }
+        let Some(object) = self.object(fileid).await? else {
+            return Err(Skip::Never(
+                "reminders are on files that are not here (yet); a later run looks again",
+            ));
         };
         // Whether the account may see the file is asked when it is due.
         crate::inplace::reminders::save(&self.dst.pool, user, fileid, object, due?)
@@ -783,6 +776,57 @@ impl Run<'_> {
             .map_err(db)?;
         self.record("reminder", key, user, None).await?;
         Ok(())
+    }
+
+    /// Photos of others in the accounts' albums.
+    async fn albums(&mut self) -> Result<(), String> {
+        for (uid, user) in self.people.sorted() {
+            for p in albums::photos(self.src, &uid, false).await? {
+                let key = format!("{}\n{}", p.album, p.fileid);
+                if self.is_done("photo", &key) {
+                    continue;
+                }
+                let added = self.photo(user, &key, &p).await;
+                self.settle(
+                    &format!("file {} in an album of '{uid}'", p.fileid),
+                    added,
+                    |o| &mut o.photos,
+                );
+            }
+        }
+        Ok(())
+    }
+
+    async fn photo(&self, user: Uuid, key: &str, p: &Photo) -> Result<(), Skip> {
+        let file = match self.object(p.fileid).await? {
+            Some(Object::File(id)) => id,
+            _ => {
+                return Err(Skip::Never(
+                    "photos in albums are files that are not here (yet); a later run looks again",
+                ));
+            }
+        };
+        let Some(album) = albums::find(self.dst, p.album).await? else {
+            return Err(Skip::Never("photos were in albums deleted in Enoiko"));
+        };
+        albums::add(self.dst, album, file, p.added).await?;
+        self.record("photo", key, user, None).await?;
+        Ok(())
+    }
+
+    /// What one of Nextcloud's fileids became.
+    async fn object(&self, fileid: i64) -> Result<Option<Object>, String> {
+        let row = sqlx::query_as::<_, (String, Uuid)>(
+            "SELECT object_type, object_id FROM storage.nextcloud_object_ids WHERE id = $1",
+        )
+        .bind(fileid)
+        .fetch_optional(self.dst.pool.as_ref())
+        .await
+        .map_err(db)?;
+        Ok(row.map(|(kind, id)| match kind.as_str() {
+            "file" => Object::File(id),
+            _ => Object::Folder(id),
+        }))
     }
 
     /// Shares other servers made with accounts here.

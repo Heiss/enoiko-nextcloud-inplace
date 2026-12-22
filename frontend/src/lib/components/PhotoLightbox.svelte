@@ -90,14 +90,19 @@
 		else if (index >= items.length) index = items.length - 1;
 	});
 
-	function baseMeta(p: FileItem): string {
-		const dateStr = dateTimeFormatFor(undefined, {
-			year: 'numeric',
-			month: 'short',
-			day: 'numeric',
-			hour: '2-digit',
-			minute: '2-digit'
-		}).format(photoTimestamp(p));
+	function baseMeta(p: FileItem, captured?: string | null): string {
+		// 0: a `minimalPhotoItem` stub, opened by id. Its date is the
+		// metadata's or unknown, not 1 January 1970.
+		const taken = photoTimestamp(p) || (captured ? Date.parse(captured) : 0);
+		const dateStr = taken
+			? dateTimeFormatFor(undefined, {
+					year: 'numeric',
+					month: 'short',
+					day: 'numeric',
+					hour: '2-digit',
+					minute: '2-digit'
+				}).format(taken)
+			: '';
 		// Formatted client-side from `size`. This used to read the server's
 		// `size_formatted`, which made the lightbox the only place in the SPA
 		// showing a size the backend had rendered — and it disagreed with the
@@ -109,11 +114,11 @@
 		// the `minimalPhotoItem` stub (`utils/media.ts`), which People and
 		// Places use to open the lightbox by id with `size: 0` before the real
 		// metadata arrives. Formatting unconditionally would flash "0 B" there.
-		return p.size > 0 ? `${dateStr} · ${formatBytes(p.size)}` : dateStr;
+		return [dateStr, p.size > 0 ? formatBytes(p.size) : ''].filter(Boolean).join(' · ');
 	}
 
 	function applyMetadata(p: FileItem, md: FileMetadata) {
-		const parts = [baseMeta(p)];
+		const parts = [baseMeta(p, md.created_at)].filter(Boolean);
 		if (md.camera_make || md.camera_model) {
 			parts.push([md.camera_make, md.camera_model].filter(Boolean).join(' '));
 		}

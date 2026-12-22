@@ -33,7 +33,7 @@
 	import { isVideo, photoTimestamp } from '$lib/utils/media';
 	import { PhotoTimeline, type GroupMode, type PhotoRow } from '$lib/utils/photoTimeline';
 
-	type Tab = 'moments' | 'places' | 'people';
+	type Tab = 'moments' | 'places' | 'people' | 'search';
 	let tab = $state<Tab>('moments');
 
 	// The lightbox, the (maplibre-backed) places map and the people view are all
@@ -42,6 +42,7 @@
 	const photoLightbox = lazyComponent(() => import('$lib/components/PhotoLightbox.svelte'));
 	const placesMap = lazyComponent(() => import('$lib/components/PlacesMap.svelte'));
 	const peopleView = lazyComponent(() => import('$lib/components/PeopleView.svelte'));
+	const photoSearch = lazyComponent(() => import('$lib/inplace/PhotoSearch.svelte'));
 	let peopleAvailable = $state(false);
 
 	let items = $state<PhotoItem[]>([]);
@@ -191,6 +192,7 @@
 		if (lightbox >= 0) void photoLightbox.load();
 		if (tab === 'places') void placesMap.load();
 		else if (tab === 'people') void peopleView.load();
+		else if (tab === 'search') void photoSearch.load();
 	});
 
 	/** Locale-aware label for a bucket's representative date. */
@@ -642,6 +644,18 @@
 						{t('photos.tab_people', 'People')}
 					</button>
 				{/if}
+				{#if serverConfig.features.photo_search}
+					<button
+						class="subnav__tab"
+						class:active={tab === 'search'}
+						role="tab"
+						aria-selected={tab === 'search'}
+						data-testid="photos-tab-search"
+						onclick={() => (tab = 'search')}
+					>
+						{t('photos.tab_search', 'Search')}
+					</button>
+				{/if}
 			</div>
 		</div>
 		{#if tab === 'moments'}
@@ -1053,6 +1067,11 @@
 	{#if peopleView.component}
 		{@const PeopleView = peopleView.component}
 		<PeopleView />
+	{/if}
+{:else if tab === 'search'}
+	{#if photoSearch.component}
+		{@const PhotoSearch = photoSearch.component}
+		<PhotoSearch />
 	{/if}
 {/if}
 

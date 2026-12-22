@@ -232,6 +232,7 @@ def compare(base: str, uid: str, want: dict):
     for path, due in want.get("reminders", {}).items():
         same(c.reminder(want["tree"][path]["fileid"]), due, f"{uid}: reminder on {path}")
     same(c.subscriptions(), want.get("subscriptions", {}), f"{uid}: calendar subscriptions")
+    same(c.albums(), want.get("albums", {}), f"{uid}: photo albums")
 
     # ── calendars and contacts ───────────────────────────────────────────
     cals = f"/remote.php/dav/calendars/{q(uid)}"
@@ -306,6 +307,13 @@ def shares(base: str, want: dict):
     fileid, due = want["shared_reminder"]
     bob = Client(base, "bob", users["bob"]["app_passwords"][0])
     same(bob.reminder(fileid), due, "bob's reminder on a folder of Alice's")
+    # The running server remembers bob's groups for up to 30 s, and the import
+    # is another process.
+    for _ in range(40):
+        if bob.albums()["Family"] == want["shared_album"]:
+            break
+        time.sleep(1)
+    same(bob.albums()["Family"], want["shared_album"], "a photo of Alice's in bob's album")
 
     print("  recipients reach what was shared with them, and nothing else")
     folder = {p: sql(f"SELECT object_id FROM storage.nextcloud_object_ids WHERE id = {i}")
@@ -364,8 +372,15 @@ def scenario(server: Server, want: dict):
          "instance id mismatch")
 
     print("Alice alone, everyone else stays on Nextcloud")
+    # The activity stream would call every imported file one Alice created.
+    sql("CREATE SCHEMA probe; CREATE TABLE probe.seen (quiet text);"
+        " CREATE FUNCTION probe.note() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN"
+        " INSERT INTO probe.seen VALUES (current_setting('inplace.no_activity', true)); RETURN NULL; END $$;"
+        " CREATE TRIGGER probe AFTER INSERT OR UPDATE ON storage.files FOR EACH ROW EXECUTE FUNCTION probe.note()")
     code, _ = imports("--user", "Alice")
     same(code, 0, "import of Alice")
+    same(sql("SELECT DISTINCT quiet FROM probe.seen"), "on", "the import leaves no activities")
+    sql("DROP SCHEMA probe CASCADE")
     compare(base, "Alice", users["Alice"])
     same(sql("SELECT COUNT(*) FROM auth.users WHERE username IN ('bob','carol.smith','dave','frank')"),
          "0", "nobody else was imported")
@@ -415,6 +430,7 @@ def scenario(server: Server, want: dict):
 
     print("the rest")
     code, out = imports("--all")
+    check("1 albums are shared in Nextcloud" in out, "the report names shared albums", out)
     same(code, 1, "--all reports the account that cannot come over")
     for uid, w in users.items():
         if not w.get("disabled"):

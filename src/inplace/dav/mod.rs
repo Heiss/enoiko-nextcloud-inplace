@@ -17,6 +17,7 @@ mod addressbooks;
 mod calendars;
 mod collection;
 pub(crate) mod delegate;
+pub(in crate::inplace) mod photos;
 mod principal;
 pub mod systemtags;
 pub mod tag_props;
@@ -88,6 +89,9 @@ pub fn routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
             "/remote.php/dav/versions/{user}/{*rest}",
             any(versions::handle),
         )
+        .route("/remote.php/dav/photos/{user}", any(photos::handle))
+        .route("/remote.php/dav/photos/{user}/", any(photos::handle))
+        .route("/remote.php/dav/photos/{user}/{*rest}", any(photos::handle))
         .route("/remote.php/dav/systemtags", any(systemtags::handle_tags))
         .route("/remote.php/dav/systemtags/", any(systemtags::handle_tags))
         .route(
@@ -139,6 +143,13 @@ fn is_own(session: &NcSession, url_user: &str) -> bool {
 
 fn base() -> &'static str {
     crate::common::config::server_base_path()
+}
+
+fn http_date(secs: i64) -> String {
+    let mut buf = [0u8; 31];
+    crate::common::fmt::rfc2822_utc(&mut buf, secs)
+        .map(str::to_owned)
+        .unwrap_or_default()
 }
 
 fn seg(s: &str) -> String {
