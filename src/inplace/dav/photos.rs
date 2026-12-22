@@ -40,6 +40,7 @@ use uuid::Uuid;
 use super::album_upload;
 use super::albums::{Album, Albums, Collaborator, GROUP, Photo, USER, VISITOR, Via, Wanted};
 use super::collection;
+use super::photo_props;
 use super::places;
 use super::xml::{self, DAV, NC, OC, Value, qn};
 use crate::application::adapters::webdav_adapter::{PropFindType, QualifiedName};
@@ -856,9 +857,7 @@ pub(super) fn photo_answer(
         (DAV, "getcontentlength") => text(p.file.size),
         (DAV, "getlastmodified") => text(super::http_date(p.file.modified_at.timestamp())),
         (NC, "file-name") => text(&p.file.name),
-        (NC, "metadata-photos-size") => p
-            .size
-            .map(|(w, h)| Value::Xml(format!("<width>{w}</width><height>{h}</height>"))),
+        (NC, "metadata-photos-size") => p.size.map(|(w, h)| Value::Xml(photo_props::size(w, h))),
         (NC, "metadata-photos-original_date_time") => text(p.taken),
         (NC, "has-preview") => text(has_preview(&p.file.mime_type)),
         (OC, "permissions") => text(permissions),

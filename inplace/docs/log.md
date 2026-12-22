@@ -1,6 +1,8 @@
 # Update Log
 
 ## 2026-12-22
+* **Update**: PROPFIND and REPORT on the files tree answer `nc:metadata-photos-gps`, `-size`, `-original_date_time` and `-place` ([decision](decisions/nc-photo-albums.md)), pinned by `test_photo_places.py`.
+* **Decision** (draft): [HEIC and AVIF](decisions/heic-and-avif.md). A decoder in pure Rust under a fitting licence exists since October. It is not measured and not built in yet.
 * **Update**: `places/` lists photos by town ([decision](decisions/nc-photo-albums.md)), from a table of GeoNames built into the binary. Measured on the reference with the same table and pinned by `test_photo_places.py`.
 * **Update**: `PUT` into a [photo album](decisions/nc-photo-albums.md) stores the file in the folder `Photos` and adds it, measured on the reference and pinned by `test_photo_albums.py`. An own album now also tells where its photos are in Files.
 * **Decision** (draft): [provisioning API](decisions/nc-provisioning.md), accounts and groups over `cloud/users` and `cloud/groups`; an administrator's login password opens these routes only, without TOTP, with the sign-in lockout and audit. `test_provisioning.py` passes on both targets.

@@ -15,6 +15,7 @@ use axum::{extract::Request, response::Response};
 
 use super::album_upload;
 use super::albums::{Albums, Facts, Photo};
+use super::photo_props;
 use super::photos::{
     answer, collection, collection_href, content, href, is_collection, patch_photo, photo_answer,
     text,
@@ -221,10 +222,9 @@ fn photo_response(
     let href = href(uid, &["places", place.name, &p.segment()]);
     photo_answer(href, p, "GDNVW", props, |ns, name| match (ns, name) {
         (NC, "metadata-photos-place") => text(place.name),
-        (NC, "metadata-photos-gps") => Some(Value::Xml(format!(
-            "<latitude>{}</latitude><longitude>{}</longitude>",
-            spot.latitude, spot.longitude
-        ))),
+        (NC, "metadata-photos-gps") => {
+            Some(Value::Xml(photo_props::gps(spot.latitude, spot.longitude)))
+        }
         _ => None,
     })
 }
