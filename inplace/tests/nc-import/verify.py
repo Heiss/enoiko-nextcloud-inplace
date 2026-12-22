@@ -23,7 +23,7 @@ from email.utils import parsedate_to_datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from client import Client, q  # noqa: E402
+from client import Client, oauth_token, q, totp  # noqa: E402
 
 CLI = os.environ["NC_IMPORT_CLI"]
 SOURCE = Path(os.environ["NC_IMPORT_SOURCE"])
@@ -108,15 +108,57 @@ def sql(stmt: str) -> str:
     return r.stdout.strip()
 
 
-def login(base: str, user: str, password: str) -> int:
+def login(base: str, user: str, password: str, code: str | None = None) -> int | str:
+    """Status, or the error type when a second factor is missing or wrong."""
     req = urllib.request.Request(f"{base}/api/auth/login", method="POST",
-                                 data=json.dumps({"username": user, "password": password}).encode(),
+                                 data=json.dumps({"username": user, "password": password,
+                                                  **({"totp_code": code} if code else {})}).encode(),
                                  headers={"Content-Type": "application/json"})
     try:
         with urllib.request.urlopen(req, timeout=60) as r:
             return r.status
     except urllib.error.HTTPError as e:
-        return e.code
+        kind = json.loads(e.read() or b"{}").get("error_type", "")
+        return kind if kind.startswith("Totp") else e.code
+
+
+def second_factor(base: str, uid: str, want: dict):
+    """The authenticator app and the printed codes go on working. Every code
+    works once, so this runs once per import."""
+    pw, t = want["password"], want["totp"]
+    same(login(base, uid, pw, "000000"), "TotpInvalid", f"{uid}: a wrong code is refused")
+    # In the second try the step may have changed between here and there.
+    check(200 in (login(base, uid, pw, totp(t["secret"], i)) for i in (0, 1)),
+          f"{uid}: the authenticator's code signs in")
+    same(login(base, uid, pw, t["used"]), "TotpInvalid", f"{uid}: a backup code used in Nextcloud stays used")
+    same([login(base, uid, pw, t["codes"][0]) for _ in range(2)], [200, "TotpInvalid"],
+         f"{uid}: a backup code works, once")
+
+
+def oauth(base: str, uid: str, want: dict, client: dict, live: bool):
+    """The integration refreshes with what Nextcloud gave it."""
+    def bearer(token):
+        req = urllib.request.Request(f"{base}/ocs/v2.php/cloud/user?format=json", headers={
+            "Authorization": f"Bearer {token}", "OCS-APIRequest": "true"})
+        try:
+            with urllib.request.urlopen(req, timeout=60) as r:
+                return json.loads(r.read())["ocs"]["data"]["id"]
+        except urllib.error.HTTPError as e:
+            return e.code
+
+    old = want["oauth"]
+    same(bearer(old["access_token"]), uid if live else 401, f"{uid}: OAuth2 access token from Nextcloud")
+    if not live:
+        s, _ = Client(base, uid, old["access_token"]).request("GET", "/ocs/v2.php/cloud/user")
+        same(s, 401, f"{uid}: an expired OAuth2 token is no password either")
+    form = {"grant_type": "refresh_token", "refresh_token": old["refresh_token"]}
+    same(oauth_token(base, {**client, "secret": "wrong"}, **form), (400, {"error": "invalid_client"}),
+         f"{uid}: OAuth2 refresh with a wrong client secret")
+    s, new = oauth_token(base, client, **form)
+    same((s, new.get("user_id")), (200, uid), f"{uid}: OAuth2 refresh")
+    same(bearer(new.get("access_token")), uid, f"{uid}: refreshed OAuth2 token")
+    same((bearer(old["access_token"]), oauth_token(base, client, **form)[0]), (401, 400),
+         f"{uid}: the tokens from Nextcloud are used up")
 
 
 def lines(ics: str) -> list[str]:
@@ -147,7 +189,8 @@ def compare(base: str, uid: str, want: dict):
     s, _ = Client(base, uid, "x" * 72).request("GET", "/ocs/v2.php/cloud/user?format=json")
     same(s, 401, f"{uid}: a wrong app password is refused")
     if want["password"]:
-        same(login(base, uid, want["password"]), 200, f"{uid}: the login password still works")
+        same(login(base, uid, want["password"]), "TotpRequired" if want.get("totp") else 200,
+             f"{uid}: the login password still works")
         check(login(base, uid, "Wrong" + want["password"]) in (401, 403), f"{uid}: a wrong password is refused")
 
     # ── files: the same tree, ids, dates, sizes ──────────────────────────
@@ -351,10 +394,14 @@ def scenario(server: Server, want: dict):
     check("only in Enoiko.txt" in c.tree(), "a refused import changes nothing")
     code, out = imports("--user", "Alice", "--replace")
     same(code, 0, "import --replace")
+    check("1 OAuth2 clients, two-factor sign-in (TOTP)" in out, "the report names both", out)
     m = re.search(r"(\d+) files in .*?(\d+) already stored\), (\d+) old versions", out)
     check(bool(m) and int(m[1]) + int(m[3]) == int(m[2]), "no content is read twice", out)
     server.stop()  # it still knows the deleted account (playbook)
     server.start()
+
+    second_factor(base, "Alice", users["Alice"])
+    oauth(base, "Alice", users["Alice"], want["oauth_client"], live=False)
 
     print("an account with missing content stays switched off until it is complete")
     bring_back = take_away("bob", users["bob"]["tree"]["archive.zip"]["fileid"])
@@ -372,6 +419,10 @@ def scenario(server: Server, want: dict):
     for uid, w in users.items():
         if not w.get("disabled"):
             compare(base, uid, w)
+    oauth(base, "Carol.Smith", users["Carol.Smith"], want["oauth_client"], live=True)
+    same(sql("SELECT COUNT(*) FROM inplace.nc_oauth_grants g JOIN auth.users u ON u.id = g.user_id"
+             " WHERE u.username = 'bob'"), "0", "a code nobody redeemed does not come over")
+    same(sql("SELECT COUNT(*) FROM inplace.nc_totp"), "1", "a TOTP secret never confirmed does not come over")
     same(sql("SELECT active FROM auth.users WHERE username = 'dave'"), "f", "dave stays disabled")
     s, _ = Client(base, "dave", users["dave"]["app_passwords"][0]).request("GET", "/ocs/v2.php/cloud/user")
     same(s, 401, "dave cannot sign in")

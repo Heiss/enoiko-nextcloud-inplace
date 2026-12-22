@@ -10,7 +10,7 @@ use uuid::Uuid;
 use super::report::Report;
 use super::source::{Arg, Source};
 use super::target::Target;
-use super::{files, pim};
+use super::{files, oauth, pim, two_factor};
 use crate::application::ports::auth_ports::AppPasswordStoragePort;
 use crate::application::ports::scope_ports::{CredentialKind, Scope, ScopeSet};
 use crate::domain::entities::app_password::{AppPassword, AppPasswordOrigin};
@@ -174,6 +174,7 @@ pub async fn import(
         .await
         .map_err(|e| format!("creating the drive: {e}"))?;
     app_passwords(src, dst, &acc, id, &mut rep).await?;
+    two_factor::import(src, dst, &acc.uid, id, &mut rep).await?;
     files::import(src, dst, &acc.uid, id, &drive.drive, &mut rep).await?;
     pim::import(src, dst, &acc.uid, id, &mut rep).await?;
     left_behind(src, &acc, &mut rep).await?;
@@ -381,14 +382,19 @@ async fn app_passwords(
 ) -> Result<(), String> {
     let rows = src
         .rows(
-            "SELECT login_name, name, token, int(type) AS type, int(expires) AS expires, \
+            "SELECT int(id) AS id, login_name, name, token, int(type) AS type, int(expires) AS expires, \
                     bool(password_invalid) AS invalid, scope \
              FROM {authtoken} WHERE uid = ? AND type <> 0 AND version = 2",
             &[Arg::S(&acc.uid)],
         )
         .await?;
+    let grants = oauth::grants(src, &acc.uid).await?;
     let now = Utc::now();
     for r in rows {
+        let grant = grants.get(&r.int("id"));
+        if grant.is_some_and(oauth::Grant::abandoned) {
+            continue;
+        }
         let label = r.opt("name").unwrap_or_else(|| "Nextcloud".into());
         let label: String = label.chars().take(255).collect();
         // type 1 is an app password; 2 is one marked for remote wipe.
@@ -401,8 +407,11 @@ async fn app_passwords(
         let expires = r
             .opt_int("expires")
             .and_then(|t| DateTime::from_timestamp(t, 0));
-        // Nextcloud rejects both, so taking them over would grant access.
-        if r.int("invalid") != 0 || expires.is_some_and(|e| e <= now) {
+        let expired = expires.is_some_and(|e| e <= now);
+        // Nextcloud rejects both, so taking them over would grant access. An
+        // OAuth2 client's token expires every hour, though, and its refresh
+        // token does not.
+        if r.int("invalid") != 0 || (expired && grant.is_none()) {
             rep.note(format!(
                 "app password '{label}' is no longer valid in Nextcloud; not taken over"
             ));
@@ -410,20 +419,36 @@ async fn app_passwords(
         }
         let scopes = CredentialKind::AppPassword.default_scopes();
         let scopes = token_scopes(scopes, r.opt("scope").as_deref());
-        let (hash, prefix) = crate::inplace::nc_tokens::row_for_digest(&r.text("token"));
-        dst.app_passwords
+        let (hash, prefix) = crate::inplace::nc_tokens::row_for_digest(&if expired {
+            // Holds the grant's place until the client refreshes; no token
+            // has this digest, so nobody signs in with it.
+            "expired".into()
+        } else {
+            r.text("token")
+        });
+        let stored = dst
+            .app_passwords
             .create(AppPassword::new(
                 user_id,
                 label,
                 hash,
                 prefix,
                 scopes.to_wire(),
-                expires,
+                // Of a grant only the access token runs out (below). A deadline
+                // here would have the cleanup job delete the grant with it.
+                expires.filter(|_| grant.is_none()),
                 AppPasswordOrigin::Nextcloud,
             ))
             .await
             .map_err(|e| format!("app password: {e}"))?;
-        rep.app_passwords += 1;
+        if let Some(grant) = grant {
+            grant
+                .store(dst, user_id, stored.id, expires.unwrap_or(now))
+                .await?;
+            rep.oauth_grants += 1;
+        } else {
+            rep.app_passwords += 1;
+        }
 
         let login = r.text("login_name").to_lowercase();
         if !login.is_empty() && login != acc.uid.to_lowercase() {
@@ -467,20 +492,12 @@ fn token_scopes(default: ScopeSet, scope: Option<&str>) -> ScopeSet {
 
 /// Everything of the account that has no home in Enoiko yet.
 async fn left_behind(src: &Source, acc: &NcAccount, rep: &mut Report) -> Result<(), String> {
-    for (table, sql, arg, what) in [
-        (
-            "twofactor_totp_secrets",
-            "SELECT COUNT(*) AS n FROM {twofactor_totp_secrets} WHERE user_id = ?",
-            acc.uid.as_str(),
-            "two-factor (TOTP) registration not imported yet; the web login works without it",
-        ),
-        (
-            "photos_albums",
-            "SELECT COUNT(*) AS n FROM {photos_albums} WHERE \"user\" = ?",
-            acc.uid.as_str(),
-            "photo albums not imported yet",
-        ),
-    ] {
+    for (table, sql, arg, what) in [(
+        "photos_albums",
+        "SELECT COUNT(*) AS n FROM {photos_albums} WHERE \"user\" = ?",
+        acc.uid.as_str(),
+        "photo albums not imported yet",
+    )] {
         if src.has_table(table).await? {
             let n = src
                 .rows(sql, &[Arg::S(arg)])

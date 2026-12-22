@@ -70,6 +70,18 @@ itself once it runs. For calendars on the local network, start it with
 `ENOIKO_NEXTCLOUD_ALLOW_LOCAL_FEEDS=true`; without that they stay empty
 ([why](../decisions/nc-calendar-subscriptions.md)).
 
+# Two-factor sign-in and OAuth2 clients
+
+Both come over: the authenticator app and the printed backup codes go on
+working, and integrations refresh their access as before. Enoiko encrypts the
+TOTP secrets with a key made from `ENOIKO_TOTP_KEY`, or from the JWT secret if
+that is not set. The import and the server must see the same value, and it
+must not change later: then no authenticator code would match any more
+([why](../decisions/nc-totp.md)).
+
+A second factor Enoiko does not have, such as a security key, is named in the
+report. That account signs in without it.
+
 # Test it
 
     just inplace nc-import            # reuses the prepared Nextcloud
