@@ -9,6 +9,8 @@
 
 mod account;
 mod files;
+mod icrypto;
+mod oauth;
 mod php_config;
 mod pim;
 mod reminders;
@@ -18,6 +20,7 @@ mod source;
 mod store;
 mod tags;
 mod target;
+mod two_factor;
 
 use std::path::PathBuf;
 
@@ -203,6 +206,7 @@ async fn import(
 ) -> Result<u8, String> {
     let dst = Target::open().await?;
     remember_instance(src, &dst).await?;
+    oauth::clients(src, &dst).await?;
     if all {
         let done: Vec<String> =
             sqlx::query_scalar("SELECT nc_uid FROM inplace.nc_imports WHERE state = 'done'")

@@ -5,7 +5,9 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import hmac
 import json
+import struct
 import time
 import urllib.error
 import urllib.parse
@@ -45,6 +47,26 @@ def propfind_body(*names: str) -> bytes:
     xmlns = " ".join(f'xmlns:{k}="{v}"' for k, v in NS.items())
     return (f'<?xml version="1.0"?><d:propfind {xmlns}><d:prop>'
             + "".join(f"<{n}/>" for n in names) + "</d:prop></d:propfind>").encode()
+
+
+def totp(secret: str, offset: int = 0) -> str:
+    """RFC 6238 code of the current 30 s step, or one next to it."""
+    key = base64.b32decode(secret + "=" * (-len(secret) % 8))
+    digest = hmac.new(key, struct.pack(">Q", int(time.time()) // 30 + offset), "sha1").digest()
+    at = digest[-1] & 15
+    return f"{(struct.unpack('>I', digest[at:at + 4])[0] & 0x7fffffff) % 10**6:06d}"
+
+
+def oauth_token(base: str, client: dict, **form) -> tuple[int, dict]:
+    """The token request of an OAuth2 client."""
+    data = {"client_id": client["id"], "client_secret": client["secret"], **form}
+    req = urllib.request.Request(f"{base}/apps/oauth2/api/v1/token", method="POST",
+                                 data=urllib.parse.urlencode(data).encode())
+    try:
+        with urllib.request.urlopen(req, timeout=60) as r:
+            return r.status, json.loads(r.read())
+    except urllib.error.HTTPError as e:
+        return e.code, json.loads(e.read())
 
 
 class Client:

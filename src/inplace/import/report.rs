@@ -19,6 +19,10 @@ pub struct Report {
     pub tagged: u64,
     pub reminders: u64,
     pub app_passwords: u64,
+    /// OAuth2 clients the account gave access.
+    pub oauth_grants: u64,
+    /// TOTP came over; the account is asked for its codes as before.
+    pub second_factor: bool,
     pub calendars: u64,
     pub calendar_objects: u64,
     /// Calendars on other servers the account follows.
@@ -61,13 +65,19 @@ impl Report {
             self.reminders
         );
         println!(
-            "  {} calendars with {} objects, {} calendar subscriptions, {} address books with {} contacts, {} app passwords",
+            "  {} calendars with {} objects, {} calendar subscriptions, {} address books with {} contacts, {} app passwords, {} OAuth2 clients{}",
             self.calendars,
             self.calendar_objects,
             self.subscriptions,
             self.address_books,
             self.contacts,
-            self.app_passwords
+            self.app_passwords,
+            self.oauth_grants,
+            if self.second_factor {
+                ", two-factor sign-in (TOTP)"
+            } else {
+                ""
+            }
         );
         list("note", &self.notes);
         list("PROBLEM", &self.problems);

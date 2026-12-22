@@ -93,7 +93,21 @@ The fork gets native TOTP for **password accounts**, in the layer:
    `inplace/tests/nc-compat/test_totp.py`).
 2. SPA: code field on the login page, enrolment on the account page
    (`frontend/src/lib/inplace/`, pinned by `totpLogin.test.ts`).
-3. Importer: secrets and backup codes from Nextcloud.
+3. Importer: secrets and backup codes from Nextcloud
+   (`src/inplace/import/two_factor.rs`, pinned by `inplace/tests/nc-import`).
+   Done.
+
+# What the importer takes over
+
+* Only a secret that a code has confirmed. An enrolment begun and never
+  finished protects nothing in Nextcloud either.
+* Backup codes with Nextcloud's own Argon2 hash; one used there stays used.
+  Older bcrypt hashes are not taken over, and the report says so.
+* A secret that cannot be read, or that uses another algorithm than SHA-1, is
+  a *problem*: the account stays switched off rather than losing its second
+  factor.
+* Other second factors (security keys, codes by e-mail) do not exist in
+  Enoiko. The report names them for each account that uses one.
 
 # Open points
 

@@ -16,10 +16,13 @@ from __future__ import annotations
 import argparse
 import base64
 import hashlib
+import http.cookiejar
 import io
 import json
+import re
 import subprocess
 import sys
+import urllib.error
 import urllib.parse
 import urllib.request
 import zipfile
@@ -28,7 +31,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from client import Client, q  # noqa: E402
+from client import Client, oauth_token, q, totp  # noqa: E402
 
 FIXTURES = HERE.parents[2] / "tests" / "fixtures"
 
@@ -359,6 +362,83 @@ class Seeder:
         self.sql("UPDATE oc_systemtag SET color = 'ff7a66' WHERE name = 'Wichtig 📌'")
         self.sql("INSERT INTO oc_systemtag (name, visibility, editable) VALUES ('Wichtig 📌', 1, 0)")
 
+    def php(self, code: str, *args: str) -> str:
+        """Run PHP inside Nextcloud, for what neither occ nor an API offers."""
+        r = subprocess.run(["docker", "exec", "-u", "www-data", self.container, "php", "-r",
+                            "require '/var/www/html/lib/base.php'; \\OC_App::loadApps();" + code, *args],
+                           capture_output=True, text=True)
+        if r.returncode:
+            raise SystemExit(f"php: {r.stdout}{r.stderr}")
+        return r.stdout
+
+    def oauth_code(self, u: dict, client_id: str) -> str:
+        """The browser's part: sign in, consent, be sent back with a code."""
+        class Stay(urllib.request.HTTPRedirectHandler):
+            def redirect_request(self, *_):
+                return None
+
+        browser = urllib.request.build_opener(
+            Stay, urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+
+        def go(url, **form):
+            data = urllib.parse.urlencode(form).encode() if form else None
+            try:
+                with browser.open(urllib.request.Request(url, data, {"Origin": self.base})) as r:
+                    return r.read().decode(), None
+            except urllib.error.HTTPError as e:
+                if e.code != 303:
+                    raise
+                return "", e.headers["Location"]
+
+        def token():
+            return json.loads(go(f"{self.base}/csrftoken")[0])["token"]
+
+        go(f"{self.base}/login")
+        go(f"{self.base}/login", user=u["uid"], password=u["password"], requesttoken=token(),
+           timezone="UTC", timezone_offset="0")
+        _, page = go(f"{self.base}/apps/oauth2/authorize?response_type=code&state=s&client_id={client_id}")
+        state = json.loads(base64.b64decode(re.search(
+            r'initial-state-core-loginFlowAuth" value="([^"]+)"', go(page)[0]).group(1)))["stateToken"]
+        go(f"{self.base}/login/flow/grant?stateToken={state}&clientIdentifier={client_id}")
+        _, landed = go(f"{self.base}/login/flow", stateToken=state, clientIdentifier=client_id,
+                       requesttoken=token())
+        return urllib.parse.parse_qs(urllib.parse.urlparse(landed).query)["code"][0]
+
+    def oauth(self):
+        """An integration that Alice, Carol and bob let in."""
+        c = json.loads(self.occ("oauth2:add-client", "Integration", "http://localhost:9999/cb",
+                                "--output=json"))
+        client = self.expected["oauth_client"] = {"id": c["clientId"], "secret": c["clientSecret"]}
+        for u in ACCOUNTS[:3]:
+            code = self.oauth_code(u, client["id"])
+            if u["uid"] == "bob":  # the client never came for it
+                self.sql("UPDATE oc_oauth2_access_tokens SET code_created_at = 1700000000 WHERE token_count = 0")
+                continue
+            status, tokens = oauth_token(self.base, client, grant_type="authorization_code", code=code)
+            if status != 200:
+                raise SystemExit(f"oauth2 token: {status} {tokens}")
+            self.expected["users"][u["uid"]]["oauth"] = tokens
+        # A token lives for an hour. Alice's ran out long ago, as after a
+        # quiet month; Carol's has to outlive the kept test data.
+        for uid, expires in (("Alice", 1_700_000_000), ("Carol.Smith", 2_100_000_000)):
+            self.sql(f"UPDATE oc_authtoken SET expires = {expires} WHERE uid = '{uid}' AND expires IS NOT NULL")
+
+    def second_factors(self):
+        """Last: from here on the password alone no longer signs in."""
+        enrol = ("$u = \\OCP\\Server::get(\\OCP\\IUserManager::class)->get($argv[1]);"
+                 "$t = \\OCP\\Server::get(\\OCA\\TwoFactorTOTP\\Service\\ITotp::class);")
+        # Bob scanned the code and stopped there.
+        self.php(enrol + "$t->createSecret($u);", "bob")
+        secret = self.php(enrol + "echo $t->createSecret($u);", "Alice").strip()
+        on = self.php(enrol + "var_dump($t->enable($u, $argv[2]));", "Alice", totp(secret))
+        codes = json.loads(self.php(
+            enrol + "$b = \\OCP\\Server::get(\\OCA\\TwoFactorBackupCodes\\Service\\BackupCodeStorage::class);"
+            "$c = $b->createCodes($u); if (!$b->validateCode($u, $c[0])) { exit(1); } echo json_encode($c);",
+            "Alice"))
+        if "true" not in on:
+            raise SystemExit(f"enabling TOTP: {on}")
+        self.expected["users"]["Alice"]["totp"] = {"secret": secret, "used": codes[0], "codes": codes[1:]}
+
     def shares(self):
         """Cross-account state, imported by the separate last step."""
         users = self.expected["users"]
@@ -438,6 +518,8 @@ def main():
             s.expected["users"][u["uid"]] = got
     s.oidc_accounts()
     s.shares()
+    s.oauth()
+    s.second_factors()
     for u in ACCOUNTS:
         if u.get("disabled"):
             s.occ("user:disable", u["uid"])

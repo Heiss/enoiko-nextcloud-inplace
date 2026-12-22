@@ -34,7 +34,7 @@ use crate::common::di::AppState;
 use crate::domain::errors::{DomainError, ErrorKind};
 
 /// How long a code may wait for its exchange (Nextcloud: 10 minutes).
-const CODE_TTL_SECS: i64 = 600;
+pub const CODE_TTL_SECS: i64 = 600;
 /// Lifetime of an access token (Nextcloud: one hour).
 const ACCESS_TTL_SECS: i64 = 3600;
 
@@ -68,8 +68,8 @@ pub fn random_alnum(length: usize) -> String {
 
 /// Nextcloud's `ICrypto::calculateHMAC($message)` with the instance secret:
 /// HMAC-SHA512 keyed with the hex of `sha512(secret . "a")`.
-fn nc_hmac_hex(message: &str, instance_secret: &str) -> String {
-    let key = sha512_hex(&format!("{instance_secret}a"));
+pub fn nc_hmac_hex(message: &str, instance_secret: &[u8]) -> String {
+    let key = hex::encode(Sha512::digest([instance_secret, b"a"].concat()));
     let mut mac = <Hmac<Sha512>>::new_from_slice(key.as_bytes()).expect("HMAC takes any key");
     mac.update(message.as_bytes());
     hex::encode(mac.finalize().into_bytes())
@@ -91,7 +91,7 @@ async fn secret_matches(pool: &PgPool, stored: &str, presented: &str) -> bool {
         let Some(secret) = instance_secret(pool).await else {
             return false;
         };
-        (h, nc_hmac_hex(presented, &secret))
+        (h, nc_hmac_hex(presented, secret.as_bytes()))
     } else {
         return false;
     };
@@ -725,7 +725,7 @@ mod tests {
     fn hmac_is_nextclouds() {
         // php -r '$k = hash("sha512", "s"."a");
         //   echo hash_hmac("sha512", "m", $k);'
-        let h = nc_hmac_hex("m", "s");
+        let h = nc_hmac_hex("m", b"s");
         assert_eq!(h.len(), 128);
         let key = sha512_hex("sa");
         let mut mac = <Hmac<Sha512>>::new_from_slice(key.as_bytes()).unwrap();

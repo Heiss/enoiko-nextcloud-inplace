@@ -55,8 +55,13 @@ same `insert_version` the server uses
 ([versions](nc-file-versions.md)); a trashed file keeps its own. A version
 that cannot be read is a problem like a missing file.
 
-**What has no place in Enoiko yet is counted, not dropped silently:** TOTP,
-shares and similar appear as notes in the report. They do not keep the
+**Credentials come along**: app passwords
+([decision](nc-app-passwords-keep-working.md)), the TOTP second factor with
+its backup codes ([decision](nc-totp.md)) and what users granted to OAuth2
+clients ([decision](nc-oauth2.md)).
+
+**What has no place in Enoiko yet is counted, not dropped silently:** shares,
+photo albums and similar appear as notes in the report. They do not keep the
 account off.
 
 # Consequences
