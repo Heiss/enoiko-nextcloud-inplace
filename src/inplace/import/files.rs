@@ -17,7 +17,6 @@ use uuid::Uuid;
 use super::report::Report;
 use super::source::{Arg, Rec, Source};
 use super::target::Target;
-use crate::application::dtos::timestamp_helpers::CLIENT_MTIME_FLOOR_SECS;
 use crate::application::ports::storage_ports::FileWritePort;
 use crate::common::mime_detect::refine_content_type;
 use crate::domain::entities::drive::Drive;
@@ -25,6 +24,8 @@ use crate::domain::repositories::folder_repository::FolderRepository;
 use crate::infrastructure::repositories::pg::transaction_utils::retry_on_deadlock;
 use crate::infrastructure::services::audio_metadata_service::AudioMetadataService;
 use crate::infrastructure::services::media_metadata_service::MediaMetadataService;
+use crate::inplace::dav::versions::insert_version;
+use crate::inplace::files::NC_MTIME_FLOOR_EXCLUSIVE;
 
 /// Files read and stored at the same time.
 const PARALLEL: usize = 4;
@@ -100,14 +101,6 @@ pub async fn import(
 ) -> Result<(), String> {
     reserve_ids(src, dst).await?;
     let root = drive.root_folder_id;
-    // Storage ids over 64 characters are stored as their MD5; uids Enoiko
-    // accepts never get there ("home::" + 64 is over, so check both).
-    let home = format!("home::{uid}");
-    let storage_key = if home.len() > 64 {
-        md5_hex(home.as_bytes())
-    } else {
-        home
-    };
     let nodes: Vec<Node> = src
         .rows(
             "SELECT int(f.fileid) AS fileid, f.path, m.mimetype AS mime, int(f.size) AS size, \
@@ -117,7 +110,7 @@ pub async fn import(
              JOIN {mimetypes} m ON m.id = f.mimetype \
              LEFT JOIN {filecache_extended} e ON e.fileid = f.fileid \
              WHERE s.id = ? AND f.path <> '' ORDER BY f.path",
-            &[Arg::S(&storage_key)],
+            &[Arg::S(&storage_key(uid))],
         )
         .await?
         .iter()
@@ -149,6 +142,7 @@ pub async fn import(
     let run = Run {
         dst,
         user,
+        user_uid: uid,
         disk: &disk,
         bytes: AtomicU64::new(0),
         reused: AtomicU64::new(0),
@@ -242,28 +236,13 @@ pub async fn import(
         );
     }
 
+    versions(src, &run, &nodes, &placed, rep).await?;
     record_ids(dst, &placed).await?;
     stamp_times(dst, drive.id, &placed).await?;
     favorites(src, dst, uid, user, &placed, rep).await?;
 
     rep.bytes = run.bytes.load(Ordering::Relaxed);
     rep.reused = run.reused.load(Ordering::Relaxed);
-    let ancient = placed
-        .iter()
-        .filter(|p| !p.is_dir && p.mtime < CLIENT_MTIME_FLOOR_SECS);
-    rep.left_behind(
-        ancient.count() as i64,
-        "files are dated before 2000: Enoiko shows 2000-01-01 and keeps the true date as creation date",
-    );
-    let versions = nodes
-        .iter()
-        .filter(|n| {
-            !n.is_dir()
-                && (n.path.starts_with("files_versions/")
-                    || n.path.starts_with("files_trashbin/versions/"))
-        })
-        .count();
-    rep.left_behind(versions as i64, "older file versions not imported yet");
     unlisted(&disk, &nodes, rep).await;
     verify(dst, drive.id, &nodes, rep).await
 }
@@ -283,6 +262,7 @@ impl Node {
 struct Run<'a> {
     dst: &'a Target,
     user: Uuid,
+    user_uid: &'a str,
     disk: &'a Path,
     bytes: AtomicU64,
     reused: AtomicU64,
@@ -345,8 +325,15 @@ impl Run<'_> {
         Ok(())
     }
 
-    async fn file(&self, n: &Node, folder: Uuid) -> Result<Uuid, String> {
-        let (_, name) = split(&n.path);
+    /// Get a node's bytes into the blob store. Returns their hash, with a
+    /// reference held for the caller, their size, and the content type a
+    /// file called `name` gets.
+    async fn content(
+        &self,
+        n: &Node,
+        name: &str,
+        mime: &str,
+    ) -> Result<(String, u64, String), String> {
         let path = self.disk.join(&n.path);
         let mut f = tokio::fs::File::open(&path)
             .await
@@ -369,7 +356,7 @@ impl Run<'_> {
         f.read_exact(&mut head)
             .await
             .map_err(|e| format!("cannot read its content: {e}"))?;
-        let mime = refine_content_type(&head, name, &n.mime);
+        let mime = refine_content_type(&head, name, mime);
 
         let hash = match self.stored_before(n, on_disk).await? {
             Some(h) => {
@@ -398,23 +385,6 @@ impl Run<'_> {
                 stored.hash().to_owned()
             }
         };
-        // Consumes the blob reference, also when it fails.
-        let file = self
-            .dst
-            .files
-            .save_file_with_blob(
-                name.to_owned(),
-                Some(folder.to_string()),
-                mime.clone(),
-                &hash,
-                on_disk,
-                self.user,
-                // Upstream's table refuses anything older; the true date
-                // stays in `created_at` (`stamp_times`).
-                Some(n.mtime.max(CLIENT_MTIME_FLOOR_SECS)),
-            )
-            .await
-            .map_err(|e| e.to_string())?;
         self.bytes.fetch_add(on_disk, Ordering::Relaxed);
         sqlx::query(
             "INSERT INTO inplace.nc_import_content (nc_fileid, etag, size, blob_hash)
@@ -428,7 +398,28 @@ impl Run<'_> {
         .execute(self.dst.pool.as_ref())
         .await
         .map_err(db)?;
+        Ok((hash, on_disk, mime))
+    }
 
+    async fn file(&self, n: &Node, folder: Uuid) -> Result<Uuid, String> {
+        let (_, name) = split(&n.path);
+        let (hash, size, mime) = self.content(n, name, &n.mime).await?;
+        // Consumes the blob reference, also when it fails.
+        let file = self
+            .dst
+            .files
+            .save_file_with_blob(
+                name.to_owned(),
+                Some(folder.to_string()),
+                mime.clone(),
+                &hash,
+                size,
+                self.user,
+                // Nextcloud takes no older date from a client either.
+                Some(n.mtime.max(NC_MTIME_FLOOR_EXCLUSIVE + 1)),
+            )
+            .await
+            .map_err(|e| e.to_string())?;
         // What the upload path does in the background: capture dates, song
         // tags. A file without readable metadata is not a failed import.
         if MediaMetadataService::handles(&mime) {
@@ -524,6 +515,123 @@ impl Run<'_> {
                 .await?;
         }
         tx.commit().await
+    }
+}
+
+/// The old versions of the account's files, live and in the trash.
+async fn versions(
+    src: &Source,
+    run: &Run<'_>,
+    nodes: &[Node],
+    placed: &[Placed],
+    rep: &mut Report,
+) -> Result<(), String> {
+    let ids: HashMap<i64, Uuid> = placed.iter().map(|p| (p.fileid, p.id)).collect();
+    let files: HashMap<&str, &Node> = nodes
+        .iter()
+        .filter(|n| !n.is_dir())
+        .map(|n| (n.path.as_str(), n))
+        .collect();
+    let labels = version_labels(src, run.user_uid).await?;
+    let mut orphaned = 0;
+    for n in nodes.iter().filter(|n| !n.is_dir()) {
+        let Some((owner, ts)) = version_of(&n.path) else {
+            continue;
+        };
+        let found = files
+            .get(owner.as_str())
+            .and_then(|f| Some((*f, *ids.get(&f.fileid)?)));
+        let Some((file, id)) = found else {
+            orphaned += 1;
+            continue;
+        };
+        let (_, name) = split(&file.path);
+        let (hash, size, mime) = match run.content(n, name, &file.mime).await {
+            Ok(c) => c,
+            Err(e) => {
+                rep.problem(format!("{}: {e}", n.path));
+                continue;
+            }
+        };
+        let label = labels.get(&(file.fileid, ts)).map_or("", String::as_str);
+        // The owner is the author of nearly every version; Nextcloud's name
+        // for another one says nothing before that account is here, too.
+        let kept = insert_version(
+            &run.dst.pool,
+            id,
+            &hash,
+            size as i64,
+            &mime,
+            ts,
+            Some(run.user),
+            label,
+        )
+        .await;
+        // The version holds its own reference now, or there is none.
+        run.dst.blobs.release_uncommitted(&hash).await;
+        if !kept.map_err(db)? {
+            rep.problem(format!("{}: its content was not stored", n.path));
+            continue;
+        }
+        rep.versions += 1;
+    }
+    rep.left_behind(
+        orphaned,
+        "file versions belong to no file of the account; not imported",
+    );
+    Ok(())
+}
+
+/// The labels users gave to versions, by fileid and version.
+async fn version_labels(src: &Source, uid: &str) -> Result<HashMap<(i64, i64), String>, String> {
+    if !src.has_table("files_versions").await? {
+        return Ok(HashMap::new());
+    }
+    Ok(src
+        .rows(
+            "SELECT int(v.file_id) AS file_id, int(v.\"timestamp\") AS ts, text(v.metadata) AS metadata \
+             FROM {files_versions} v JOIN {filecache} f ON f.fileid = v.file_id \
+             JOIN {storages} s ON s.numeric_id = f.storage WHERE s.id = ?",
+            &[Arg::S(&storage_key(uid))],
+        )
+        .await?
+        .iter()
+        .filter_map(|r| {
+            let meta: serde_json::Value = serde_json::from_str(&r.text("metadata")).ok()?;
+            let label = meta.get("label")?.as_str().filter(|l| !l.is_empty())?;
+            Some(((r.int("file_id"), r.int("ts")), label.to_owned()))
+        })
+        .collect())
+}
+
+/// The path of the file a stored version belongs to, and its timestamp.
+/// `files_versions/a/b.txt.v17` belongs to `files/a/b.txt`; in the trash a
+/// deleted file's own versions are `b.txt.v17.d42` for `b.txt.d42`, and those
+/// inside a deleted folder keep their place in it.
+fn version_of(path: &str) -> Option<(String, i64)> {
+    let cut = |p: &str| {
+        let (base, ts) = p.rsplit_once(".v")?;
+        Some((base.to_owned(), ts.parse::<i64>().ok()?))
+    };
+    if let Some(p) = path.strip_prefix("files_versions/") {
+        return cut(p).map(|(base, ts)| (format!("files/{base}"), ts));
+    }
+    let p = path.strip_prefix("files_trashbin/versions/")?;
+    if p.contains('/') {
+        return cut(p).map(|(base, ts)| (format!("files_trashbin/files/{base}"), ts));
+    }
+    let (version, deleted) = p.rsplit_once(".d")?;
+    cut(version).map(|(base, ts)| (format!("files_trashbin/files/{base}.d{deleted}"), ts))
+}
+
+/// `oc_storages.id` of an account's own files. Over 64 characters it is
+/// stored as its MD5.
+fn storage_key(uid: &str) -> String {
+    let home = format!("home::{uid}");
+    if home.len() > 64 {
+        md5_hex(home.as_bytes())
+    } else {
+        home
     }
 }
 
@@ -845,6 +953,25 @@ mod tests {
                 &format!("{long}.d1700000000")[130..]
             )
         );
+    }
+
+    #[test]
+    fn versions_find_their_file() {
+        let of = |p| version_of(p).unwrap();
+        assert_eq!(
+            of("files_versions/a/b.v1.txt.v17"),
+            ("files/a/b.v1.txt".into(), 17)
+        );
+        assert_eq!(
+            of("files_trashbin/versions/b.txt.v17.d42"),
+            ("files_trashbin/files/b.txt.d42".into(), 17)
+        );
+        assert_eq!(
+            of("files_trashbin/versions/dir.d42/b.txt.v17"),
+            ("files_trashbin/files/dir.d42/b.txt".into(), 17)
+        );
+        assert!(version_of("files/a.v17").is_none());
+        assert!(version_of("files_versions/a.txt").is_none());
     }
 
     #[test]

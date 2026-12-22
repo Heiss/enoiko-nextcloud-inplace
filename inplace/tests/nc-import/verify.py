@@ -138,8 +138,6 @@ def compare(base: str, uid: str, want: dict):
         if g is None:
             continue
         g, w = ({**x, "mtime": parsedate_to_datetime(x["mtime"]).timestamp()} for x in (g, w))
-        if not w["dir"]:  # no file dates before 2000 (importer-runs-per-account.md)
-            w["mtime"] = max(w["mtime"], 946_684_800)
         keys = ["dir", "fileid", "id", "favorite"] + ([] if w["dir"] else ["mtime", "size"])
         for k in keys:
             same(g[k], w[k], f"{uid}: {path or '(root)'}: {k}")
@@ -150,6 +148,7 @@ def compare(base: str, uid: str, want: dict):
     for path, digest in want["sha256"].items():
         s, content = c.request("GET", f"{c.files}/{q(path)}")
         same((s, hashlib.sha256(content).hexdigest()), (200, digest), f"{uid}: {path}: content")
+    same(c.versions(got), want["versions"], f"{uid}: old versions, their labels and content")
     same(c.trash(), want["trash"], f"{uid}: trash")
 
     # ── calendars and contacts ───────────────────────────────────────────
@@ -207,8 +206,8 @@ def scenario(server: Server, want: dict):
     check("only in Enoiko.txt" in c.tree(), "a refused import changes nothing")
     code, out = imports("--user", "Alice", "--replace")
     same(code, 0, "import --replace")
-    m = re.search(r"(\d+) files in .*?(\d+) already stored", out)
-    check(bool(m) and m.group(1) == m.group(2), "no content is read twice", out)
+    m = re.search(r"(\d+) files in .*?(\d+) already stored\), (\d+) old versions", out)
+    check(bool(m) and int(m[1]) + int(m[3]) == int(m[2]), "no content is read twice", out)
     server.stop()  # it still knows the deleted account (playbook)
     server.start()
 
@@ -242,8 +241,12 @@ def scenario(server: Server, want: dict):
     # One reference too few and garbage collection deletes a live file's
     # content; one too many and it is never freed.
     same(sql("SELECT COUNT(*) FROM storage.chunk_manifests m WHERE ref_count <>"
-             " (SELECT COUNT(*) FROM storage.files f WHERE f.blob_hash = m.file_hash)"), "0",
-         "every stored content is referenced once per file")
+             " (SELECT COUNT(*) FROM storage.files f WHERE f.blob_hash = m.file_hash)"
+             " + (SELECT COUNT(*) FROM inplace.nc_file_versions v WHERE v.blob_hash = m.file_hash)"),
+         "0", "every stored content is referenced once per file and version")
+    same(sql("SELECT COUNT(*) FROM inplace.nc_file_versions v JOIN storage.files f ON f.id = v.file_id"
+             " JOIN storage.drives d ON d.id = f.drive_id JOIN auth.users u ON u.id = d.default_for_user"
+             " WHERE f.is_trashed AND u.username = 'alice'"), "1", "a deleted file keeps its versions")
     code, out = cli("status")
     check(all(f"{u}: imported" in out for u in users), "status lists every account", out)
 

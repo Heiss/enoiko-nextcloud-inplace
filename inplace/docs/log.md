@@ -1,6 +1,7 @@
 # Update Log
 
 ## 2026-12-22
+* **Update**: The importer brings old file versions with dates and labels ([decision](decisions/importer-runs-per-account.md)); the importer suite compares them over `/remote.php/dav/versions/`.
 * **Creation**: Decision [Contacts are read back as they were written](decisions/nc-vcards-as-written.md), a data loss the importer suite found. Calendar events without `DTEND` or `SUMMARY` are accepted (`src/inplace/ical.rs`), found the same way. So was a deadlock between parallel uploads of the same content (`ORDER BY h` seam in `blob_handler.rs`).
 * **Creation**: Decisions [Accounts are imported one at a time, whole or not at all](decisions/importer-runs-per-account.md) and [Nextcloud app passwords keep working](decisions/nc-app-passwords-keep-working.md), [playbook](playbooks/import-from-nextcloud.md), and the importer suite `inplace/tests/nc-import/` (a real Nextcloud 35.0.4 on MariaDB, filled over its APIs, imported and compared account by account).
 * **Update**: upstream's WebDAV dedup test asserted that an overwrite drops the old blob to one reference. With versions it stays at two (the kept version) until the file is purged; the test now pins both counts (seam registered).

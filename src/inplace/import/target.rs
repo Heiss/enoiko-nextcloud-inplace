@@ -62,7 +62,13 @@ impl Target {
         let maintenance = Arc::new(pools.maintenance);
 
         let backend = backend(&config, &pool).await?;
-        let blobs = Arc::new(BlobHandler::new(backend, pool.clone(), maintenance));
+        // The same references as the server counts: without the versions table
+        // among them, content only a version needs would look unused.
+        let blobs = Arc::new(
+            BlobHandler::new(backend, pool.clone(), maintenance).with_reference_registry(
+                crate::inplace::dav::versions::reference_registry(pool.clone()),
+            ),
+        );
         blobs
             .initialize()
             .await

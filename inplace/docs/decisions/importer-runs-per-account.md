@@ -50,9 +50,14 @@ administrators, who must be linked by hand. Imported email addresses are
 never marked as verified. An account without a usable address gets
 `<uid>@no-email.invalid`.
 
-**What has no place in Enoiko yet is counted, not dropped silently:** file
-versions, TOTP, tags, shares and similar appear as notes in the report. They
-do not keep the account off.
+**Old file versions come along**, with their dates and labels, through the
+same `insert_version` the server uses
+([versions](nc-file-versions.md)); a trashed file keeps its own. A version
+that cannot be read is a problem like a missing file.
+
+**What has no place in Enoiko yet is counted, not dropped silently:** TOTP,
+tags, shares and similar appear as notes in the report. They do not keep the
+account off.
 
 # Consequences
 
@@ -62,8 +67,8 @@ do not keep the account off.
   name, clients fetch that object again once.
 * ETags are Enoiko's own, so clients compare or fetch their files once after
   the switch.
-* Enoiko has no file dates before 2000. Such a file shows 2000-01-01; its
-  true date is kept as creation date, and the report counts these files.
+* File dates follow Nextcloud's own lower bound
+  ([X-OC-Mtime](nc-client-mtime.md)).
 * CI runs the suite against MariaDB. PostgreSQL and SQLite sources were run by
   hand (`NC_IMPORT_DB=pgsql|sqlite`); repeat that when a query changes.
 * Refused for now, with a message: S3 primary storage, server-side

@@ -269,6 +269,11 @@ class Seeder:
             c.request("PUT", f"{books}/contacts/{q(name)}", body=body, ok=(201,),
                       headers={"Content-Type": "text/vcard; charset=utf-8"})
 
+        plan = "Documents/plan.md"
+        tree = c.tree()
+        c.label_version(tree[plan]["fileid"], min(c.versions({plan: tree[plan]})[plan]), "First draft")
+        versions = c.versions(tree)
+
         return {
             "password": u["password"],
             "app_passwords": [token, second],
@@ -276,9 +281,7 @@ class Seeder:
             "email": u.get("email"),
             "tree": c.tree(),
             "sha256": {p: hashlib.sha256(r[-1][0]).hexdigest() for p, r in files_for(uid).items()},
-            "versions": {p: [{"sha256": hashlib.sha256(b).hexdigest(), "mtime": m, "size": len(b)}
-                             for b, m in r[:-1]]
-                         for p, r in files_for(uid).items() if len(r) > 1},
+            "versions": versions,
             "favorites": c.favorites(),
             "trash": c.trash(),
             "calendars": c.collections(cals, "calendar"),

@@ -4,10 +4,12 @@ asking Enoiko the same questions afterwards. Standard library only."""
 from __future__ import annotations
 
 import base64
+import hashlib
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from email.utils import parsedate_to_datetime
 import xml.etree.ElementTree as ET
 
 NS = {"d": "DAV:", "oc": "http://owncloud.org/ns", "nc": "http://nextcloud.org/ns",
@@ -119,6 +121,32 @@ class Client:
                 if is_dir and path:
                     todo.append(path)
         return out
+
+    def versions(self, tree: dict[str, dict]) -> dict[str, dict]:
+        """path → version name → label and content, of every file that has any."""
+        out = {}
+        for path, f in tree.items():
+            base = f"/remote.php/dav/versions/{q(self.uid)}/versions/{f['fileid']}"
+            if f["dir"]:
+                continue
+            _, data = self.request("PROPFIND", base, ok=(207,), headers={"Depth": "1"},
+                                   body=propfind_body("nc:version-label"))
+            found = {href.rsplit("/", 1)[1]: prop(p, "nc:version-label") or ""
+                     for href, p in multistatus(data).items() if href.rstrip("/") != base}
+            # Nextcloud lists the current content as well, but does not serve it.
+            found.pop(str(int(parsedate_to_datetime(f["mtime"]).timestamp())), None)
+            if found:
+                out[path] = {v: [label, hashlib.sha256(
+                    self.request("GET", f"{base}/{v}", ok=(200,))[1]).hexdigest()]
+                    for v, label in found.items()}
+        return out
+
+    def label_version(self, fileid: str, version: str, label: str):
+        self.request("PROPPATCH", f"/remote.php/dav/versions/{q(self.uid)}/versions/{fileid}/{version}",
+                     ok=(207,), body=(
+            '<?xml version="1.0"?><d:propertyupdate xmlns:d="DAV:" xmlns:nc="http://nextcloud.org/ns">'
+            f"<d:set><d:prop><nc:version-label>{label}</nc:version-label></d:prop></d:set>"
+            "</d:propertyupdate>").encode())
 
     def favorites(self) -> list[str]:
         return sorted(p for p, v in self.tree().items() if v["favorite"] == "1")

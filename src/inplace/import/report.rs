@@ -10,8 +10,9 @@ pub struct Report {
     pub folders: u64,
     pub files: u64,
     pub bytes: u64,
-    /// Files whose content was already stored by an earlier run.
+    /// Files and versions whose content was already stored by an earlier run.
     pub reused: u64,
+    pub versions: u64,
     pub trashed: u64,
     pub favorites: u64,
     pub app_passwords: u64,
@@ -43,11 +44,12 @@ impl Report {
 
     pub fn print(&self) {
         println!(
-            "  {} files in {} folders ({} MiB, {} already stored), {} in the trash, {} favourites",
+            "  {} files in {} folders ({} MiB, {} already stored), {} old versions, {} in the trash, {} favourites",
             self.files,
             self.folders,
             self.bytes.div_ceil(1024 * 1024),
             self.reused,
+            self.versions,
             self.trashed,
             self.favorites
         );
