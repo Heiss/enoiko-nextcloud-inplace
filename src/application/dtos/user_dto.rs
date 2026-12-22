@@ -467,6 +467,11 @@ pub struct LoginDto {
     /// `docs/plan/dpop.md` threat model). Malformed → 400.
     #[serde(default, rename = "dpop_jkt", alias = "dpopJkt")]
     pub dpop_jkt: Option<String>,
+    /// inplace seam: the second factor of an account with TOTP enabled — a
+    /// 6-digit code or a backup code. Without it such an account gets
+    /// `401 TotpRequired` after a correct password.
+    #[serde(default)]
+    pub totp_code: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone, ToSchema)]

@@ -599,6 +599,8 @@ impl AppServiceFactory {
             ),
         );
         blob_handler.initialize().await?;
+        // inplace seam: the key for TOTP secrets at rest (src/inplace/totp.rs).
+        crate::inplace::totp::set_key_material(&self.config.auth.jwt_secret);
 
         // Hand the transcode service its derived tier.
         //

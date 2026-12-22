@@ -273,6 +273,62 @@ const STEPS: &[(i32, &str)] = &[
          CREATE INDEX IF NOT EXISTS nc_share_targets_target
              ON inplace.nc_share_targets (recipient_id, target);",
     ),
+    (
+        11,
+        // TOTP second factor (src/inplace/totp.rs). `secret_enc` is
+        // AES-256-GCM under a key derived from ENOIKO_TOTP_KEY or the JWT
+        // secret; `key_id` is that key's fingerprint. `last_step` is the
+        // newest 30 s step used, so a code works once. Backup codes are
+        // stored as hashes ("sha256:…"; the importer may write Nextcloud's
+        // own hash format) and spent by setting `used_at`.
+        "CREATE TABLE inplace.nc_totp (
+             user_id    UUID PRIMARY KEY REFERENCES auth.users (id) ON DELETE CASCADE,
+             secret_enc BYTEA NOT NULL,
+             nonce      BYTEA NOT NULL,
+             key_id     TEXT NOT NULL,
+             enabled    BOOLEAN NOT NULL DEFAULT FALSE,
+             last_step  BIGINT,
+             created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+         );
+         CREATE TABLE inplace.nc_totp_backup_codes (
+             user_id   UUID NOT NULL REFERENCES auth.users (id) ON DELETE CASCADE,
+             code_hash TEXT NOT NULL,
+             used_at   TIMESTAMPTZ,
+             PRIMARY KEY (user_id, code_hash)
+         );",
+    ),
+    (
+        12,
+        // Nextcloud OAuth2 clients (src/inplace/oauth2.rs). `secret_hash`
+        // is "sha512:<hex>" for a client made here, "nc-hmac:<hex>" for one
+        // the importer took over. A grant's `hashed_code` is sha512 of its
+        // code, later of its refresh token (Nextcloud's own hash);
+        // `token_count` 0 = code not exchanged yet. `access_hash` is sha512
+        // of the current access token, which is the plaintext of the app
+        // password `app_password_id`; NULL for a grant the importer carried
+        // over, whose token is found through that app password instead.
+        "CREATE TABLE inplace.nc_oauth_clients (
+             id                BIGSERIAL PRIMARY KEY,
+             name              TEXT NOT NULL,
+             redirect_uri      TEXT NOT NULL,
+             client_identifier TEXT NOT NULL UNIQUE,
+             secret_hash       TEXT NOT NULL,
+             created_at        TIMESTAMPTZ NOT NULL DEFAULT now()
+         );
+         CREATE TABLE inplace.nc_oauth_grants (
+             id                BIGSERIAL PRIMARY KEY,
+             client_id         BIGINT NOT NULL REFERENCES inplace.nc_oauth_clients (id) ON DELETE CASCADE,
+             user_id           UUID NOT NULL REFERENCES auth.users (id) ON DELETE CASCADE,
+             hashed_code       TEXT NOT NULL UNIQUE,
+             token_count       INT NOT NULL DEFAULT 0,
+             code_created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+             app_password_id   UUID REFERENCES auth.app_passwords (id) ON DELETE SET NULL,
+             access_hash       TEXT,
+             access_expires_at TIMESTAMPTZ
+         );
+         CREATE INDEX nc_oauth_grants_access ON inplace.nc_oauth_grants (access_hash);
+         CREATE INDEX nc_oauth_grants_app_password ON inplace.nc_oauth_grants (app_password_id);",
+    ),
     // 100-199: the Nextcloud importer (src/inplace/import/).
     (
         100,

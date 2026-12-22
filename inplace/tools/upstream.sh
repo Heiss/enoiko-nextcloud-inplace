@@ -99,9 +99,10 @@ seams() {
     git fetch -q upstream "$UPSTREAM_BRANCH" 2>/dev/null || die "run '$0 setup' first"
     local base changed missing=0
     base="$(git merge-base HEAD FETCH_HEAD)"
-    # src/inplace/ is layer territory like inplace/ (overlay-on-upstream.md):
-    # upstream never writes there, so it needs no registration.
-    changed="$(git diff --name-only "$base" HEAD -- . ':(exclude)inplace/**' ':(exclude)src/inplace/**')"
+    # src/inplace/ and frontend/src/lib/inplace/ are layer territory like
+    # inplace/ (overlay-on-upstream.md): upstream never writes there, so they
+    # need no registration.
+    changed="$(git diff --name-only "$base" HEAD -- . ':(exclude)inplace/**' ':(exclude)src/inplace/**' ':(exclude)frontend/src/lib/inplace/**')"
     if [[ -z "$changed" ]]; then
         log "no upstream file is touched — the layer is pure overlay"
         return 0
