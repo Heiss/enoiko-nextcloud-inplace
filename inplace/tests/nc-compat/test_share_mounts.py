@@ -115,8 +115,16 @@ def test_incoming_share_is_mounted(target):
             r = alice.request("PROPFIND", f"{af}/", headers={"Depth": "0"},
                               data='<d:propfind xmlns:d="DAV:"><d:prop><d:getetag/></d:prop></d:propfind>')
             return re.search(r"<d:getetag>([^<]*)</d:getetag>", r.text).group(1)
-        before = root_etag()
-        assert root_etag() == before, "the root ETag must be stable while nothing changes"
+        # The bumps from the setup above, and from the test before this one,
+        # are asynchronous too (see below). One landing between two reads
+        # failed this in CI, so wait until none has for three seconds.
+        before, since = root_etag(), time.monotonic()
+        deadline = since + 30
+        while time.monotonic() - since < 3:
+            assert time.monotonic() < deadline, "the root ETag must be stable while nothing changes"
+            time.sleep(0.25)
+            if (now := root_etag()) != before:
+                before, since = now, time.monotonic()
         assert bob.put(f"{bf}/by-owner.txt", data=b"x").status_code in (201, 204)
         # Enoiko bumps folder ETags asynchronously (upstream's tree-ETag
         # queue), within a second or two; Nextcloud does it at once.
