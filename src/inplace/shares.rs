@@ -1329,6 +1329,18 @@ async fn remove(
     }
 }
 
+/// Scopes for an app password carried over from Nextcloud, or minted by
+/// the layer for a Nextcloud client: the app password default plus
+/// `sharing:rw`, because on Nextcloud every app password with file access
+/// can create shares and links (decision nc-app-password-sharing.md).
+/// Upstream's default for a hand-made app password stays `sharing:ro`.
+pub fn nextcloud_app_password_scopes() -> crate::application::ports::scope_ports::ScopeSet {
+    use crate::application::ports::scope_ports::{Access, CredentialKind, Scope};
+    CredentialKind::AppPassword
+        .default_scopes()
+        .with(Scope::Sharing, Access::ReadWrite)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1357,6 +1369,9 @@ mod tests {
                 .unwrap();
             assert!(granted.allows(Scope::Sharing, Access::ReadWrite), "{ua}");
         }
+        let carried = nextcloud_app_password_scopes();
+        assert!(carried.allows(Scope::Sharing, Access::ReadWrite));
+        assert!(ap.effective(Some(&carried.to_wire())).is_ok());
         // Security and admin stay out of reach.
         assert!(!ap.ceiling().allows(Scope::Security, Access::ReadOnly));
         assert!(!ap.ceiling().allows(Scope::Admin, Access::ReadOnly));

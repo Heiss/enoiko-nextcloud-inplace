@@ -24,9 +24,12 @@ request works. Peter chose "like Nextcloud" (2026-12-22).
   for the desktop and mobile clients, and the user can narrow it on the
   grant page.
 * Pairings minted before this change are widened once (layer schema step
-  13), only rows with `origin = 'nextcloud'`. A credential the user made
+  13), only rows with `origin = 'nextcloud'` that also carry `files:rw`:
+  a token without file access must not share what it cannot read. A credential the user made
   by hand keeps exactly the scopes they chose.
-* The importer gives migrated Nextcloud tokens `sharing:rw` as well.
+* The importer takes `inplace::shares::nextcloud_app_password_scopes()`
+  (the default plus `sharing:rw`) for migrated tokens with file access.
+  Upstream's default stays as it is, so its pins hold.
 
 # Consequences
 
