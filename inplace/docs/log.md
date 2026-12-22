@@ -1,6 +1,7 @@
 # Update Log
 
 ## 2026-12-22
+* **Capabilities**: `files.versioning`, `version_labeling` and `version_deletion` on (versions were served but advertised as off, so the apps hid them), `core.webdav-root` and `can-create-app-token` as on the reference, and `theming.name` "Nextcloud" under [nc-productname](decisions/nc-productname.md).
 * **Decision** (draft): [shares by mail](decisions/nc-share-by-mail.md), measured on the reference; links plus `inplace.nc_mail_shares` (layer step 16), mailed through the instance's mail sender; the importer keeps type-4 shares. `test_share_by_mail.py` passes on both targets.
 * **Decision** (draft): [download limits](decisions/nc-download-limit.md), measured on the reference and implemented over upstream's per-link cap (`src/inplace/download_limit.rs`, `downloadlimit` capability). `test_download_limit.py` passes on both targets.
 * **Decision** (draft): [file locks](decisions/nc-files-lock.md), measured on the reference and implemented: layer schema step 15, `src/inplace/file_locks.rs`, `X-User-Lock` LOCK/UNLOCK, OCS lock API, `nc:lock*` in PROPFIND, the `files.locking` capability. `test_file_locks.py` passes on both targets.
