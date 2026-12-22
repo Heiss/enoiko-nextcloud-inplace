@@ -39,6 +39,7 @@ pub fn extend(payload: &mut Value, base_url: &str, min_password_length: u8) {
         "password_policy".into(),
         super::password_policy::capability(base_url, min_password_length),
     );
+    caps.insert("notifications".into(), notifications());
     // System tags are served (`super::dav::systemtags`).
     caps.insert("systemtags".into(), json!({ "enabled": true }));
     // Nextcloud's answer when the caller is not being slowed down; the
@@ -49,6 +50,15 @@ pub fn extend(payload: &mut Value, base_url: &str, min_password_length: u8) {
     );
     if let Some(files) = caps.get_mut("files").and_then(Value::as_object_mut) {
         super::file_locks::extend_files_capability(files);
+        // Chunks of one upload may arrive in parallel: five concurrent
+        // chunk PUTs assemble correctly (test_client_capabilities.py), and
+        // Nextcloud advertises five.
+        if let Some(chunked) = files
+            .get_mut("chunked_upload")
+            .and_then(Value::as_object_mut)
+        {
+            chunked.insert("max_parallel_count".into(), 5.into());
+        }
         // Versions are listed, restored, labelled and deleted
         // (`super::dav::versions`); the apps show their version tab only
         // when this says so.
@@ -95,6 +105,63 @@ pub fn extend(payload: &mut Value, base_url: &str, min_password_length: u8) {
         // The product name the clients show; decision nc-productname.md.
         theming.insert("name".into(), PRODUCT_NAME.into());
         theming.insert("productName".into(), PRODUCT_NAME.into());
+        complete_theming(theming);
+    }
+}
+
+/// What the layer serves of the notifications app: the OCS endpoints in
+/// `super::notifications` (one notification, dismissal, `exists`, rich
+/// subjects, web actions) and push (`super::push`: device registration,
+/// encrypted object data, delete pushes). The Android and iOS apps
+/// register for push only when `push` names `devices`.
+fn notifications() -> Value {
+    json!({
+        "ocs-endpoints": ["list", "get", "delete", "delete-all", "rich-strings",
+                          "action-web", "exists"],
+        "push": ["devices", "object-data", "delete"],
+    })
+}
+
+/// The theming keys Nextcloud 35 adds beside upstream's, derived from
+/// upstream's colours so the apps tint themselves with the instance's
+/// colour rather than their built-in blue. Keys upstream already set are
+/// kept.
+fn complete_theming(theming: &mut serde_json::Map<String, Value>) {
+    let text = |k: &str, d: &str| -> String {
+        theming
+            .get(k)
+            .and_then(Value::as_str)
+            .unwrap_or(d)
+            .to_owned()
+    };
+    let color = text("color", "#0082c9");
+    let color_text = text("color-text", "#ffffff");
+    let background = match theming.get("background").and_then(Value::as_str) {
+        Some(b) if b.starts_with('#') => b.to_owned(),
+        _ => color.clone(),
+    };
+    let cache_buster = {
+        use md5::{Digest, Md5};
+        let digest = Md5::digest(format!("{color}{background}{color_text}"));
+        hex::encode(digest)[..8].to_owned()
+    };
+    let derived = [
+        ("primaryColor", json!(color)),
+        ("backgroundColor", json!(background)),
+        ("defaultPrimaryColor", json!(color)),
+        ("defaultBackgroundColor", json!(background)),
+        ("background-text", json!(color_text)),
+        ("inverted", json!(false)),
+        ("slogan", json!("a safe home for all your data")),
+        ("imprintUrl", json!("")),
+        ("privacyUrl", json!("")),
+        ("cacheBuster", json!(cache_buster)),
+        ("enabledThemes", json!(["default"])),
+        ("toastTimeout", json!(7000)),
+        ("toastTimeoutValues", json!([7000, 15000, 30000, -1])),
+    ];
+    for (k, v) in derived {
+        theming.entry(k).or_insert(v);
     }
 }
 
@@ -174,7 +241,7 @@ mod tests {
             "files": { "versioning": false },
             "core": { "webdav-root": "remote.php/dav" },
             "dav": { "chunking": "1.0" },
-            "theming": { "name": "Enoiko" }
+            "theming": { "name": "Enoiko", "color": "#123456", "background": "#123456" }
         } } } });
         extend(&mut p, "https://cloud.example", 8);
         let caps = &p["ocs"]["data"]["capabilities"];
@@ -196,5 +263,11 @@ mod tests {
         assert_eq!(caps["dav"]["bulkupload"], "1.0");
         assert_eq!(caps["theming"]["name"], "Nextcloud");
         assert_eq!(caps["systemtags"]["enabled"], true);
+        // Push is served (decision nc-push.md); without `devices` the
+        // phone apps never registered for it.
+        assert_eq!(caps["notifications"]["push"][0], "devices");
+        // The apps tint themselves from primaryColor; it was missing.
+        assert_eq!(caps["theming"]["primaryColor"], "#123456");
+        assert_eq!(caps["theming"]["background-text"], "#ffffff");
     }
 }

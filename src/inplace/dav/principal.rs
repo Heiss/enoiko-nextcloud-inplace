@@ -1,16 +1,31 @@
 //! `/remote.php/dav/` and `/remote.php/dav/principals/users/<uid>/`: the
 //! discovery steps every CalDAV/CardDAV client takes first.
 
-use axum::{extract::Request, http::StatusCode, response::Response};
+use std::sync::Arc;
+
+use axum::{
+    extract::{Request, State},
+    http::StatusCode,
+    response::Response,
+};
+
+use crate::common::di::AppState;
 
 use super::xml::{self, CALDAV, CARDDAV, DAV, Value, qn};
 use crate::application::adapters::webdav_adapter::{PropFindType, QualifiedName};
 
-/// `/remote.php/dav/`: `current-user-principal` points at the principal.
-pub async fn handle_root(req: Request) -> Response {
+/// `/remote.php/dav/`: `current-user-principal` points at the principal;
+/// `SEARCH` is the files search (`super::search`).
+pub async fn handle_root(State(state): State<Arc<AppState>>, req: Request) -> Response {
+    if req.method().as_str() == "SEARCH" {
+        let Some(session) = super::session(&req) else {
+            return super::status(StatusCode::UNAUTHORIZED);
+        };
+        return super::search::handle(state, session, req).await;
+    }
     if req.method().as_str() != "PROPFIND" {
         // The pre-existing probe answer, unchanged for every other method.
-        let mut r = super::options_response("OPTIONS, GET, HEAD, PROPFIND", "1, 3");
+        let mut r = super::options_response("OPTIONS, GET, HEAD, PROPFIND, SEARCH", "1, 3");
         if super::is(&req, "OPTIONS") || super::is(&req, "GET") || super::is(&req, "HEAD") {
             return r;
         }
