@@ -1,6 +1,7 @@
 # Update Log
 
 ## 2026-12-22
+* **Decision** (draft): [online status](decisions/nc-user-status.md), the user_status API over layer step 18, scopeless like the notifications. `test_user_status.py` passes on both targets.
 * **Capabilities**: `files.delete_from_trash` and Nextcloud's forbidden-filename lists (the names the clients refuse locally; upstream refuses `/`, `\` and NUL and takes the rest).
 * **Decision** (draft): [comments](decisions/nc-comments.md) on files and folders (layer step 17, `/remote.php/dav/comments`, `oc:comments-*` props, mention notifications; seam: the comments path in the DAV files area). `test_comments.py` passes on both targets.
 * **Decision** (draft): [sharees](decisions/nc-sharees.md), the share sheet's recipient search with Nextcloud uids, display names, groups and typed addresses (seam in the Nextcloud routes). `test_sharees.py` passes on both targets.

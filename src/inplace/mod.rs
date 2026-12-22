@@ -41,6 +41,7 @@ pub mod text_preview;
 pub mod totp;
 pub mod totp_api;
 pub mod trash;
+mod user_status;
 
 use std::sync::Arc;
 
@@ -58,6 +59,7 @@ pub fn routes(
         .merge(notes::routes(state.clone()))
         .merge(notifications::routes(state.clone()))
         .merge(reminders::routes(state.clone()))
+        .merge(user_status::routes(state.clone()))
         .merge(shares::routes(state))
         .merge(links::routes())
         .merge(oauth2::routes())
@@ -74,6 +76,7 @@ pub fn declare_policies(reg: &mut crate::application::services::scope_table::Pol
     notifications::declare_policies(reg);
     reminders::declare_policies(reg);
     shares::declare_policies(reg);
+    user_status::declare_policies(reg);
 }
 
 /// The operations of [`declare_policies`], which appear in no spec.
@@ -86,6 +89,7 @@ pub fn non_spec_ops() -> Vec<crate::application::ports::scope_ports::Op> {
     ops.extend(notifications::non_spec_ops());
     ops.extend(reminders::non_spec_ops());
     ops.extend(shares::non_spec_ops());
+    ops.extend(user_status::non_spec_ops());
     ops
 }
 

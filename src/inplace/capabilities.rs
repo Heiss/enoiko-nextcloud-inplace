@@ -32,6 +32,7 @@ pub fn extend(payload: &mut Value) {
     caps.insert("files_sharing".into(), files_sharing());
     caps.insert("activity".into(), super::activity::capability());
     caps.insert("downloadlimit".into(), super::download_limit::capability());
+    caps.insert("user_status".into(), super::user_status::capability());
     if let Some(files) = caps.get_mut("files").and_then(Value::as_object_mut) {
         super::file_locks::extend_files_capability(files);
         // Versions are listed, restored, labelled and deleted

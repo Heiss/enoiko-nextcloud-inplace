@@ -607,6 +607,21 @@ const STEPS: &[(i32, &str)] = &[
          CREATE UNIQUE INDEX nc_comment_read_markers_folder
              ON inplace.nc_comment_read_markers (user_id, folder_id) WHERE folder_id IS NOT NULL;",
     ),
+    (
+        18,
+        // Online status (user_status, src/inplace/user_status.rs): one row
+        // per account, gone with it. Times are Unix seconds, as Nextcloud's.
+        "CREATE TABLE inplace.nc_user_status (
+            user_id         UUID PRIMARY KEY REFERENCES auth.users (id) ON DELETE CASCADE,
+            status          TEXT NOT NULL,
+            status_at       BIGINT NOT NULL,
+            is_user_defined BOOLEAN NOT NULL DEFAULT false,
+            message         TEXT,
+            message_id      TEXT,
+            icon            TEXT,
+            clear_at        BIGINT
+         );",
+    ),
     // 100-199: the Nextcloud importer (src/inplace/import/).
     (
         100,
