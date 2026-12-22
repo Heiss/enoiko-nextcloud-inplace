@@ -356,11 +356,11 @@ async fn by_number(state: &AppState, nc_id: i64) -> Option<Uuid> {
 /// its clients see it (share mounts included).
 async fn number_at(state: &Arc<AppState>, session: &SharedNcSession, path: &str) -> Option<i64> {
     let body = r#"<?xml version="1.0"?><d:propfind xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns"><d:prop><oc:fileid/><d:resourcetype/></d:prop></d:propfind>"#;
-    let r = super::nc_dav::call(
+    let r = super::files::own_dav(
         state,
         session,
         "PROPFIND",
-        path,
+        path.trim_start_matches('/'),
         &[("depth", "0".to_owned())],
         Body::from(body),
     )
@@ -450,11 +450,11 @@ async fn create(
     if path == "/" {
         return refused(&uri, "Failed to create file: Invalid path");
     }
-    let put = super::nc_dav::call(
+    let put = super::files::own_dav(
         &state,
         &session,
         "PUT",
-        &path,
+        path.trim_start_matches('/'),
         &[
             ("if-none-match", "*".to_owned()),
             ("content-type", "text/markdown".to_owned()),

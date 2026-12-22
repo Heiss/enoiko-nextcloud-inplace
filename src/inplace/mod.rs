@@ -22,7 +22,6 @@ pub mod legacy_webdav;
 pub mod links;
 pub mod mount_transfer;
 pub mod multistatus;
-mod nc_dav;
 pub mod nc_etags;
 pub mod nc_profile;
 pub mod nc_tokens;

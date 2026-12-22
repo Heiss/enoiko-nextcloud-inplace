@@ -9,13 +9,15 @@
 //! | `PROPFIND albums/<name>/` | an album's files, named `<fileid>-<name>` |
 //! | `MKCOL`, `MOVE`, `DELETE albums/<name>` | create, rename, delete |
 //! | `PROPPATCH albums/<name>` `nc:location` | where it was |
+//! | `PUT albums/<name>/<file>` | upload into it, see [`super::album_upload`] |
 //! | `COPY files/<uid>/…` to `albums/<name>/…` | add a file |
 //! | `GET`, `PROPPATCH oc:favorite`, `DELETE albums/<name>/<item>` | one photo |
 //!
 //! | `PROPPATCH albums/<name>` `nc:collaborators` | share it |
 //!
 //! `sharedalbums/<name> (<owner>)/` is an album someone else shared with the
-//! caller. Its photos work the same; `DELETE` leaves it. `places/` is empty.
+//! caller. Its photos work the same; `DELETE` leaves it. `places/` is in
+//! [`super::places`].
 //!
 //! `/remote.php/dav/photospublic/<token>/` is an album for whoever has its
 //! public link, without an account, and read-only. [`super::album_page`]
@@ -35,8 +37,11 @@ use axum::{
 use sqlx::PgPool;
 use uuid::Uuid;
 
+use super::album_upload;
 use super::albums::{Album, Albums, Collaborator, GROUP, Photo, USER, VISITOR, Via, Wanted};
 use super::collection;
+use super::photo_props;
+use super::places;
 use super::xml::{self, DAV, NC, OC, Value, qn};
 use crate::application::adapters::webdav_adapter::{PropFindType, QualifiedName};
 use crate::application::ports::folder_ports::FolderUseCase;
@@ -133,8 +138,8 @@ impl View<'_> {
 enum Target {
     Home,
     Albums(Place),
-    /// Always empty here.
-    Places,
+    /// `places/` and below: a place, a photo.
+    Places(Vec<String>),
     Album(Place, String),
     Item(Place, String, String),
     /// Nothing can be there.
@@ -149,7 +154,7 @@ fn target(rest: &[String]) -> Target {
         (Some(place), []) => Target::Albums(place),
         (Some(place), [album]) => Target::Album(place, album.clone()),
         (Some(place), [album, item]) => Target::Item(place, album.clone(), item.clone()),
-        (None, []) if first == "places" => Target::Places,
+        (None, below) if first == "places" && below.len() <= 2 => Target::Places(below.to_vec()),
         _ => Target::Nowhere,
     }
 }
@@ -179,7 +184,7 @@ fn destination(headers: &HeaderMap, session: &NcSession) -> Option<Target> {
     super::is_own(session, user).then(|| target(rest))
 }
 
-fn href(uid: &str, segs: &[&str]) -> String {
+pub(super) fn href(uid: &str, segs: &[&str]) -> String {
     let mut out = format!("{}{PREFIX}{}", super::base(), super::seg(uid));
     for s in segs {
         out.push('/');
@@ -188,7 +193,7 @@ fn href(uid: &str, segs: &[&str]) -> String {
     out
 }
 
-fn collection_href(uid: &str, segs: &[&str]) -> String {
+pub(super) fn collection_href(uid: &str, segs: &[&str]) -> String {
     href(uid, segs) + "/"
 }
 
@@ -215,9 +220,13 @@ async fn dispatch(state: &Arc<AppState>, req: Request) -> Result<Response, AppEr
     let method = req.method().as_str().to_owned();
     match (method.as_str(), target(rest)) {
         ("OPTIONS", _) => Ok(super::options_response(
-            "OPTIONS, GET, HEAD, DELETE, PROPFIND, PROPPATCH, COPY, MOVE, MKCOL",
+            "OPTIONS, GET, HEAD, PUT, DELETE, PROPFIND, PROPPATCH, COPY, MOVE, MKCOL",
             "1, 3",
         )),
+        (_, Target::Places(below)) => {
+            let session = SharedNcSession::from_arc(session.clone());
+            places::handle(state, &session, &albums, &below, req).await
+        }
         (_, Target::Nowhere) if method != "MKCOL" => Err(AppError::not_found("not found")),
         ("PROPFIND", target) => propfind(&albums, super::uid(&session), target, req).await,
         ("MKCOL", Target::Album(Place::Own, name)) => {
@@ -272,6 +281,11 @@ async fn dispatch(state: &Arc<AppState>, req: Request) -> Result<Response, AppEr
             let by = acting_as(&session.user, photo.by);
             content(state, req, by, &photo).await
         }
+        ("PUT", Target::Item(place, name, file)) => {
+            let album = place.find(&albums, &name).await?;
+            let session = SharedNcSession::from_arc(session.clone());
+            album_upload::put(state, &session, &albums, &album, &file, req).await
+        }
         ("PROPPATCH", Target::Album(Place::Own, name)) => {
             let album = albums.find(&name).await?.ok_or_else(no_album)?;
             let href = href(super::uid(&session), &["albums", &name]);
@@ -298,17 +312,7 @@ async fn dispatch(state: &Arc<AppState>, req: Request) -> Result<Response, AppEr
             let album = place.find(&albums, &name).await?;
             let photo = albums.photo(&album, &item).await?;
             let href = View::Account(super::uid(&session)).photo(&album, &photo);
-            let mut r = xml::Response::new(href);
-            for (prop, value) in updates(req).await? {
-                if prop.namespace == OC && prop.name == "favorite" {
-                    let on = !matches!(value.as_deref(), None | Some("" | "0" | "false"));
-                    albums.set_favorite(&photo, on).await?;
-                    r.found(&prop, Value::Empty);
-                } else {
-                    r.with_status(&prop, "403 Forbidden");
-                }
-            }
-            Ok(super::multistatus_response(xml::multistatus(&[r])))
+            patch_photo(&albums, &photo, href, req).await
         }
         _ => Err(AppError::forbidden("not possible here")),
     }
@@ -330,11 +334,31 @@ fn collaborators(value: Option<&str>) -> Result<Vec<Wanted>, AppError> {
     }
 }
 
-async fn updates(req: Request) -> Result<Vec<xml::PropUpdate>, AppError> {
+pub(super) async fn updates(req: Request) -> Result<Vec<xml::PropUpdate>, AppError> {
     let body = axum::body::to_bytes(req.into_body(), 64 * 1024)
         .await
         .map_err(|_| AppError::bad_request("body too large"))?;
     xml::proppatch(&body).ok_or_else(|| AppError::bad_request("invalid PROPPATCH body"))
+}
+
+/// `PROPPATCH` of a photo: the favourite, and nothing else.
+pub(super) async fn patch_photo(
+    albums: &Albums<'_>,
+    photo: &Photo,
+    href: String,
+    req: Request,
+) -> Result<Response, AppError> {
+    let mut r = xml::Response::new(href);
+    for (prop, value) in updates(req).await? {
+        if prop.namespace == OC && prop.name == "favorite" {
+            let on = !matches!(value.as_deref(), None | Some("" | "0" | "false"));
+            albums.set_favorite(photo, on).await?;
+            r.found(&prop, Value::Empty);
+        } else {
+            r.with_status(&prop, "403 Forbidden");
+        }
+    }
+    Ok(super::multistatus_response(xml::multistatus(&[r])))
 }
 
 /// `COPY` from the files tree with a destination in the caller's photos:
@@ -575,16 +599,12 @@ pub async fn public_preview(
     render_preview(state, contributor(&photo), id, &size, req).await
 }
 
-/// The file itself, ranges and conditions included, from the files handler:
-/// the photo's folder as the tree and its name as the path. The handler
-/// authorizes the file again, for `by`, who added it: the album shows it on
-/// their authority. Reading only; the caller stays out of the file's tree.
-async fn content(
+/// The photo's folder as `by`'s files tree, with the photo at its name.
+pub(super) async fn tree_of(
     state: &Arc<AppState>,
-    req: Request,
     by: Arc<CurrentCaller>,
     photo: &Photo,
-) -> Result<Response, AppError> {
+) -> Result<SharedNcSession, AppError> {
     let gone = || AppError::not_found("photo not found");
     let parent = photo.file.folder_id.clone().ok_or_else(gone)?;
     let folder = state
@@ -593,11 +613,24 @@ async fn content(
         .get_folder(&parent)
         .await
         .map_err(|_| gone())?;
-    let session = SharedNcSession::from_arc(Arc::new(NcSession {
+    Ok(SharedNcSession::from_arc(Arc::new(NcSession {
         raw_username: by.username.to_string(),
         user: by,
         chroot: Some(Arc::new(folder)),
-    }));
+    })))
+}
+
+/// The file itself, ranges and conditions included, from the files handler:
+/// the photo's folder as the tree and its name as the path. The handler
+/// authorizes the file again, for `by`, who added it: the album shows it on
+/// their authority. Reading only; the caller stays out of the file's tree.
+pub(super) async fn content(
+    state: &Arc<AppState>,
+    req: Request,
+    by: Arc<CurrentCaller>,
+    photo: &Photo,
+) -> Result<Response, AppError> {
+    let session = tree_of(state, by, photo).await?;
     let (parts, _) = req.into_parts();
     let req = Request::from_parts(parts, Body::empty());
     let mut r = handle_nc_webdav_own(state.clone(), req, session, photo.file.name.clone()).await?;
@@ -626,12 +659,16 @@ async fn propfind(
             if children {
                 let own = albums.list().await?.len();
                 let shared = albums.shared().await?.len();
-                for (name, n) in [("albums", own), ("places", 0), ("sharedalbums", shared)] {
+                let places = places::list(albums).await?.len();
+                for (name, n) in [
+                    ("albums", own),
+                    ("places", places),
+                    ("sharedalbums", shared),
+                ] {
                     out.push(collection(collection_href(uid, &[name]), n, &props));
                 }
             }
         }
-        Target::Places => out.push(collection(collection_href(uid, &["places"]), 0, &props)),
         Target::Albums(place) => {
             let list = place.list(albums).await?;
             out.push(collection(
@@ -668,13 +705,13 @@ async fn propfind(
             let photo = albums.photo(&album, &item).await?;
             out.push(photo_response(view, &album, &photo, albums.caller, &props));
         }
-        Target::Nowhere => return Err(AppError::not_found("not found")),
+        Target::Places(_) | Target::Nowhere => return Err(AppError::not_found("not found")),
     }
     Ok(super::multistatus_response(xml::multistatus(&out)))
 }
 
 /// Fill in what `value` knows; `all` is the answer to `allprop`.
-fn answer(
+pub(super) fn answer(
     href: String,
     props: &PropFindType,
     all: &[(&str, &str)],
@@ -698,15 +735,15 @@ fn answer(
     r
 }
 
-fn is_collection() -> Value {
+pub(super) fn is_collection() -> Value {
     Value::Xml("<d:collection/>".into())
 }
 
-fn text(v: impl ToString) -> Option<Value> {
+pub(super) fn text(v: impl ToString) -> Option<Value> {
     Some(Value::Text(v.to_string()))
 }
 
-fn collection(href: String, items: usize, props: &PropFindType) -> xml::Response {
+pub(super) fn collection(href: String, items: usize, props: &PropFindType) -> xml::Response {
     answer(href, props, &[(DAV, "resourcetype")], |ns, name| {
         match (ns, name) {
             (DAV, "resourcetype") => Some(is_collection()),
@@ -780,6 +817,31 @@ fn photo_response(
     caller: Uuid,
     props: &PropFindType,
 ) -> xml::Response {
+    let permissions = match view {
+        View::Account(_) => "GDNVW",
+        View::Link(_) => "G",
+    };
+    photo_answer(view.photo(album, p), p, permissions, props, |ns, name| {
+        match (ns, name) {
+            (NC, "photos-album-file-origin") => text("user"),
+            // Where the caller's own photo is in their files.
+            (NC, "photos-collection-file-original-filename") if p.by == caller => {
+                let (_, path) = p.file.path.trim_start_matches('/').split_once('/')?;
+                text(format!("/{path}"))
+            }
+            _ => None,
+        }
+    })
+}
+
+/// A photo in any collection. `more` knows what only this collection says.
+pub(super) fn photo_answer(
+    href: String,
+    p: &Photo,
+    permissions: &str,
+    props: &PropFindType,
+    more: impl Fn(&str, &str) -> Option<Value>,
+) -> xml::Response {
     const ALL: [(&str, &str); 5] = [
         (DAV, "getlastmodified"),
         (DAV, "getcontentlength"),
@@ -787,7 +849,6 @@ fn photo_response(
         (DAV, "getetag"),
         (DAV, "getcontenttype"),
     ];
-    let href = view.photo(album, p);
     answer(href, props, &ALL, |ns, name| match (ns, name) {
         (DAV, "resourcetype") => Some(Value::Empty),
         // Without quotes, unlike below files/.
@@ -795,27 +856,14 @@ fn photo_response(
         (DAV, "getcontenttype") => text(&p.file.mime_type),
         (DAV, "getcontentlength") => text(p.file.size),
         (DAV, "getlastmodified") => text(super::http_date(p.file.modified_at.timestamp())),
-        (NC, "photos-album-file-origin") => text("user"),
         (NC, "file-name") => text(&p.file.name),
-        // Where the caller's own photo is in their files.
-        (NC, "photos-collection-file-original-filename")
-            if album.via != Via::Own && p.by == caller =>
-        {
-            let (_, path) = p.file.path.trim_start_matches('/').split_once('/')?;
-            text(format!("/{path}"))
-        }
-        (NC, "metadata-photos-size") => p
-            .size
-            .map(|(w, h)| Value::Xml(format!("<width>{w}</width><height>{h}</height>"))),
+        (NC, "metadata-photos-size") => p.size.map(|(w, h)| Value::Xml(photo_props::size(w, h))),
         (NC, "metadata-photos-original_date_time") => text(p.taken),
         (NC, "has-preview") => text(has_preview(&p.file.mime_type)),
-        (OC, "permissions") => text(match view {
-            View::Account(_) => "GDNVW",
-            View::Link(_) => "G",
-        }),
+        (OC, "permissions") => text(permissions),
         (OC, "fileid") => text(p.nc_id),
         (OC, "favorite") => text(u8::from(p.favorite)),
-        _ => None,
+        _ => more(ns, name),
     })
 }
 
@@ -836,7 +884,12 @@ mod tests {
             target(&s(&["sharedalbums", "Tour (Bob)"])),
             Target::Album(Place::Shared, "Tour (Bob)".into())
         );
-        assert_eq!(target(&s(&["places"])), Target::Places);
+        assert_eq!(target(&s(&["places"])), Target::Places(vec![]));
+        assert_eq!(
+            target(&s(&["places", "Ulm", "7-a.jpg"])),
+            Target::Places(s(&["Ulm", "7-a.jpg"]))
+        );
+        assert_eq!(target(&s(&["places", "Ulm", "a", "b"])), Target::Nowhere);
         assert_eq!(
             target(&s(&["albums", "Sommer"])),
             Target::Album(Place::Own, "Sommer".into())
@@ -845,7 +898,7 @@ mod tests {
             target(&s(&["albums", "Sommer", "7-a.jpg"])),
             Target::Item(Place::Own, "Sommer".into(), "7-a.jpg".into())
         );
-        for nowhere in [&["tags"][..], &["places", "x"], &["albums", "a", "b", "c"]] {
+        for nowhere in [&["tags"][..], &["albums", "a", "b", "c"]] {
             assert_eq!(target(&s(nowhere)), Target::Nowhere);
         }
     }

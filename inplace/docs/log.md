@@ -1,6 +1,10 @@
 # Update Log
 
 ## 2026-12-22
+* **Update**: PROPFIND and REPORT on the files tree answer `nc:metadata-photos-gps`, `-size`, `-original_date_time` and `-place` ([decision](decisions/nc-photo-albums.md)), pinned by `test_photo_places.py`.
+* **Decision** (draft): [HEIC and AVIF](decisions/heic-and-avif.md). A decoder in pure Rust under a fitting licence exists since October. It is not measured and not built in yet.
+* **Update**: `places/` lists photos by town ([decision](decisions/nc-photo-albums.md)), from a table of GeoNames built into the binary. Measured on the reference with the same table and pinned by `test_photo_places.py`.
+* **Update**: `PUT` into a [photo album](decisions/nc-photo-albums.md) stores the file in the folder `Photos` and adds it, measured on the reference and pinned by `test_photo_albums.py`. An own album now also tells where its photos are in Files.
 * **Update**: the importer brings the [activity stream](decisions/nc-activity.md) and [comments](decisions/nc-comments.md) with their read marks and the [online status](decisions/nc-user-status.md) (`src/inplace/import/`, layer schema step 108); imported app passwords with file access may share ([decision](decisions/nc-app-password-sharing.md)).
 * **Update**: `enoiko nextcloud shares` brings whom [photo albums](decisions/nc-photo-albums.md) are shared with and who added which photo (schema step 107).
 * **Update**: Enoiko's photo page has a tab "Albums" (`/api/photos/albums`): create, fill, rename, share and leave [photo albums](decisions/nc-photo-albums.md).

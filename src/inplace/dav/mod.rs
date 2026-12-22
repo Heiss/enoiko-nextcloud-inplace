@@ -15,12 +15,15 @@
 
 mod addressbooks;
 mod album_page;
+mod album_upload;
 pub(in crate::inplace) mod albums;
 mod calendars;
 mod collection;
 pub mod comments;
 pub(crate) mod delegate;
+mod photo_props;
 pub(in crate::inplace) mod photos;
+mod places;
 mod principal;
 pub mod systemtags;
 pub mod tag_props;

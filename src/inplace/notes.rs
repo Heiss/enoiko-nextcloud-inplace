@@ -35,6 +35,7 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use super::dav::delegate;
+use super::files;
 use crate::application::dtos::file_dto::FileDto;
 use crate::application::ports::favorites_ports::FavoritesUseCase;
 use crate::application::ports::file_ports::FileRetrievalUseCase;
@@ -579,7 +580,8 @@ impl Ctx {
             .ok_or_else(|| AppError::not_found("note not found"))
     }
 
-    /// Run a WebDAV request on the session's file tree.
+    /// Run a WebDAV request on the session's file tree through upstream's
+    /// Nextcloud handler.
     async fn dav(
         &self,
         method: &str,
@@ -587,29 +589,14 @@ impl Ctx {
         headers: &[(&str, String)],
         body: Body,
     ) -> Result<Response, AppError> {
-        super::nc_dav::call(&self.state, &self.session, method, subpath, headers, body).await
+        files::own_dav(&self.state, &self.session, method, subpath, headers, body).await
     }
 
     /// Create the notes folder and `category` below it where missing.
     async fn ensure_folders(&self, category: &[String]) -> Result<(), AppError> {
-        let mut path = String::new();
-        let notes_segs = self.settings.notes_path.split('/').map(str::to_owned);
-        for seg in notes_segs.chain(category.iter().cloned()) {
-            if !path.is_empty() {
-                path.push('/');
-            }
-            path.push_str(&seg);
-            let r = self.dav("MKCOL", &path, &[], Body::empty()).await;
-            match r {
-                Ok(r)
-                    if r.status().is_success() || r.status() == StatusCode::METHOD_NOT_ALLOWED => {}
-                Ok(r) => return Err(dav_error(r.status())),
-                // Already exists surfaces as 405 or a conflict, by path.
-                Err(e) if e.status_code == StatusCode::METHOD_NOT_ALLOWED => {}
-                Err(e) => return Err(e),
-            }
-        }
-        Ok(())
+        let notes = self.settings.notes_path.split('/');
+        let path: Vec<&str> = notes.chain(category.iter().map(String::as_str)).collect();
+        files::ensure_folders(&self.state, &self.session, &path).await
     }
 
     /// Whether `subpath` names an existing file.
@@ -663,7 +650,7 @@ impl Ctx {
             .dav("PUT", subpath, &headers, Body::from(content))
             .await?;
         if !r.status().is_success() {
-            return Err(dav_error(r.status()));
+            return Err(files::write_refused(r.status()));
         }
         Ok(())
     }
@@ -685,17 +672,6 @@ impl Ctx {
             title,
         })
     }
-}
-
-fn dav_error(status: StatusCode) -> AppError {
-    let kind = match status {
-        StatusCode::LOCKED => "Locked",
-        StatusCode::INSUFFICIENT_STORAGE => "QuotaExceeded",
-        StatusCode::PRECONDITION_FAILED => "PreconditionFailed",
-        StatusCode::NOT_FOUND => "NotFound",
-        _ => "NoteWriteFailed",
-    };
-    AppError::new(status, format!("note write failed ({status})"), kind)
 }
 
 /// `?exclude=content,etag` as a set.
@@ -855,7 +831,7 @@ async fn update(
                 )
                 .await?;
             if !r.status().is_success() {
-                return Err(dav_error(r.status()));
+                return Err(files::write_refused(r.status()));
             }
             sub = dest;
         }
@@ -880,7 +856,7 @@ async fn remove(
     let sub = ctx.subpath(&found.category, &found.file.name);
     let r = ctx.dav("DELETE", &sub, &[], Body::empty()).await?;
     if !r.status().is_success() {
-        return Err(dav_error(r.status()));
+        return Err(files::write_refused(r.status()));
     }
     Ok(json(StatusCode::OK, Value::Array(Vec::new())))
 }

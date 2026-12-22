@@ -139,7 +139,7 @@ impl Collaborator {
 /// A file as an album shows it.
 pub struct Photo {
     pub file: FileDto,
-    /// Who put it into the album.
+    /// Who put it into the album, or whose it is outside of albums.
     pub by: Uuid,
     pub nc_id: i64,
     pub favorite: bool,
@@ -152,6 +152,25 @@ pub struct Photo {
 impl Photo {
     pub fn segment(&self) -> String {
         format!("{}-{}", self.nc_id, self.file.name)
+    }
+}
+
+/// What the database knows about a photo.
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct Facts {
+    pub file_id: Uuid,
+    created_at: Option<chrono::DateTime<chrono::Utc>>,
+    width: Option<i32>,
+    height: Option<i32>,
+}
+
+impl Facts {
+    fn taken(&self, file: &FileDto) -> i64 {
+        self.created_at.unwrap_or(file.modified_at).timestamp()
+    }
+
+    fn size(&self) -> Option<(i32, i32)> {
+        self.width.zip(self.height)
     }
 }
 
@@ -543,6 +562,61 @@ impl<'a> Albums<'a> {
         self.photos_among(albums, None).await
     }
 
+    /// The numbers clients know files by, and the ones the caller likes.
+    async fn known(
+        &self,
+        files: impl Iterator<Item = &FileDto>,
+    ) -> (HashMap<Uuid, i64>, HashSet<String>) {
+        let unique: HashSet<&str> = files.map(|f| f.id.as_str()).collect();
+        let refs: Vec<&str> = unique.into_iter().collect();
+        let nc_ids = match self.state.nextcloud.as_ref() {
+            Some(nc) => nc
+                .file_ids
+                .get_or_create_file_ids(&refs)
+                .await
+                .unwrap_or_default(),
+            None => HashMap::new(),
+        };
+        let favorites = match self.state.favorites_service.as_ref() {
+            Some(f) => {
+                let items: Vec<(&str, &str)> = refs.iter().map(|id| (*id, "file")).collect();
+                f.batch_check_favorites(self.caller, &items)
+                    .await
+                    .unwrap_or_default()
+            }
+            None => HashSet::new(),
+        };
+        (nc_ids, favorites)
+    }
+
+    /// Photos the caller can read, outside any album, in the order given.
+    pub async fn own_photos(&self, facts: &[Facts]) -> Result<Vec<Photo>, AppError> {
+        let ids: Vec<String> = facts.iter().map(|f| f.file_id.to_string()).collect();
+        let service = &self.state.applications.file_retrieval_service;
+        let files = service
+            .get_files_by_ids_with_perms(&ids, self.caller)
+            .await?;
+        let files = crate::inplace::nc_etags::keep(self.state, files).await;
+        let (nc_ids, favorites) = self.known(files.iter()).await;
+        let mut files: HashMap<String, FileDto> =
+            files.into_iter().map(|f| (f.id.clone(), f)).collect();
+        Ok(facts
+            .iter()
+            .zip(&ids)
+            .filter_map(|(facts, id)| {
+                let file = files.remove(id)?;
+                Some(Photo {
+                    by: self.caller,
+                    nc_id: *nc_ids.get(&facts.file_id)?,
+                    favorite: favorites.contains(id),
+                    taken: facts.taken(&file),
+                    size: facts.size(),
+                    file,
+                })
+            })
+            .collect())
+    }
+
     /// [`Self::photos`], or only `file` where the albums have it.
     async fn photos_among(
         &self,
@@ -552,12 +626,10 @@ impl<'a> Albums<'a> {
         #[derive(sqlx::FromRow)]
         struct Entry {
             album_id: i64,
-            file_id: Uuid,
             added_by: Uuid,
             drive_id: Uuid,
-            created_at: Option<chrono::DateTime<chrono::Utc>>,
-            width: Option<i32>,
-            height: Option<i32>,
+            #[sqlx(flatten)]
+            facts: Facts,
         }
         let ids: Vec<i64> = albums.iter().map(|a| a.id).collect();
         let entries: Vec<Entry> = sqlx::query_as(
@@ -581,7 +653,7 @@ impl<'a> Albums<'a> {
             added
                 .entry(e.added_by)
                 .or_default()
-                .insert(e.file_id, e.drive_id);
+                .insert(e.facts.file_id, e.drive_id);
         }
         let mut files: HashMap<(Uuid, Uuid), FileDto> = HashMap::new();
         for (by, wanted) in &added {
@@ -593,34 +665,16 @@ impl<'a> Albums<'a> {
                     .filter_map(|f| Some(((*by, Uuid::parse_str(&f.id).ok()?), f))),
             );
         }
-        let unique: HashSet<&str> = files.values().map(|f| f.id.as_str()).collect();
-        let refs: Vec<&str> = unique.into_iter().collect();
-        let nc_ids = match self.state.nextcloud.as_ref() {
-            Some(nc) => nc
-                .file_ids
-                .get_or_create_file_ids(&refs)
-                .await
-                .unwrap_or_default(),
-            None => HashMap::new(),
-        };
-        let favorites = match self.state.favorites_service.as_ref() {
-            Some(f) => {
-                let items: Vec<(&str, &str)> = refs.iter().map(|id| (*id, "file")).collect();
-                f.batch_check_favorites(self.caller, &items)
-                    .await
-                    .unwrap_or_default()
-            }
-            None => HashSet::new(),
-        };
-        drop(refs);
+        let (nc_ids, favorites) = self.known(files.values()).await;
         let mut photos: HashMap<(Uuid, Uuid), Arc<Photo>> = HashMap::new();
         let mut out: HashMap<i64, Vec<Arc<Photo>>> = HashMap::new();
         for e in entries {
-            let key = (e.added_by, e.file_id);
+            let key = (e.added_by, e.facts.file_id);
             let photo = match photos.get(&key) {
                 Some(p) => p.clone(),
                 None => {
-                    let (Some(file), Some(nc_id)) = (files.remove(&key), nc_ids.get(&e.file_id))
+                    let (Some(file), Some(nc_id)) =
+                        (files.remove(&key), nc_ids.get(&e.facts.file_id))
                     else {
                         continue;
                     };
@@ -628,8 +682,8 @@ impl<'a> Albums<'a> {
                         by: e.added_by,
                         nc_id: *nc_id,
                         favorite: favorites.contains(&file.id),
-                        taken: e.created_at.unwrap_or(file.modified_at).timestamp(),
-                        size: e.width.zip(e.height),
+                        taken: e.facts.taken(&file),
+                        size: e.facts.size(),
                         file,
                     });
                     photos.insert(key, photo.clone());
