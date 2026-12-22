@@ -1,10 +1,11 @@
-//! Pins the seam in `infrastructure/services/blob_handler.rs`: chunk rows
-//! are inserted in hash order.
+//! Pins the seam in `infrastructure/services/blob_handler.rs`: every
+//! batched statement locks chunk rows in hash order.
 //!
 //! Caught by the importer suite: two copies of one file stored at the same
 //! time locked the same rows in opposite orders, and one of them failed with
 //! "Failed to register chunks: deadlock detected". Two clients uploading the
-//! same files hit it just as well.
+//! same files hit it just as well. Ordering the INSERTs alone was not enough:
+//! CI then caught one against the UPDATE that pins chunks already stored.
 
 use std::sync::Arc;
 
