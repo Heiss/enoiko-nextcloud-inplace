@@ -1,0 +1,762 @@
+//! Albums: which there are, who sees which, and what is in them.
+//!
+//! An album belongs to one account, which can let other accounts and groups
+//! in. Everyone let in sees every photo of the album and adds photos of
+//! their own; only the owner changes the album itself.
+//!
+//! A photo is shown on the authority of whoever added it. That account must
+//! still be able to read the file, and, for anyone else to see it, still be
+//! allowed to share it. Both are asked of upstream's authorization engine on
+//! every read, so a photo from a share that ended is gone from the album too.
+//! Decision: `inplace/docs/decisions/nc-photo-albums.md`.
+
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+
+use serde::Deserialize;
+use sqlx::PgPool;
+use uuid::Uuid;
+
+use crate::application::dtos::file_dto::FileDto;
+use crate::application::ports::authorization_ports::AuthorizationEngine;
+use crate::application::ports::favorites_ports::FavoritesUseCase;
+use crate::common::di::AppState;
+use crate::domain::services::authorization::{Permission, Resource, Subject};
+use crate::interfaces::errors::AppError;
+use crate::interfaces::middleware::auth::CurrentCaller;
+
+/// How the caller comes to an album.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Via {
+    Own,
+    /// Named as a collaborator.
+    User,
+    /// Member of a group that is one.
+    Group,
+}
+
+#[derive(Debug, Clone)]
+pub struct Album {
+    pub id: i64,
+    /// What the owner calls it.
+    pub name: String,
+    pub location: String,
+    pub owner: Person,
+    pub via: Via,
+}
+
+impl Album {
+    /// The caller's name for it: `Tour`, or `Tour (Alice)` for an album of
+    /// Alice's.
+    pub fn title(&self) -> String {
+        match self.via {
+            Via::Own => self.name.clone(),
+            _ => format!("{} ({})", self.name, self.owner.uid),
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct Person {
+    pub id: Uuid,
+    pub uid: String,
+    pub label: String,
+}
+
+/// Nextcloud's numbers for the kinds of collaborator.
+pub const USER: i64 = 0;
+pub const GROUP: i64 = 1;
+pub const LINK: i64 = 3;
+
+/// One entry of `nc:collaborators`, as clients write it.
+#[derive(Debug, Deserialize)]
+pub struct Wanted {
+    pub id: String,
+    #[serde(rename = "type")]
+    pub kind: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+enum Who {
+    User(Uuid),
+    Group(Uuid),
+    Link(String),
+}
+
+#[derive(Debug, Clone)]
+pub struct Collaborator {
+    who: Who,
+    pub id: String,
+    pub label: String,
+}
+
+impl Collaborator {
+    pub fn kind(&self) -> i64 {
+        match self.who {
+            Who::User(_) => USER,
+            Who::Group(_) => GROUP,
+            Who::Link(_) => LINK,
+        }
+    }
+}
+
+/// A file as an album shows it.
+pub struct Photo {
+    pub file: FileDto,
+    /// Who put it into the album.
+    pub by: Uuid,
+    pub nc_id: i64,
+    pub favorite: bool,
+    /// Capture time, else the modification time, as Nextcloud's
+    /// `original_date_time`.
+    pub taken: i64,
+    pub size: Option<(i32, i32)>,
+}
+
+impl Photo {
+    pub fn segment(&self) -> String {
+        format!("{}-{}", self.nc_id, self.file.name)
+    }
+}
+
+/// The albums as `caller` sees them. [`Self::list`], [`Self::shared`] and
+/// the two `find`s are the only ways to an [`Album`], and each starts from
+/// the caller.
+pub struct Albums<'a> {
+    pub state: &'a Arc<AppState>,
+    pub pool: &'a PgPool,
+    pub caller: Uuid,
+}
+
+fn db_error(e: sqlx::Error) -> AppError {
+    AppError::internal_error(format!("photo albums: {e}"))
+}
+
+fn photo_not_found() -> AppError {
+    AppError::not_found("photo not found")
+}
+
+type Row = (i64, String, String, Uuid, String, bool);
+
+impl Albums<'_> {
+    async fn person(&self, id: Uuid, username: &str) -> Person {
+        let uid = crate::inplace::nc_uid::resolve(Some(self.pool), id, &Arc::from(username)).await;
+        let label = crate::inplace::nc_profile::display_name(Some(self.pool), id, &uid).await;
+        Person {
+            id,
+            uid: uid.to_string(),
+            label: label.to_string(),
+        }
+    }
+
+    async fn albums(&self, rows: Vec<Row>, own: bool) -> Vec<Album> {
+        let mut out = Vec::with_capacity(rows.len());
+        for (id, name, location, owner, username, direct) in rows {
+            out.push(Album {
+                id,
+                name,
+                location,
+                owner: self.person(owner, &username).await,
+                via: match (own, direct) {
+                    (true, _) => Via::Own,
+                    (false, true) => Via::User,
+                    (false, false) => Via::Group,
+                },
+            });
+        }
+        out
+    }
+
+    /// The caller's own albums.
+    pub async fn list(&self) -> Result<Vec<Album>, AppError> {
+        let rows = sqlx::query_as(
+            "SELECT a.id, a.name, a.location, a.user_id, u.username, TRUE
+               FROM inplace.nc_albums a JOIN auth.users u ON u.id = a.user_id
+              WHERE a.user_id = $1 ORDER BY a.id",
+        )
+        .bind(self.caller)
+        .fetch_all(self.pool)
+        .await
+        .map_err(db_error)?;
+        Ok(self.albums(rows, true).await)
+    }
+
+    /// The albums the caller was let into, by name or as a group's member.
+    pub async fn shared(&self) -> Result<Vec<Album>, AppError> {
+        let groups: Vec<Uuid> = match self.state.subject_group_service.as_ref() {
+            Some(s) => s.groups_for_user(self.caller).await?.into_iter().collect(),
+            None => Vec::new(),
+        };
+        let rows = sqlx::query_as(
+            "SELECT a.id, a.name, a.location, a.user_id, u.username,
+                    bool_or(c.user_id IS NOT NULL)
+               FROM inplace.nc_album_collaborators c
+               JOIN inplace.nc_albums a ON a.id = c.album_id
+               JOIN auth.users u ON u.id = a.user_id
+              WHERE c.user_id = $1 OR c.group_id = ANY($2)
+              GROUP BY a.id, u.username ORDER BY a.id",
+        )
+        .bind(self.caller)
+        .bind(&groups)
+        .fetch_all(self.pool)
+        .await
+        .map_err(db_error)?;
+        Ok(self.albums(rows, false).await)
+    }
+
+    pub async fn find(&self, name: &str) -> Result<Option<Album>, AppError> {
+        let rows = sqlx::query_as(
+            "SELECT a.id, a.name, a.location, a.user_id, u.username, TRUE
+               FROM inplace.nc_albums a JOIN auth.users u ON u.id = a.user_id
+              WHERE a.user_id = $1 AND a.name = $2",
+        )
+        .bind(self.caller)
+        .bind(name)
+        .fetch_all(self.pool)
+        .await
+        .map_err(db_error)?;
+        Ok(self.albums(rows, true).await.pop())
+    }
+
+    /// By the caller's name for it, `Tour (Alice)`.
+    pub async fn find_shared(&self, title: &str) -> Result<Option<Album>, AppError> {
+        let shared = self.shared().await?;
+        Ok(shared.into_iter().find(|a| a.title() == title))
+    }
+
+    /// Whether the album was created; `false` when the name is taken.
+    pub async fn create(&self, caller: &CurrentCaller, name: &str) -> Result<bool, AppError> {
+        // An album belongs to an account, and an external is none.
+        if !caller.kind.is_internal() {
+            tracing::info!(
+                target: "audit",
+                event = "photo_album.denied",
+                reason = "external_caller",
+                caller_id = %caller.id,
+                "👮🏻‍♂️ photo album creation refused",
+            );
+            return Err(AppError::forbidden("not allowed to create albums"));
+        }
+        sqlx::query(
+            "INSERT INTO inplace.nc_albums (user_id, name) VALUES ($1, $2)
+             ON CONFLICT DO NOTHING",
+        )
+        .bind(self.caller)
+        .bind(name)
+        .execute(self.pool)
+        .await
+        .map(|r| r.rows_affected() == 1)
+        .map_err(db_error)
+    }
+
+    /// Rename. An album that has the new name is replaced, as a DAV `MOVE`
+    /// does. Answers whether there was one.
+    pub async fn rename(&self, album: &Album, name: &str) -> Result<bool, AppError> {
+        let mut tx = self.pool.begin().await.map_err(db_error)?;
+        let replaced = sqlx::query(
+            "DELETE FROM inplace.nc_albums WHERE user_id = $1 AND name = $2 AND id <> $3",
+        )
+        .bind(self.caller)
+        .bind(name)
+        .bind(album.id)
+        .execute(&mut *tx)
+        .await
+        .map_err(db_error)?
+        .rows_affected()
+            > 0;
+        sqlx::query("UPDATE inplace.nc_albums SET name = $3 WHERE user_id = $1 AND id = $2")
+            .bind(self.caller)
+            .bind(album.id)
+            .bind(name)
+            .execute(&mut *tx)
+            .await
+            .map_err(db_error)?;
+        tx.commit().await.map_err(db_error)?;
+        Ok(replaced)
+    }
+
+    pub async fn set_location(&self, album: &Album, location: &str) -> Result<(), AppError> {
+        sqlx::query("UPDATE inplace.nc_albums SET location = $3 WHERE user_id = $1 AND id = $2")
+            .bind(self.caller)
+            .bind(album.id)
+            .bind(location)
+            .execute(self.pool)
+            .await
+            .map_err(db_error)?;
+        Ok(())
+    }
+
+    pub async fn delete(&self, album: &Album) -> Result<(), AppError> {
+        sqlx::query("DELETE FROM inplace.nc_albums WHERE user_id = $1 AND id = $2")
+            .bind(self.caller)
+            .bind(album.id)
+            .execute(self.pool)
+            .await
+            .map_err(db_error)?;
+        Ok(())
+    }
+
+    /// Whether the file was added; `false` when the album has it already.
+    ///
+    /// Only a file the caller may share: everyone in the album will see it.
+    /// Nextcloud asks for the file's owner, also where nobody else is in the
+    /// album.
+    pub async fn add(&self, album: &Album, file: Uuid) -> Result<bool, AppError> {
+        let caller = Subject::User(self.caller);
+        let authz = &self.state.authorization;
+        authz
+            .require(caller, Permission::Read, Resource::File(file))
+            .await?;
+        if !authz
+            .check(caller, Permission::Share, Resource::File(file))
+            .await?
+        {
+            tracing::info!(
+                target: "audit",
+                event = "photo_album.denied",
+                reason = "file_not_shareable",
+                caller_id = %self.caller,
+                album_id = album.id,
+                resource_id = %file,
+                "👮🏻‍♂️ photo not put into an album: the caller may not share it",
+            );
+            return Err(AppError::forbidden("only your own files can be added"));
+        }
+        sqlx::query(
+            "INSERT INTO inplace.nc_album_files (album_id, file_id, added_by)
+             VALUES ($1, $2, $3) ON CONFLICT DO NOTHING",
+        )
+        .bind(album.id)
+        .bind(file)
+        .bind(self.caller)
+        .execute(self.pool)
+        .await
+        .map(|r| r.rows_affected() == 1)
+        .map_err(db_error)
+    }
+
+    pub async fn remove(&self, album: &Album, photo: &Photo) -> Result<(), AppError> {
+        sqlx::query(
+            "DELETE FROM inplace.nc_album_files WHERE album_id = $1 AND file_id = $2::uuid",
+        )
+        .bind(album.id)
+        .bind(&photo.file.id)
+        .execute(self.pool)
+        .await
+        .map_err(db_error)?;
+        Ok(())
+    }
+
+    /// The files among `files` that may be shown on `by`'s authority.
+    async fn shown_by(
+        &self,
+        by: Uuid,
+        files: &HashMap<Uuid, Uuid>,
+    ) -> Result<Vec<FileDto>, AppError> {
+        let ids: Vec<String> = files.keys().map(Uuid::to_string).collect();
+        let mut readable = self
+            .state
+            .applications
+            .file_retrieval_service
+            .get_files_by_ids_with_perms(&ids, by)
+            .await?;
+        if by == self.caller {
+            return Ok(readable);
+        }
+        // Whoever may share a drive may share every file on it, so a whole
+        // album is usually one question.
+        let authz = &self.state.authorization;
+        let by = Subject::User(by);
+        let mut drives: HashMap<Uuid, bool> = HashMap::new();
+        let mut kept = Vec::with_capacity(readable.len());
+        for file in readable.drain(..) {
+            let Ok(id) = Uuid::parse_str(&file.id) else {
+                continue;
+            };
+            let Some(drive) = files.get(&id).copied() else {
+                continue;
+            };
+            let whole = match drives.get(&drive) {
+                Some(known) => *known,
+                None => {
+                    let known = authz
+                        .check(by, Permission::Share, Resource::Drive(drive))
+                        .await?;
+                    drives.insert(drive, known);
+                    known
+                }
+            };
+            if whole
+                || authz
+                    .check(by, Permission::Share, Resource::File(id))
+                    .await?
+            {
+                kept.push(file);
+            }
+        }
+        Ok(kept)
+    }
+
+    /// The photos of each album, in the order they were added.
+    pub async fn photos(
+        &self,
+        albums: &[Album],
+    ) -> Result<HashMap<i64, Vec<Arc<Photo>>>, AppError> {
+        #[derive(sqlx::FromRow)]
+        struct Entry {
+            album_id: i64,
+            file_id: Uuid,
+            added_by: Uuid,
+            drive_id: Uuid,
+            created_at: Option<chrono::DateTime<chrono::Utc>>,
+            width: Option<i32>,
+            height: Option<i32>,
+        }
+        let ids: Vec<i64> = albums.iter().map(|a| a.id).collect();
+        let entries: Vec<Entry> = sqlx::query_as(
+            "SELECT e.album_id, e.file_id, COALESCE(e.added_by, a.user_id) AS added_by,
+                    f.drive_id, m.created_at, m.width, m.height
+               FROM inplace.nc_album_files e
+               JOIN inplace.nc_albums a ON a.id = e.album_id
+               JOIN storage.files f ON f.id = e.file_id
+               LEFT JOIN storage.content_metadata m ON m.source_hash = f.blob_hash
+              WHERE e.album_id = ANY($1)
+              ORDER BY e.added_at, e.file_id",
+        )
+        .bind(&ids)
+        .fetch_all(self.pool)
+        .await
+        .map_err(db_error)?;
+        // Contributor → file → drive.
+        let mut added: HashMap<Uuid, HashMap<Uuid, Uuid>> = HashMap::new();
+        for e in &entries {
+            added
+                .entry(e.added_by)
+                .or_default()
+                .insert(e.file_id, e.drive_id);
+        }
+        let mut files: HashMap<(Uuid, Uuid), FileDto> = HashMap::new();
+        for (by, wanted) in &added {
+            let shown = self.shown_by(*by, wanted).await?;
+            let shown = crate::inplace::nc_etags::keep(self.state, shown).await;
+            files.extend(
+                shown
+                    .into_iter()
+                    .filter_map(|f| Some(((*by, Uuid::parse_str(&f.id).ok()?), f))),
+            );
+        }
+        let unique: HashSet<&str> = files.values().map(|f| f.id.as_str()).collect();
+        let refs: Vec<&str> = unique.into_iter().collect();
+        let nc_ids = match self.state.nextcloud.as_ref() {
+            Some(nc) => nc
+                .file_ids
+                .get_or_create_file_ids(&refs)
+                .await
+                .unwrap_or_default(),
+            None => HashMap::new(),
+        };
+        let favorites = match self.state.favorites_service.as_ref() {
+            Some(f) => {
+                let items: Vec<(&str, &str)> = refs.iter().map(|id| (*id, "file")).collect();
+                f.batch_check_favorites(self.caller, &items)
+                    .await
+                    .unwrap_or_default()
+            }
+            None => HashSet::new(),
+        };
+        drop(refs);
+        let mut photos: HashMap<(Uuid, Uuid), Arc<Photo>> = HashMap::new();
+        let mut out: HashMap<i64, Vec<Arc<Photo>>> = HashMap::new();
+        for e in entries {
+            let key = (e.added_by, e.file_id);
+            let photo = match photos.get(&key) {
+                Some(p) => p.clone(),
+                None => {
+                    let (Some(file), Some(nc_id)) = (files.remove(&key), nc_ids.get(&e.file_id))
+                    else {
+                        continue;
+                    };
+                    let photo = Arc::new(Photo {
+                        by: e.added_by,
+                        nc_id: *nc_id,
+                        favorite: favorites.contains(&file.id),
+                        taken: e.created_at.unwrap_or(file.modified_at).timestamp(),
+                        size: e.width.zip(e.height),
+                        file,
+                    });
+                    photos.insert(key, photo.clone());
+                    photo
+                }
+            };
+            out.entry(e.album_id).or_default().push(photo);
+        }
+        Ok(out)
+    }
+
+    pub async fn photos_of(&self, album: &Album) -> Result<Vec<Arc<Photo>>, AppError> {
+        let mut all = self.photos(std::slice::from_ref(album)).await?;
+        Ok(all.remove(&album.id).unwrap_or_default())
+    }
+
+    pub async fn photo(&self, album: &Album, segment: &str) -> Result<Arc<Photo>, AppError> {
+        // The number is the identity. The name may have changed since the
+        // client listed the album.
+        let id: i64 = segment
+            .split_once('-')
+            .and_then(|(id, _)| id.parse().ok())
+            .ok_or_else(photo_not_found)?;
+        self.photos_of(album)
+            .await?
+            .into_iter()
+            .find(|p| p.nc_id == id)
+            .ok_or_else(photo_not_found)
+    }
+
+    pub async fn set_favorite(&self, photo: &Photo, on: bool) -> Result<(), AppError> {
+        if photo.by != self.caller {
+            return Err(AppError::forbidden(
+                "only the owner can favorite its photos",
+            ));
+        }
+        let Some(favorites) = self.state.favorites_service.as_ref() else {
+            return Ok(());
+        };
+        let id = &photo.file.id;
+        if on {
+            favorites.add_to_favorites(self.caller, id, "file").await?;
+        } else {
+            favorites
+                .remove_from_favorites(self.caller, id, "file")
+                .await?;
+        }
+        Ok(())
+    }
+
+    /// Who added `file` to an album the caller sees, if it shows there.
+    pub async fn contributor(&self, file: Uuid) -> Result<Option<Uuid>, AppError> {
+        let having: HashSet<i64> =
+            sqlx::query_scalar("SELECT album_id FROM inplace.nc_album_files WHERE file_id = $1")
+                .bind(file)
+                .fetch_all(self.pool)
+                .await
+                .map_err(db_error)?
+                .into_iter()
+                .collect();
+        if having.is_empty() {
+            return Ok(None);
+        }
+        let mut albums = self.list().await?;
+        albums.extend(self.shared().await?);
+        albums.retain(|a| having.contains(&a.id));
+        let id = file.to_string();
+        Ok(self
+            .photos(&albums)
+            .await?
+            .into_values()
+            .flatten()
+            .find(|p| p.file.id == id)
+            .map(|p| p.by))
+    }
+
+    /// Whom the album is shared with. Empty for anyone but the owner.
+    pub async fn collaborators(
+        &self,
+        albums: &[Album],
+    ) -> Result<HashMap<i64, Vec<Collaborator>>, AppError> {
+        #[derive(sqlx::FromRow)]
+        struct Entry {
+            album_id: i64,
+            user_id: Option<Uuid>,
+            username: Option<String>,
+            group_id: Option<Uuid>,
+            group_name: Option<String>,
+            link_token: Option<String>,
+        }
+        let ids: Vec<i64> = albums
+            .iter()
+            .filter(|a| a.via == Via::Own)
+            .map(|a| a.id)
+            .collect();
+        let entries: Vec<Entry> = sqlx::query_as(
+            "SELECT c.album_id, c.user_id, u.username, c.group_id, g.name::text AS group_name,
+                    c.link_token
+               FROM inplace.nc_album_collaborators c
+               LEFT JOIN auth.users u ON u.id = c.user_id
+               LEFT JOIN auth.subject_groups g ON g.id = c.group_id
+              WHERE c.album_id = ANY($1) ORDER BY c.id",
+        )
+        .bind(&ids)
+        .fetch_all(self.pool)
+        .await
+        .map_err(db_error)?;
+        let mut out: HashMap<i64, Vec<Collaborator>> = HashMap::new();
+        for e in entries {
+            let one = match (e.user_id, e.group_id, e.link_token) {
+                (Some(id), ..) => {
+                    let person = self.person(id, &e.username.unwrap_or_default()).await;
+                    Collaborator {
+                        who: Who::User(id),
+                        id: person.uid,
+                        label: person.label,
+                    }
+                }
+                (_, Some(id), _) => {
+                    let name = e.group_name.unwrap_or_default();
+                    Collaborator {
+                        who: Who::Group(id),
+                        id: name.clone(),
+                        label: name,
+                    }
+                }
+                (.., Some(token)) => Collaborator {
+                    who: Who::Link(token.clone()),
+                    id: token,
+                    label: "Public link".into(),
+                },
+                _ => continue,
+            };
+            out.entry(e.album_id).or_default().push(one);
+        }
+        Ok(out)
+    }
+
+    async fn resolve(&self, wanted: &Wanted) -> Result<Who, AppError> {
+        let unknown = || AppError::bad_request("unknown collaborator");
+        match wanted.kind {
+            USER => {
+                let users = self.state.auth_service.as_ref().ok_or_else(unknown)?;
+                // Upstream's lookup decides whom the caller may know about,
+                // and writes the audit line.
+                let user = users
+                    .auth_application_service
+                    .get_user_profile_by_username_with_perms(
+                        self.caller,
+                        &wanted.id.to_ascii_lowercase(),
+                        self.state.core.config.features.expose_system_users,
+                        self.pool,
+                    )
+                    .await
+                    .map_err(|_| unknown())?;
+                // An external has no photos view.
+                if user.is_external {
+                    return Err(unknown());
+                }
+                Uuid::parse_str(&user.id)
+                    .map(Who::User)
+                    .map_err(|_| unknown())
+            }
+            GROUP => sqlx::query_scalar(
+                "SELECT id FROM auth.subject_groups WHERE name = $1::citext AND NOT is_virtual",
+            )
+            .bind(&wanted.id)
+            .fetch_optional(self.pool)
+            .await
+            .map_err(db_error)?
+            .map(Who::Group)
+            .ok_or_else(unknown),
+            LINK => Err(AppError::bad_request("albums have no public links yet")),
+            _ => Err(AppError::bad_request("unknown type of collaborator")),
+        }
+    }
+
+    /// Share the caller's album with exactly these. An account that is no
+    /// longer named takes its photos along; what a group's members added
+    /// stays. Both as in Nextcloud.
+    pub async fn set_collaborators(
+        &self,
+        album: &Album,
+        wanted: &[Wanted],
+    ) -> Result<(), AppError> {
+        if album.via != Via::Own {
+            return Err(AppError::forbidden("only the owner shares an album"));
+        }
+        let mut all = self.collaborators(std::slice::from_ref(album)).await?;
+        let current = all.remove(&album.id).unwrap_or_default();
+        let mut keep: HashSet<Who> = HashSet::new();
+        for w in wanted {
+            // Who is in stays in, visible to the caller today or not.
+            let known = current
+                .iter()
+                .find(|c| c.kind() == w.kind && c.id.eq_ignore_ascii_case(&w.id));
+            keep.insert(match known {
+                Some(c) => c.who.clone(),
+                None => self.resolve(w).await?,
+            });
+        }
+        let mut tx = self.pool.begin().await.map_err(db_error)?;
+        for gone in current.iter().filter(|c| !keep.contains(&c.who)) {
+            let (user, group, link) = match &gone.who {
+                Who::User(id) => (Some(*id), None, None),
+                Who::Group(id) => (None, Some(*id), None),
+                Who::Link(token) => (None, None, Some(token.as_str())),
+            };
+            sqlx::query(
+                "DELETE FROM inplace.nc_album_collaborators
+                  WHERE album_id = $1 AND (user_id = $2 OR group_id = $3 OR link_token = $4)",
+            )
+            .bind(album.id)
+            .bind(user)
+            .bind(group)
+            .bind(link)
+            .execute(&mut *tx)
+            .await
+            .map_err(db_error)?;
+            if let Some(user) = user {
+                take_photos_along(&mut tx, album, user).await?;
+            }
+        }
+        for who in keep {
+            let (user, group) = match who {
+                Who::User(id) => (Some(id), None),
+                Who::Group(id) => (None, Some(id)),
+                Who::Link(_) => continue,
+            };
+            sqlx::query(
+                "INSERT INTO inplace.nc_album_collaborators (album_id, user_id, group_id)
+                 VALUES ($1, $2, $3) ON CONFLICT DO NOTHING",
+            )
+            .bind(album.id)
+            .bind(user)
+            .bind(group)
+            .execute(&mut *tx)
+            .await
+            .map_err(db_error)?;
+        }
+        tx.commit().await.map_err(db_error)
+    }
+
+    /// Leave an album of someone else's, with the photos one added. A member
+    /// of a group stays in, as in Nextcloud: the share is the group's.
+    pub async fn leave(&self, album: &Album) -> Result<(), AppError> {
+        let mut tx = self.pool.begin().await.map_err(db_error)?;
+        sqlx::query(
+            "DELETE FROM inplace.nc_album_collaborators WHERE album_id = $1 AND user_id = $2",
+        )
+        .bind(album.id)
+        .bind(self.caller)
+        .execute(&mut *tx)
+        .await
+        .map_err(db_error)?;
+        take_photos_along(&mut tx, album, self.caller).await?;
+        tx.commit().await.map_err(db_error)
+    }
+}
+
+/// Remove what `user`, who leaves the album, had added to it. The owner's
+/// own photos stay, whoever the owner shared the album with.
+async fn take_photos_along(
+    tx: &mut sqlx::PgConnection,
+    album: &Album,
+    user: Uuid,
+) -> Result<(), AppError> {
+    if user == album.owner.id {
+        return Ok(());
+    }
+    sqlx::query("DELETE FROM inplace.nc_album_files WHERE album_id = $1 AND added_by = $2")
+        .bind(album.id)
+        .bind(user)
+        .execute(tx)
+        .await
+        .map_err(db_error)?;
+    Ok(())
+}

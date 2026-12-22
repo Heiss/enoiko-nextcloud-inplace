@@ -24,6 +24,26 @@ What an album shows is decided on every read. Its files go through
 upstream's authorization engine for the caller, so a photo from a share
 that has ended is gone from the album.
 
+An album can be shared with accounts and groups (`nc:collaborators`,
+`inplace.nc_album_collaborators`, step 202). They find it under
+`sharedalbums/<name> (<owner's uid>)/`, see every photo in it, and add and
+remove photos; name, location and collaborators stay the owner's.
+
+* **A photo is shown on the authority of whoever added it**
+  (`nc_album_files.added_by`, NULL for the owner). That account must be
+  able to read the file, and to share it for anyone else to see it. The
+  authorization engine is asked on each read, so losing the file or the
+  right to it closes the photo for everyone in the album.
+* Only a file one may share goes into an album. Nextcloud's rule is
+  narrower and gives the same 403: the file must be one's own.
+* A collaborator who leaves or is removed takes the photos they added
+  along. Photos added by members of a group stay when the group is
+  removed, and a member who leaves only takes their photos back: the share
+  is the group's.
+* The album opens a photo and its preview at
+  `/apps/photos/api/v1/preview/<fileid>`; the file itself and
+  `core/preview` stay closed. A favourite is set by whoever added it.
+
 A photo's content comes from the files handler, with ranges and
 conditional requests.
 
@@ -40,14 +60,13 @@ against the 35.0.4 reference and against Enoiko.
 * An unknown property in a `PROPPATCH` is refused (403) and not confirmed
   and dropped.
 * External accounts cannot create albums.
-* A photo from an incoming share can be put into one's own album. Nextcloud
-  answers 403 there ("only files from … can be added") and shows other
-  people's photos in shared albums only.
+* An unknown collaborator is a 400 and changes nothing. The reference
+  answers 500, and changes nothing either.
 
 # Not yet
 
-* **Shared albums** (`nc:collaborators`, `sharedalbums/`). A list of
-  collaborators that is not empty is refused.
+* **Public links to an album** (collaborator type 3). The table has the
+  column for the token; asking for a new link is refused with 400.
 * **Places**. The collection is empty. Nextcloud derives place names from
   a GeoNames file it downloads.
 * **`PUT` into an album.** Nextcloud stores the file in the account's
