@@ -14,6 +14,7 @@ from __future__ import annotations
 import re
 import time
 import uuid
+from urllib.parse import quote
 
 import pytest
 import requests
@@ -112,6 +113,40 @@ def test_stream_of_own_file_changes(target, uid):
     assert restored["subject"] == f"You restored {d}"
     assert restored["icon"].endswith("/core/img/actions/history.svg")
     s.request("DELETE", f"{files}/{d}")
+
+
+def test_move_under_a_new_name(target):
+    """A move that also renames is one entry that names the item, not the
+    folder it went to, and links are URL-encoded. Regression it would catch:
+    the entry read "You moved a.txt to <folder>", losing the new name."""
+    base = target["base_url"]
+    s = _session(target, "Alice")
+    files = f"{base}/remote.php/dav/files/Alice"
+    tag = uuid.uuid4().hex[:8]
+    a, d = f"act-{tag}-a.txt", f"act {tag} é"
+    since = _newest(s, base)
+    # The change in between keeps Nextcloud from folding the two created.
+    assert s.put(f"{files}/{a}", data=b"one").status_code == 201
+    assert s.put(f"{files}/{a}", data=b"two").status_code == 204
+    assert s.request("MKCOL", f"{files}/{quote(d)}").status_code == 201
+    to = f"{files}/{quote(d)}/b.txt"
+    assert s.request("MOVE", f"{files}/{a}", headers={"Destination": to}).status_code == 201
+    try:
+        # An entry of the test before may still arrive: only count ours.
+        ours = []
+        for _ in range(40):
+            r = _stream(s, base, since=since, sort="asc", limit=50)
+            got = r.json()["ocs"]["data"] if r.status_code == 200 else []
+            ours = [e for e in got if tag in e["subject"]]
+            if len(ours) >= 4:
+                break
+            time.sleep(0.5)
+        moved, _, _, created = ours
+        assert moved["subject"] == f"You moved {a} to {d}/b.txt"
+        assert moved["subject_rich"][1]["newfile"]["id"] == str(created["object_id"])
+        assert moved["link"].endswith(f"/apps/files/?dir=/{quote(d)}")
+    finally:
+        s.request("DELETE", f"{files}/{quote(d)}")
 
 
 def test_paging_headers_and_end(target):

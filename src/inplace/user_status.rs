@@ -219,6 +219,14 @@ impl Row {
         })
     }
 
+    /// The message and its icon, those of a predefined one too.
+    fn spelled_out(&self) -> (Option<String>, Option<String>) {
+        match self.message_id.as_deref().and_then(find_predefined) {
+            Some(p) => (Some(p.message.to_string()), Some(p.icon.to_string())),
+            None => (self.message.clone(), self.icon.clone()),
+        }
+    }
+
     /// What others see: a predefined message spelled out, invisible and
     /// a stale automatic status as offline.
     fn public(&self, uid: &str, now: i64) -> Value {
@@ -229,10 +237,7 @@ impl Row {
         } else {
             self.status.as_str()
         };
-        let (message, icon) = match self.message_id.as_deref().and_then(find_predefined) {
-            Some(p) => (Some(p.message.to_string()), Some(p.icon.to_string())),
-            None => (self.message.clone(), self.icon.clone()),
-        };
+        let (message, icon) = self.spelled_out();
         json!({
             "userId": uid,
             "message": message,
@@ -349,7 +354,12 @@ async fn own(State(state): State<Arc<AppState>>, user: AuthUser, uri: Uri) -> Re
         return failed(&uri, &"no database");
     };
     match load(pool, user.id).await {
-        Ok(Some(r)) => ocs(&uri, StatusCode::OK, "", r.own(&uid_of(pool, &user).await)),
+        // Measured: reading spells a predefined message out, the answers to
+        // changes do not.
+        Ok(Some(mut r)) => {
+            (r.message, r.icon) = r.spelled_out();
+            ocs(&uri, StatusCode::OK, "", r.own(&uid_of(pool, &user).await))
+        }
         Ok(None) => ocs_error(
             &uri,
             StatusCode::NOT_FOUND,
