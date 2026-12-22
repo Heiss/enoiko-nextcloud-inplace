@@ -61,7 +61,7 @@ server of its own.
   with the reference's error bodies.
 * **Clients** are managed by admins over `/api/admin/nextcloud/oauth2-clients`
   (list, create with the secret shown once, delete, which also revokes the
-  app passwords of its grants). An admin page in the SPA follows.
+  app passwords of its grants). The admin card sits in the SPA admin, OIDC tab (`OAuth2ClientsCard.svelte`).
 * **Taking over from Nextcloud.** Nextcloud keeps the client secret as
   `HMAC-SHA512(secret)` keyed with `sha512(instance secret . "a")`, and a
   grant's code or refresh token as `sha512(code)`. Both are stored as they
@@ -90,4 +90,4 @@ server of its own.
 
 1. Tables, both endpoints, the Bearer seam, the admin API and the consent
    page. Pinned on both targets by `test_oauth2.py`. Done.
-2. Admin page in the SPA; the importer's part (clients and grants).
+2. The importer's part (clients and grants).
