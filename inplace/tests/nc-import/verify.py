@@ -372,8 +372,15 @@ def scenario(server: Server, want: dict):
          "instance id mismatch")
 
     print("Alice alone, everyone else stays on Nextcloud")
+    # The activity stream would call every imported file one Alice created.
+    sql("CREATE SCHEMA probe; CREATE TABLE probe.seen (quiet text);"
+        " CREATE FUNCTION probe.note() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN"
+        " INSERT INTO probe.seen VALUES (current_setting('inplace.no_activity', true)); RETURN NULL; END $$;"
+        " CREATE TRIGGER probe AFTER INSERT OR UPDATE ON storage.files FOR EACH ROW EXECUTE FUNCTION probe.note()")
     code, _ = imports("--user", "Alice")
     same(code, 0, "import of Alice")
+    same(sql("SELECT DISTINCT quiet FROM probe.seen"), "on", "the import leaves no activities")
+    sql("DROP SCHEMA probe CASCADE")
     compare(base, "Alice", users["Alice"])
     same(sql("SELECT COUNT(*) FROM auth.users WHERE username IN ('bob','carol.smith','dave','frank')"),
          "0", "nobody else was imported")
