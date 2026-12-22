@@ -58,6 +58,8 @@ impl Target {
     /// migrations: the importer works on an empty database.
     pub async fn open() -> Result<Self, String> {
         let config = AppConfig::from_env();
+        // The server must be able to read the secrets stored here.
+        crate::inplace::totp::set_key_material(&config.auth.jwt_secret);
         let pools = create_database_pools(&config)
             .await
             .map_err(|e| format!("Enoiko database: {e}"))?;
