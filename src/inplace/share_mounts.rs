@@ -26,7 +26,7 @@
 //!   so a change inside a share reaches the recipient's root.
 //!
 //! Not yet (the decision's later steps): transfers across a mount boundary
-//! (refused with 403), chunked uploads into a mount, group shares.
+//! (refused with 403), chunked uploads into a mount.
 
 use std::sync::Arc;
 
@@ -170,29 +170,51 @@ pub async fn mounts(state: &Arc<AppState>, session: &NcSession) -> Result<Vec<Mo
 }
 
 async fn load(pool: &PgPool, recipient: Uuid) -> Result<Vec<Row>, AppError> {
+    // Grants to the recipient and to every group they belong to, nested
+    // groups included. A resource reached more than once is one mount with
+    // the strongest role (the enum sorts strongest first), as Nextcloud
+    // merges a user share and a group share of the same node.
+    //
     // `t.target IS NULL` with a row = hidden by the recipient (`''` here);
-    // no row = not placed yet (NULL here).
+    // no row = not placed yet (NULL here). The importer writes one row per
+    // member of a group share, so the key never names the group.
     sqlx::query_as::<_, Row>(
-        "SELECT CASE WHEN t.recipient_id IS NULL THEN NULL ELSE COALESCE(t.target, '') END AS target,
-                g.resource_type::text AS resource_type, g.resource_id,
+        "WITH RECURSIVE groups(group_id) AS (
+             SELECT sgm.group_id FROM auth.subject_group_members sgm
+              WHERE sgm.member_user_id = $1
+             UNION
+             SELECT sgm.group_id FROM auth.subject_group_members sgm
+               JOIN groups ON sgm.member_group_id = groups.group_id
+         ),
+         reached AS (
+             SELECT DISTINCT ON (g.resource_type::text, g.resource_id)
+                    g.resource_type::text AS resource_type, g.resource_id,
+                    g.role::text AS role, g.granted_at
+               FROM storage.role_grants g
+              WHERE ((g.subject_type::text = 'user' AND g.subject_id = $1)
+                  OR (g.subject_type::text = 'group'
+                      AND g.subject_id IN (SELECT group_id FROM groups)))
+                AND (g.expires_at IS NULL OR g.expires_at > now())
+              ORDER BY g.resource_type::text, g.resource_id, g.role ASC, g.granted_at
+         )
+         SELECT CASE WHEN t.recipient_id IS NULL THEN NULL ELSE COALESCE(t.target, '') END AS target,
+                r.resource_type, r.resource_id,
                 COALESCE(fo.name, fi.name) AS name,
                 COALESCE(n.nc_uid, u.username) AS owner_uid,
-                g.role::text AS role
-           FROM storage.role_grants g
-           LEFT JOIN storage.folders fo ON g.resource_type::text = 'folder' AND fo.id = g.resource_id
-           LEFT JOIN storage.files fi ON g.resource_type::text = 'file' AND fi.id = g.resource_id
+                r.role
+           FROM reached r
+           LEFT JOIN storage.folders fo ON r.resource_type = 'folder' AND fo.id = r.resource_id
+           LEFT JOIN storage.files fi ON r.resource_type = 'file' AND fi.id = r.resource_id
            JOIN storage.drives d ON d.id = COALESCE(fo.drive_id, fi.drive_id)
            JOIN auth.users u ON u.id = d.default_for_user
            LEFT JOIN inplace.nc_uids n ON n.user_id = u.id
            LEFT JOIN inplace.nc_share_targets t
-                  ON t.recipient_id = g.subject_id
-                 AND t.resource_type = g.resource_type::text
-                 AND t.resource_id = g.resource_id
-          WHERE g.subject_type::text = 'user' AND g.subject_id = $1
-            AND d.kind = 'personal' AND d.default_for_user <> $1
-            AND (g.expires_at IS NULL OR g.expires_at > now())
+                  ON t.recipient_id = $1
+                 AND t.resource_type = r.resource_type
+                 AND t.resource_id = r.resource_id
+          WHERE d.kind = 'personal' AND d.default_for_user <> $1
             AND NOT COALESCE(fo.is_trashed, fi.is_trashed, FALSE)
-          ORDER BY g.granted_at, g.resource_id",
+          ORDER BY r.granted_at, r.resource_id",
     )
     .bind(recipient)
     .fetch_all(pool)

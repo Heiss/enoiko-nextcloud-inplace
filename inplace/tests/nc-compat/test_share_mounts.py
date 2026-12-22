@@ -153,3 +153,88 @@ def test_incoming_share_is_mounted(target):
         bob.request("DELETE", bf)
         alice.request("DELETE", f"{af}/{name}")
         alice.request("DELETE", f"{af}/{name}-work")
+
+
+def _group_with(target, members):
+    """Create a group holding ``members`` as the admin; returns (subject, cleanup)."""
+    base = target["base_url"]
+    gid = f"pin-group-{uuid.uuid4().hex[:6]}"
+    if target.get("target") != "enoiko":
+        # Nextcloud refuses user administration over an app password.
+        admin = requests.Session()
+        admin.auth = (target["users"]["admin"]["login"], target["users"]["admin"]["password"])
+        ocs = f"{base}/ocs/v2.php/cloud"
+        assert admin.post(f"{ocs}/groups?format=json", headers=OCS,
+                          data={"groupid": gid}).status_code == 200
+        for uid in members:
+            r = admin.post(f"{ocs}/users/{target['users'][uid]['login']}/groups?format=json",
+                           headers=OCS, data={"groupid": gid})
+            assert r.status_code == 200, r.text
+        return gid, lambda: admin.delete(f"{ocs}/groups/{gid}?format=json", headers=OCS)
+    h = _token(target, "admin")
+    r = requests.post(f"{base}/api/groups", headers=h, json={"name": gid})
+    assert r.status_code in (200, 201), r.text
+    group = r.json()["id"]
+    for uid in members:
+        who = requests.get(f"{base}/api/auth/me", headers=_token(target, uid)).json()["full"]["user"]["id"]
+        r = requests.post(f"{base}/api/groups/{group}/members", headers=h, json={"user_id": who})
+        assert r.status_code in (200, 201, 204), r.text
+    return group, lambda: requests.delete(f"{base}/api/groups/{group}", headers=h)
+
+
+def _share_with_group(target, owner, group, name):
+    base = target["base_url"]
+    if target.get("target") != "enoiko":
+        s, _ = _session(target, owner)
+        r = s.post(f"{base}/ocs/v2.php/apps/files_sharing/api/v1/shares?format=json",
+                   headers=OCS, data={"path": f"/{name}", "shareType": 1,
+                                      "shareWith": group, "permissions": 1})
+        assert r.status_code == 200, r.text
+        return
+    h = _token(target, owner)
+    home = requests.get(f"{base}/api/folders", headers=h).json()[0]["id"]
+    items = requests.get(f"{base}/api/folders/{home}/resources", headers=h).json()["items"]
+    folder = next(i["resource"]["id"] for i in items
+                  if i["resource_type"] == "folder" and i["resource"]["name"] == name)
+    r = requests.post(f"{base}/api/grants", headers=h, json={
+        "subject": {"type": "group", "id": group},
+        "resource": {"type": "folder", "id": folder}, "role": "viewer"})
+    assert r.status_code in (200, 201), r.text
+
+
+def test_group_share_is_mounted_for_each_member(target):
+    """A share with a group is mounted for its members, read-only here.
+
+    Regression it would catch: mounts read only user grants, so a folder
+    shared with a group vanished from every member's tree after the move,
+    and their desktop clients deleted the local copies.
+    """
+    base = target["base_url"]
+    bob, bob_login = _session(target, "bob")
+    alice, alice_login = _session(target, "Alice")
+    name = f"pin-gmount-{uuid.uuid4().hex[:6]}"
+    bf = f"{base}/remote.php/dav/files/{bob_login}/{name}"
+    af = f"{base}/remote.php/dav/files/{alice_login}"
+    group, drop_group = _group_with(target, ["Alice"])
+    try:
+        assert bob.request("MKCOL", bf).status_code == 201
+        assert bob.put(f"{bf}/in.txt", data=b"group data").status_code in (201, 204)
+        _share_with_group(target, "bob", group, name)
+
+        entries = _responses(alice.request("PROPFIND", f"{af}/", data=PROPS,
+                                           headers={"Depth": "1"}).text)
+        assert f"{name}/" in entries, sorted(entries)
+        e = entries[f"{name}/"]
+        assert _value(e, "nc:mount-type") == "shared"
+        assert _value(e, "oc:owner-id") == bob_login
+        assert "W" not in _value(e, "oc:permissions") and "C" not in _value(e, "oc:permissions")
+        assert alice.get(f"{af}/{name}/in.txt").content == b"group data"
+        assert alice.put(f"{af}/{name}/nope.txt", data=b"x").status_code in (403, 404)
+
+        # One member removing it from their tree is their view only.
+        assert alice.delete(f"{af}/{name}").status_code == 204
+        assert alice.request("PROPFIND", f"{af}/{name}", headers={"Depth": "0"}).status_code == 404
+        assert bob.get(f"{bf}/in.txt").content == b"group data"
+    finally:
+        bob.request("DELETE", bf)
+        drop_group()
