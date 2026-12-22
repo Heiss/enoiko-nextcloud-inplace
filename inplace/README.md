@@ -22,6 +22,7 @@ That scope is why this stays a fork rather than being merged back:
 | [`docs/`](docs/index.md) | Decisions, roadmap and playbooks — an [OKF v0.3](https://okf.md/spec/) bundle |
 | [`tests/nc-compat/`](tests/nc-compat/README.md) | Does Enoiko answer like Nextcloud 35.0.4? Differential + litmus suite |
 | [`tools/upstream.sh`](tools/upstream.sh) | Merge Enoiko upstream (rerere), check the seams |
+| [`tools/log.py`](tools/log.py) | Print the layer's history (`docs/log/`, one file per entry) as one log |
 | [`justfile`](justfile) | `just inplace <recipe>` |
 | [`AGENTS.md`](AGENTS.md) | Rules for coding agents working on the layer |
 

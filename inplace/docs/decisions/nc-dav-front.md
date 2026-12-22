@@ -71,6 +71,5 @@ its `.well-known` redirects pointed there.
 * MKCALENDAR / extended MKCOL on a new URI is not implemented yet (404).
 * A Depth-1 PROPFIND on a single collection is forwarded, so its collection
   entry has upstream's prop set.
-* Other accounts' principals answer 404; shared collections appear under
-  their UUID rather than Nextcloud's `<uri>_shared_by_<owner>`.
+* Other accounts' principals answer 404.
 * Display names (principal `displayname`) are the uid until item 5.

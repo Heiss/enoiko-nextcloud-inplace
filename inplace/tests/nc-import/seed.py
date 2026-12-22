@@ -283,7 +283,6 @@ class Seeder:
         plan = "Documents/plan.md"
         tree = c.tree()
         c.label_version(tree[plan]["fileid"], min(c.versions({plan: tree[plan]})[plan]), "First draft")
-        versions = c.versions(tree)
         # Before the tree is read again: a tag changes the file's ETag.
         c.request("POST", "/remote.php/dav/systemtags/", ok=(201,), body=json.dumps(
             {"name": f"von {uid}", "userVisible": True, "userAssignable": True}).encode(),
@@ -304,22 +303,12 @@ class Seeder:
 
         return {
             "reminders": reminders,
-            "albums": c.albums(),
-            "subscriptions": c.subscriptions(),
             "password": u["password"],
             "app_passwords": [token, second],
             "display_name": u["display_name"],
             "email": u.get("email"),
-            "tree": c.tree(),
             "sha256": {p: hashlib.sha256(r[-1][0]).hexdigest() for p, r in files_for(uid).items()},
-            "versions": versions,
-            "tags": c.tags(tree),
-            "favorites": c.favorites(),
-            "trash": c.trash(),
-            "calendars": c.collections(cals, "calendar"),
-            "addressbooks": c.collections(books, "addressbook"),
-            "objects": c.objects(cals, c.collections(cals, "calendar")),
-            "cards": c.objects(books, c.collections(books, "addressbook")),
+            **c.account(),
         }
 
     def oidc_accounts(self):
@@ -341,17 +330,10 @@ class Seeder:
             c = Client(self.base, u["uid"], token)
             c.request("GET", "/ocs/v2.php/cloud/user?format=json", ok=(200,))
             c.put_file("sso.txt", b"from sso\n", T0 + 1)
-            cals = f"/remote.php/dav/calendars/{q(u['uid'])}"
-            books = f"/remote.php/dav/addressbooks/users/{q(u['uid'])}"
             self.expected["users"][u["uid"]] = {
                 "password": None, "sub": u["sub"], "issuer": ISSUER if u["sub"] else None,
                 "app_passwords": [token], "display_name": u["display_name"], "email": u["email"],
-                "tree": c.tree(), "favorites": [], "trash": [],
-                "sha256": {"sso.txt": hashlib.sha256(b"from sso\n").hexdigest()},
-                "calendars": c.collections(cals, "calendar"),
-                "addressbooks": c.collections(books, "addressbook"),
-                "objects": c.objects(cals, c.collections(cals, "calendar")),
-                "cards": c.objects(books, c.collections(books, "addressbook")), "versions": {}, "tags": {}}
+                "sha256": {"sso.txt": hashlib.sha256(b"from sso\n").hexdigest()}, **c.account()}
 
     def sql(self, stmt: str):
         # Through Nextcloud's own connection, so it works on every database.

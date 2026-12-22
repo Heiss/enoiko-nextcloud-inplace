@@ -86,6 +86,21 @@ pub async fn carry(
         return Ok(out);
     }
     reserve_ids(src, dst).await?;
+    // Entries others brought along name this account, which was not here yet
+    // or has another id since it was imported again.
+    sqlx::query(
+        "UPDATE inplace.nc_activity
+            SET actor = CASE WHEN actor_name = $2 THEN $1 ELSE actor END,
+                subject_id = CASE WHEN subject_type = 'user' AND subject_name = $2
+                                  THEN $1 ELSE subject_id END
+          WHERE (actor_name = $2 AND actor IS DISTINCT FROM $1)
+             OR (subject_type = 'user' AND subject_name = $2 AND subject_id IS DISTINCT FROM $1)",
+    )
+    .bind(user)
+    .bind(uid)
+    .execute(dst.pool.as_ref())
+    .await
+    .map_err(db)?;
 
     let since = Utc::now().timestamp() - i64::from(KEEP_DAYS) * 86_400;
     let entries = src

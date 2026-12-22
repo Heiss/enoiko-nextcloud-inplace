@@ -1,11 +1,42 @@
 ---
 type: Playbook
 title: Move accounts from Nextcloud
-description: Check, import and try out accounts one by one with enoiko nextcloud, then their shares, and what to do when one is incomplete.
+description: The whole move in order - import early while Nextcloud runs, try accounts out, a short run at the switch, shares last - and what to do when an account is incomplete.
 tags: [importer, migration]
 status: draft
 generated: { by: claude-code/claude-opus-5-6, at: "2026-12-22T00:20:00Z" }
 ---
+
+# The order
+
+1. **Days before, Nextcloud in use.** Start Enoiko under another address or
+   port. Import [one account](#one-account), try it out, then import
+   [the rest](#the-rest). This reads all files and takes as long as copying
+   them does. Nobody has to stop working.
+2. **The switch.** Stop Nextcloud, but not its database. Stop Enoiko. Then
+   bring what changed since:
+
+       enoiko nextcloud import … --all --replace
+
+   Only new and changed files are read; everything else is written again from
+   what is already stored. Accounts somebody signed in to in Enoiko are left
+   out and named, because `--replace` deletes what was changed there. For the
+   ones that were only tried out, run it again with their names:
+
+       enoiko nextcloud import … --user Alice --user bob --replace
+
+3. **[Shares](#shares-groups-and-links-the-last-step)**, once every account
+   is done.
+4. Start Enoiko under Nextcloud's address. Every client goes on with the app
+   password it has: no new sign-in, and desktop clients download nothing
+   again. What people changed offline during the switch is uploaded then.
+
+Nextcloud is only read, so until people have worked in Enoiko, going back
+means starting it again.
+
+Accounts can also move one after the other, over weeks. Then a person must
+stop using Nextcloud when their last import starts, and something in front of
+both servers has to send them to the right one.
 
 # Before
 
@@ -17,7 +48,12 @@ generated: { by: claude-code/claude-opus-5-6, at: "2026-12-22T00:20:00Z" }
    database. Where that is reached under another address than `config.php`
    says, set `ENOIKO_NEXTCLOUD_DB_URL` (`mysql://…`, `postgres://…` or
    `sqlite://…`).
-4. With S3 as Nextcloud's primary storage, `config.php` says where the bucket
+   From a container: mount Nextcloud's volume read-only and run as a member of
+   its web server's group (33 in Nextcloud's image).
+4. Files are copied, never moved or used in place: Enoiko stores content in
+   its own form, each content once, so old versions and duplicates share
+   space. Plan room for about as much as Nextcloud's data directory holds.
+5. With S3 as Nextcloud's primary storage, `config.php` says where the bucket
    is. If that address is only valid inside Nextcloud's container, set the
    `OBJECTSTORE_S3_…` variables of Nextcloud's image for the import, all of
    them: they replace what `config.php` says.
@@ -30,20 +66,25 @@ generated: { by: claude-code/claude-opus-5-6, at: "2026-12-22T00:20:00Z" }
 `check` lists every account and whether it can come over. `import` prints
 what arrived, *notes* (things Enoiko has no place for yet) and *problems*.
 
-The user should not change anything in Nextcloud from the start of the
-import on: later changes there are not carried over.
+What changes in Nextcloud after the start of the import comes over when the
+account is imported again (`--replace`).
 
 # When it is incomplete
 
 The account stays switched off. Fix what the PROBLEM lines name and run the
 same command again; content already copied is not read a second time.
 
+While Nextcloud is in use, a file may change just as it is read ("changed
+while it was read"). The run at the switch takes care of it.
+
 # Start over
 
     enoiko nextcloud import … --user Alice --replace
 
 **This deletes the Enoiko account first, with everything changed in it since
-the last import.** Restart the server afterwards. It remembers sign-ins for up
+the last import.** Run `enoiko nextcloud shares` again: it brings
+back what connects the account with others, such as shares, comments' read
+marks and reminders. Restart the server afterwards. It remembers sign-ins for up
 to five minutes and until then looks for the files of the deleted account.
 
 # The rest
@@ -51,7 +92,9 @@ to five minutes and until then looks for the files of the deleted account.
     enoiko nextcloud import … --all
     enoiko nextcloud status
 
-`--all` skips accounts that are done. `status --user Alice` prints the
+`--all` skips accounts that are done, unless with `--replace`; then it leaves
+out only those used in Enoiko since. An account deleted in Nextcloud after its
+import is named, and stays until you delete it in Enoiko. `status --user Alice` prints the
 stored report.
 
 # Shares, groups and links: the last step
@@ -86,3 +129,4 @@ report. That account signs in without it.
 
     just inplace nc-import            # reuses the prepared Nextcloud
     just inplace nc-import --reseed   # builds it from scratch
+    just inplace nc-import rehearsal  # the whole move, in the order above

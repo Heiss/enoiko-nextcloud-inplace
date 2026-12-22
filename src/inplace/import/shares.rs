@@ -18,7 +18,7 @@ use super::albums::{self, Collaborator, Photo};
 use super::comments;
 use super::reminders;
 use super::report::{SHOWN, list};
-use super::source::{Rec, Source, timestamp};
+use super::source::{Arg, Rec, Source, timestamp};
 use super::target::Target;
 use crate::application::ports::authorization_ports::AuthorizationEngine;
 use crate::application::ports::share_ports::ShareStoragePort;
@@ -26,6 +26,7 @@ use crate::domain::entities::share::{Share, ShareItemType};
 use crate::domain::entities::subject_group::{GroupMember, SubjectGroup};
 use crate::domain::repositories::subject_group_repository::SubjectGroupRepository;
 use crate::domain::services::authorization::{Resource, Role, Subject};
+use crate::inplace::dav::shared as collections;
 use crate::inplace::dav::systemtags::Object;
 use crate::inplace::shares::{Meta, role_for, write_meta};
 
@@ -168,12 +169,7 @@ struct Run<'a> {
 
 /// Exit code: 1 when something that should have come over did not.
 pub async fn import(src: &Source, dst: &Target) -> Result<u8, String> {
-    let here = sqlx::query_as::<_, (String, Uuid)>(
-        "SELECT nc_uid, user_id FROM inplace.nc_imports WHERE state = 'done'",
-    )
-    .fetch_all(dst.pool.as_ref())
-    .await
-    .map_err(db)?;
+    let here = account::here(dst).await?;
     if here.is_empty() {
         return Err("no account is imported yet; shares come last".into());
     }
@@ -192,7 +188,7 @@ pub async fn import(src: &Source, dst: &Target) -> Result<u8, String> {
         src,
         dst,
         people: People {
-            here: here.into_iter().collect(),
+            here,
             all: account::uids(src).await?.into_iter().collect(),
         },
         groups: groups.into_iter().collect(),
@@ -202,6 +198,7 @@ pub async fn import(src: &Source, dst: &Target) -> Result<u8, String> {
     run.groups().await?;
     run.files().await?;
     run.dav().await?;
+    run.own_names().await?;
     run.reminders().await?;
     run.albums().await?;
     run.activities().await?;
@@ -217,23 +214,33 @@ impl Run<'_> {
         done
     }
 
-    /// Remember an item as imported. The row goes with either account, so an
-    /// account imported again gets its shares again.
+    /// Remember an item as imported. The row goes with either account, and
+    /// with the one that owns the file, folder or calendar `item`: when any of
+    /// them is imported again, so is this.
     async fn record(
         &self,
         kind: &str,
         id: &str,
         owner: Uuid,
         recipient: Option<Uuid>,
+        item: Option<Uuid>,
     ) -> Result<(), String> {
         sqlx::query(
-            "INSERT INTO inplace.nc_import_shared (kind, nc_id, owner_id, recipient_id)
-             VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING",
+            "INSERT INTO inplace.nc_import_shared
+                    (kind, nc_id, owner_id, recipient_id, item_owner_id)
+             VALUES ($1, $2, $3, $4, COALESCE(
+                 (SELECT d.default_for_user FROM storage.files f
+                    JOIN storage.drives d ON d.id = f.drive_id WHERE f.id = $5),
+                 (SELECT d.default_for_user FROM storage.folders f
+                    JOIN storage.drives d ON d.id = f.drive_id WHERE f.id = $5),
+                 (SELECT c.owner_id FROM caldav.calendars c WHERE c.id = $5)))
+             ON CONFLICT DO NOTHING",
         )
         .bind(kind)
         .bind(id)
         .bind(owner)
         .bind(recipient)
+        .bind(item)
         .execute(self.dst.pool.as_ref())
         .await
         .map_err(db)?;
@@ -346,7 +353,7 @@ impl Run<'_> {
             .add_member(group, GroupMember::User(user), user)
             .await
             .map_err(|e| e.to_string())?;
-        self.record("member", key, user, None).await
+        self.record("member", key, user, None, None).await
     }
 
     fn group_subject(&self, gid: &str) -> Result<Subject, Skip> {
@@ -485,7 +492,8 @@ impl Run<'_> {
         if let Some(user) = recipient {
             self.place(user, resource, r.opt("file_target")).await?;
         }
-        self.record("share", id, by, recipient).await?;
+        self.record("share", id, by, recipient, Some(resource.id()))
+            .await?;
         Ok(())
     }
 
@@ -496,7 +504,8 @@ impl Run<'_> {
         let user = self.people.find(&r.text("share_with"))?;
         let target = r.opt("file_target").filter(|_| r.int("permissions") != 0);
         self.place(user, resource, target).await?;
-        self.record("share", id, by, Some(user)).await?;
+        self.record("share", id, by, Some(user), Some(resource.id()))
+            .await?;
         Ok(())
     }
 
@@ -657,7 +666,8 @@ impl Run<'_> {
             self.out
                 .leave("links let visitors change files; in Enoiko they can only read");
         }
-        self.record("share", id, by, None).await?;
+        self.record("share", id, by, None, Some(resource.id()))
+            .await?;
         Ok(())
     }
 
@@ -705,7 +715,7 @@ impl Run<'_> {
                     "public calendar links: Enoiko has none; not imported",
                 ));
             }
-            _ => return Err(Skip::Never("shares were declined by their recipient")),
+            _ => return self.declined(r, id).await,
         };
         let gone = Skip::Never("shares are for calendars or address books that no longer exist");
         let owner = r.text("owner");
@@ -746,7 +756,77 @@ impl Run<'_> {
             ));
         };
         self.set(by, subject, role, resource, None).await?;
-        self.record("dav", id, by, recipient).await?;
+        self.record("dav", id, by, recipient, None).await?;
+        Ok(())
+    }
+
+    /// Someone took a calendar shared with their group out of their home.
+    async fn declined(&self, r: &Rec, id: &str) -> Result<(), Skip> {
+        let gone = Skip::Never("shares were declined by their recipient");
+        let (owner, with) = (r.text("owner"), r.text("with_principal"));
+        let (Some(owner), Some(with), "calendar") = (
+            owner.strip_prefix("principals/users/"),
+            with.strip_prefix("principals/users/"),
+            r.text("type").as_str(),
+        ) else {
+            return Err(gone);
+        };
+        let pool = self.dst.pool.as_ref();
+        let (by, user) = (self.people.find(owner)?, self.people.find(with)?);
+        let uri = format!("{}_shared_by_{owner}", r.text("uri"));
+        let Some(calendar) = collections::shared_as(pool, user, &uri).await.map_err(db)? else {
+            return Err(gone);
+        };
+        collections::leave(pool, calendar, user).await.map_err(db)?;
+        self.record("dav", id, by, Some(user), None).await?;
+        Ok(())
+    }
+
+    /// The names and colours recipients gave to calendars shared with them.
+    async fn own_names(&mut self) -> Result<(), String> {
+        for (uid, user) in self.people.sorted() {
+            let home = format!("calendars/{uid}/");
+            let rows = self
+                .src
+                .rows(
+                    "SELECT propertypath, propertyname, propertyvalue FROM {properties} \
+                     WHERE userid = ? AND propertyname IN (?, ?)",
+                    &[
+                        Arg::S(&uid),
+                        Arg::S("{DAV:}displayname"),
+                        Arg::S("{http://apple.com/ns/ical/}calendar-color"),
+                    ],
+                )
+                .await?;
+            for r in rows {
+                let path = r.text("propertypath");
+                let Some(uri) = path.strip_prefix(&home) else {
+                    continue;
+                };
+                let name = r.text("propertyname").ends_with("displayname");
+                let key = format!("{path}\n{name}");
+                if self.done.contains(&("own_name".to_owned(), key.clone())) {
+                    continue;
+                }
+                let pool = self.dst.pool.as_ref();
+                // Not (yet) shared with them here.
+                let Some(calendar) = collections::shared_as(pool, user, uri).await.map_err(db)?
+                else {
+                    continue;
+                };
+                let value = r.text("propertyvalue");
+                let (name, color) = if name {
+                    (Some(value.as_str()), None)
+                } else {
+                    (None, Some(value.as_str()))
+                };
+                collections::customise(pool, calendar, user, name, color)
+                    .await
+                    .map_err(db)?;
+                self.record("own_name", &key, user, None, Some(calendar))
+                    .await?;
+            }
+        }
         Ok(())
     }
 
@@ -782,10 +862,11 @@ impl Run<'_> {
             ));
         };
         // Whether the account may see the file is asked when it is due.
+        let (Object::File(item) | Object::Folder(item)) = object;
         crate::inplace::reminders::save(&self.dst.pool, user, fileid, object, due?)
             .await
             .map_err(db)?;
-        self.record("reminder", key, user, None).await?;
+        self.record("reminder", key, user, None, Some(item)).await?;
         Ok(())
     }
 
@@ -852,7 +933,7 @@ impl Run<'_> {
         };
         let by = self.people.find(owner)?;
         albums::add(self.dst, album, file, p.added, Some(by)).await?;
-        self.record("photo", key, user, Some(by)).await?;
+        self.record("photo", key, user, Some(by), None).await?;
         Ok(())
     }
 
@@ -882,7 +963,7 @@ impl Run<'_> {
         .execute(self.dst.pool.as_ref())
         .await
         .map_err(db)?;
-        self.record("album", key, owner, user).await?;
+        self.record("album", key, owner, user, None).await?;
         Ok(())
     }
 

@@ -18,11 +18,14 @@ use axum::{
 };
 use uuid::Uuid;
 
-use super::collection::{self, CALENDAR_RO, CALENDAR_RW, HOME, HOME_ALL, Privileges};
+use super::collection::{
+    self, CALENDAR_RO, CALENDAR_RW, CALENDAR_SHARED_RW, HOME, HOME_ALL, Privileges,
+};
 use super::delegate::{self, Upstream};
+use super::shared::{self, Shared};
 use super::uris::{self, Kind};
 use super::webcal;
-use super::xml::{self, CALDAV, CS, DAV, ICAL, Value, qn};
+use super::xml::{self, CALDAV, CS, DAV, ICAL, OC, Value, qn};
 use crate::application::adapters::webdav_adapter::{PropFindType, QualifiedName};
 use crate::application::dtos::calendar_dto::{CreateCalendarDto, UpdateCalendarDto};
 use crate::application::ports::calendar_ports::{
@@ -74,10 +77,14 @@ pub async fn handle(State(state): State<Arc<AppState>>, req: Request) -> Respons
         );
     }
 
-    let calendars = match visible_calendars(&state, pool, caller).await {
+    let mut calendars = match visible_calendars(&state, pool, caller).await {
         Ok(c) => c,
         Err(r) => return r,
     };
+    if let Err(r) = calendars.add_shared(pool, caller).await {
+        return r;
+    }
+    let calendars = calendars;
 
     let ids: Vec<Uuid> = calendars
         .list
@@ -98,8 +105,10 @@ pub async fn handle(State(state): State<Arc<AppState>>, req: Request) -> Respons
     let view = View {
         state: &state,
         caller,
+        uid: &uid,
         home: &home,
         mapped: &calendars.mapped,
+        shared: &calendars.shared,
         subscribed: &subscribed,
         components: &components,
         cached,
@@ -122,7 +131,7 @@ pub async fn handle(State(state): State<Arc<AppState>>, req: Request) -> Respons
                 out.push(view.collection(c, &names).await);
             }
             for name in [BIRTHDAYS, INBOX, OUTBOX, TRASHBIN] {
-                out.push(synthetic_response(&home, name, &names));
+                out.push(synthetic_response(&uid, &home, name, &names));
             }
         }
         return super::multistatus_response(xml::multistatus(&out));
@@ -141,7 +150,7 @@ pub async fn handle(State(state): State<Arc<AppState>>, req: Request) -> Respons
                 };
                 let names = requested(props);
                 super::multistatus_response(xml::multistatus(&[synthetic_response(
-                    &home, cal_uri, &names,
+                    &uid, &home, cal_uri, &names,
                 )]))
             }
             "REPORT" => super::multistatus_response(xml::multistatus(&[])),
@@ -168,6 +177,14 @@ pub async fn handle(State(state): State<Arc<AppState>>, req: Request) -> Respons
         });
     }
     let href = format!("{home}{}/", super::seg(cal_uri));
+    if calendars.shared.contains_key(&id) && object.is_empty() {
+        // The owner's calendar stays as it is.
+        match req.method().as_str() {
+            "PROPPATCH" => return shared::proppatch(pool, caller, id, &href, req).await,
+            "DELETE" => return shared::delete(pool, caller, id).await,
+            _ => {}
+        }
+    }
     let subscription = subscribed.get(&id);
     if let Some(s) = subscription {
         let method = req.method().as_str();
@@ -219,8 +236,10 @@ async fn empty_report(req: Request) -> Response {
 struct View<'a> {
     state: &'a Arc<AppState>,
     caller: Uuid,
+    uid: &'a str,
     home: &'a str,
     mapped: &'a HashMap<Uuid, String>,
+    shared: &'a HashMap<Uuid, Shared>,
     subscribed: &'a HashMap<Uuid, Subscription>,
     components: &'a HashMap<Uuid, String>,
     /// The client wants the events of subscriptions, not their source.
@@ -256,6 +275,7 @@ impl View<'_> {
         let Self {
             state,
             caller,
+            uid,
             home,
             mapped,
             ..
@@ -266,15 +286,26 @@ impl View<'_> {
         let privileges: Privileges = match c.access {
             _ if read_only => CALENDAR_RO,
             CalendarAccess::Read => CALENDAR_RO,
+            _ if self.shared.contains_key(&id) => CALENDAR_SHARED_RW,
             _ => CALENDAR_RW,
         };
+        let shared = self.shared.get(&id);
+        let color = shared
+            .and_then(|s| s.own_color.as_ref())
+            .or(c.calendar.color.as_ref());
         let mut token: Option<Option<String>> = None;
         for n in names {
             match (n.namespace.as_str(), n.name.as_str()) {
                 (DAV, "resourcetype") => {
                     r.found(n, Value::Xml("<d:collection/><cal:calendar/>".into()))
                 }
-                (DAV, "displayname") => r.found(n, Value::Text(c.calendar.name.clone())),
+                (DAV, "displayname") => r.found(
+                    n,
+                    Value::Text(match shared {
+                        Some(s) => s.name(&c.calendar.name),
+                        None => c.calendar.name.clone(),
+                    }),
+                ),
                 (DAV, "current-user-privilege-set") => {
                     r.found(n, collection::privilege_set(privileges))
                 }
@@ -294,7 +325,7 @@ impl View<'_> {
                         .collect();
                     r.found(n, Value::Xml(comps))
                 }
-                (ICAL, "calendar-color") => match &c.calendar.color {
+                (ICAL, "calendar-color") => match color {
                     Some(color) => r.found(n, Value::Text(color.clone())),
                     None => r.missing(n),
                 },
@@ -311,11 +342,17 @@ impl View<'_> {
                         None => r.missing(n),
                     }
                 }
-                (DAV, "owner") => r.found(
-                    n,
-                    Value::href(&home.replace("/calendars/", "/principals/users/")),
-                ),
-                _ => r.missing(n),
+                // Of a calendar it is always said, of an address book only
+                // when it is shared.
+                (OC, "owner-principal") if shared.is_none() => {
+                    r.found(n, Value::Text(shared::owner_principal(uid)))
+                }
+                _ => {
+                    let writable = c.access != CalendarAccess::Read;
+                    if !shared::sharing_prop(&mut r, n, uid, shared.map(|s| (s, writable))) {
+                        r.missing(n);
+                    }
+                }
             }
         }
         r
@@ -406,6 +443,24 @@ const MAX_OBJECT: usize = 64 * 1024 * 1024;
 struct Calendars {
     list: Vec<AccessibleCalendar>,
     mapped: HashMap<Uuid, String>,
+    shared: HashMap<Uuid, Shared>,
+}
+
+impl Calendars {
+    /// Address what others share with the caller, without what they left.
+    async fn add_shared(&mut self, pool: &sqlx::PgPool, caller: Uuid) -> Result<(), Response> {
+        let ids: Vec<Uuid> = self
+            .list
+            .iter()
+            .filter_map(|c| c.calendar.id.parse().ok())
+            .collect();
+        self.shared = shared::add(pool, Kind::Calendar, caller, &ids, &mut self.mapped)
+            .await
+            .map_err(|e| webcal::failed("reading shared calendars", &e))?;
+        self.list
+            .retain(|c| !shared::has_left(&self.shared, &c.calendar.id));
+        Ok(())
+    }
 }
 
 /// The caller's calendars, with Nextcloud's `personal` in place.
@@ -440,7 +495,11 @@ async fn visible_calendars(
         .await
         .map_err(|e| fail("reading calendar URIs")(&e))?;
     if !mapped.is_empty() {
-        return Ok(Calendars { list, mapped });
+        return Ok(Calendars {
+            list,
+            mapped,
+            shared: HashMap::new(),
+        });
     }
 
     let owner = caller.to_string();
@@ -491,7 +550,11 @@ async fn visible_calendars(
         .list_my_calendars(caller)
         .await
         .map_err(|e| fail("listing calendars")(&e))?;
-    Ok(Calendars { list, mapped })
+    Ok(Calendars {
+        list,
+        mapped,
+        shared: HashMap::new(),
+    })
 }
 
 fn requested(props: PropFindType) -> Vec<QualifiedName> {
@@ -532,7 +595,7 @@ async fn sync_token(state: &Arc<AppState>, id: Uuid, caller: Uuid) -> Option<Str
         .map(|t| t.to_string())
 }
 
-fn synthetic_response(home: &str, name: &str, names: &[QualifiedName]) -> xml::Response {
+fn synthetic_response(uid: &str, home: &str, name: &str, names: &[QualifiedName]) -> xml::Response {
     let mut r = xml::Response::new(format!("{home}{name}/"));
     let (rtype, privileges): (&str, Privileges) = match name {
         INBOX => ("<d:collection/><cal:schedule-inbox/>", INBOX_PRIVS),
@@ -561,6 +624,10 @@ fn synthetic_response(home: &str, name: &str, names: &[QualifiedName]) -> xml::R
             (DAV, "sync-token") | (CS, "getctag") if birthdays => {
                 r.found(n, Value::Text("http://sabre.io/ns/sync/0".into()))
             }
+            (OC, "owner-principal") if birthdays => {
+                r.found(n, Value::Text(shared::owner_principal(uid)))
+            }
+            _ if birthdays && shared::sharing_prop(&mut r, n, uid, None) => {}
             _ => r.missing(n),
         }
     }

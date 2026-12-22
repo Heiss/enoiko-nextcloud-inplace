@@ -208,6 +208,25 @@ class Client:
                             "deleted": prop(props, "nc:trashbin-deletion-time")})
         return sorted(out, key=lambda t: t["segment"])
 
+    def customise(self, calendar: str, name: str, color: str):
+        """Name and colour a calendar for oneself, as a client's settings do."""
+        self.request("PROPPATCH", f"/remote.php/dav/calendars/{q(self.uid)}/{calendar}/", ok=(207,), body=(
+            '<?xml version="1.0"?><d:propertyupdate xmlns:d="DAV:" xmlns:a="http://apple.com/ns/ical/"><d:set>'
+            f"<d:prop><d:displayname>{name}</d:displayname><a:calendar-color>{color}</a:calendar-color></d:prop>"
+            "</d:set></d:propertyupdate>").encode())
+
+    def account(self) -> dict:
+        """Everything of the account's own that `verify.compare` looks at."""
+        cals = f"/remote.php/dav/calendars/{q(self.uid)}"
+        books = f"/remote.php/dav/addressbooks/users/{q(self.uid)}"
+        tree = self.tree()
+        calendars, addressbooks = self.collections(cals, "calendar"), self.collections(books, "addressbook")
+        return {"tree": tree, "versions": self.versions(tree), "tags": self.tags(tree),
+                "favorites": sorted(p for p, v in tree.items() if v["favorite"] == "1"),
+                "trash": self.trash(), "albums": self.albums(), "subscriptions": self.subscriptions(),
+                "calendars": calendars, "addressbooks": addressbooks,
+                "objects": self.objects(cals, calendars), "cards": self.objects(books, addressbooks)}
+
     def comment(self, fileid: str, message: str):
         self.request("POST", f"/remote.php/dav/comments/files/{fileid}", ok=(201,),
                      headers={"Content-Type": "application/json"},
@@ -273,15 +292,25 @@ class Client:
                 "addressbook": "{%s}addressbook" % NS["card"]}[kind]
         _, data = self.request("PROPFIND", home + "/", ok=(207,), headers={"Depth": "1"},
                                body=propfind_body("d:resourcetype", "d:displayname", "a:calendar-color",
-                                                  "c:supported-calendar-component-set"))
+                                                  "c:supported-calendar-component-set", "d:current-user-privilege-set",
+                                                  "d:owner", "oc:owner-principal", "oc:read-only"))
         out = {}
         for href, props in multistatus(data).items():
             rt = props.get("{DAV:}resourcetype")
             if rt is not None and rt.find(want) is not None:
                 out[href.rstrip("/").rsplit("/", 1)[1]] = {
                     "name": prop(props, "d:displayname"), "color": prop(props, "a:calendar-color"),
-                    "for": self._components(props)}
+                    "for": self._components(props),
+                    "may": sorted({p.tag.split("}")[1] for p in props["{DAV:}current-user-privilege-set"].iter()
+                                   if not p.tag.endswith("}privilege")} - {"current-user-privilege-set"}),
+                    "owner": self._href(props, "{DAV:}owner"), "shared by": prop(props, "oc:owner-principal"),
+                    "read only": prop(props, "oc:read-only")}
         return out
+
+    @staticmethod
+    def _href(props, name: str) -> str | None:
+        el = props.get(name)
+        return None if el is None else el.findtext("d:href", namespaces=NS)
 
     @staticmethod
     def _components(props) -> list[str]:

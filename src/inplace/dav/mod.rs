@@ -25,6 +25,7 @@ mod photo_props;
 pub(in crate::inplace) mod photos;
 mod places;
 mod principal;
+pub(in crate::inplace) mod shared;
 pub mod systemtags;
 pub mod tag_props;
 pub(in crate::inplace) mod uris;
@@ -189,6 +190,11 @@ fn seg(s: &str) -> String {
     urlencoding::encode(s)
         .replace("%28", "(")
         .replace("%29", ")")
+}
+
+/// The owner of Nextcloud's system address book.
+fn system_principal_href() -> String {
+    format!("{}/remote.php/dav/principals/system/system/", base())
 }
 
 fn principal_href(uid: &str) -> String {

@@ -3,6 +3,9 @@
 //! Tables `inplace.nc_calendars` / `inplace.nc_address_books`. A collection
 //! without a row is addressed by its UUID, so calendars created in Enoiko's
 //! own UI still show up, under their id.
+//!
+//! What others share with the account is addressed as in Nextcloud:
+//! `<owner's uri>_shared_by_<owner's uid>` (`super::shared`).
 
 use std::collections::HashMap;
 

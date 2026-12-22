@@ -26,6 +26,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from client import Client, oauth_token, q, totp  # noqa: E402
 
 CLI = os.environ["NC_IMPORT_CLI"]
+# The rehearsal runs it next to a live Nextcloud, in a container.
+IMPORTER = shlex.split(os.environ.get("NC_IMPORT_RUN") or CLI)
 SOURCE = Path(os.environ["NC_IMPORT_SOURCE"])
 FAILED: list[str] = []
 
@@ -33,15 +35,24 @@ FAILED: list[str] = []
 def check(ok: bool, what: str, detail: str = ""):
     if not ok:
         FAILED.append(what)
-        print(f"  FAIL {what}" + (f"\n       {detail[:600]}" if detail else ""))
+        print(f"  FAIL {what}" + (f"\n       {detail[:1500]}" if detail else ""))
 
 
 def same(got, want, what: str):
-    check(got == want, what, f"got  {got!r}\n       want {want!r}")
+    ok = got == want
+    # Of two dicts only what differs, at every level.
+    while not ok and isinstance(got, dict) and isinstance(want, dict):
+        keys = [k for k in {**got, **want} if got.get(k, "(none)") != want.get(k, "(none)")]
+        if len(keys) != 1:
+            got, want = ({k: d.get(k, "(none)") for k in keys} for d in (got, want))
+            break
+        what += f": {keys[0]}"
+        got, want = got.get(keys[0], "(none)"), want.get(keys[0], "(none)")
+    check(ok, what, f"got  {got!r}\n       want {want!r}")
 
 
 def cli(*args: str, env: dict | None = None) -> tuple[int, str]:
-    r = subprocess.run([CLI, "nextcloud", *args], capture_output=True, text=True,
+    r = subprocess.run([*IMPORTER, "nextcloud", *args], capture_output=True, text=True,
                        env={**os.environ, "RUST_LOG": "error", **(env or {})})
     return r.returncode, r.stdout + r.stderr
 
@@ -195,7 +206,8 @@ def compare(base: str, uid: str, want: dict):
 
     # ── files: the same tree, ids, dates, sizes ──────────────────────────
     got = c.tree()
-    same(sorted(got), sorted(want["tree"]), f"{uid}: same paths")
+    same([sorted(got.keys() - want["tree"].keys()), sorted(want["tree"].keys() - got.keys())], [[], []],
+         f"{uid}: same paths (too many, missing)")
     for path, w in want["tree"].items():
         g = got.get(path)
         if g is None:
@@ -277,6 +289,14 @@ GRANTS = """SELECT COALESCE(u.username, g.name) || ' ' || r.resource_type || ' '
   WHERE r.subject_type <> 'token' AND r.role <> 'owner' ORDER BY 1"""
 
 
+def comments(base: str, want: dict):
+    print("  comments, and who has read them")
+    for fileid, seen in want["comments"].items():
+        for uid, w in seen.items():
+            same(Client(base, uid, want["users"][uid]["app_passwords"][0]).comments(fileid), w,
+                 f"{uid}: comments on {fileid}")
+
+
 def shares(base: str, want: dict):
     """The last step, once every account is there."""
     users, made = want["users"], want["shares"]
@@ -356,11 +376,7 @@ def shares(base: str, want: dict):
          "Music|||For the band||2099-12-31 23:59:59".replace("|||", "||0|")
          + "\narchive.zip||0|||\nplan.md|3|1||Please read|", "links in detail")
 
-    print("  comments, and who has read them")
-    for fileid, seen in want["comments"].items():
-        for uid, w in seen.items():
-            same(Client(base, uid, users[uid]["app_passwords"][0]).comments(fileid), w,
-                 f"{uid}: comments on {fileid}")
+    comments(base, want)
 
     # As in Nextcloud: a client's share dialog uses its app password.
     alice = Client(base, "Alice", users["Alice"]["app_passwords"][0])
@@ -377,6 +393,16 @@ def shares(base: str, want: dict):
     code, out = cli("shares", *FROM)
     same((code, sql(GRANTS)), (0, before), "second run")
     check("0 shares, 0 public links" in out, "second run imports nothing", out)
+
+
+def activities(base: str, uid: str, want: dict):
+    """The stream, up to what happened in Enoiko since."""
+    got = {e["activity_id"]: e for e in Client(base, uid, want["app_passwords"][0]).activities()}
+    stream = {e["activity_id"]: e for e in want["activities"]}
+    same([i for i in got if i <= max(stream, default=0)], list(stream), f"{uid}: activities")
+    for i, e in stream.items():
+        if i in got:
+            same(got[i], e, f"{uid}: activity {i}, {e['subject']}")
 
 
 def scenario(server: Server, want: dict):
@@ -499,12 +525,7 @@ def scenario(server: Server, want: dict):
     shares(base, want)
     for uid, w in users.items():
         if "activities" in w:
-            got = {e["activity_id"]: e for e in Client(base, uid, w["app_passwords"][0]).activities()}
-            stream = {e["activity_id"]: e for e in w["activities"]}
-            same([i for i in got if i <= max(stream, default=0)], list(stream), f"{uid}: activities")
-            for i, e in stream.items():
-                if i in got:
-                    same(got[i], e, f"{uid}: activity {i}, {e['subject']}")
+            activities(base, uid, w)
     code, out = cli("status")
     check(all(f"{u}: imported" in out for u in users), "status lists every account", out)
 

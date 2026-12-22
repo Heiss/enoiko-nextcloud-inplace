@@ -44,14 +44,14 @@ pub fn wants_cached(req: &Request) -> bool {
         || agent.contains("KIO/")
 }
 
-async fn read(req: Request) -> Result<Vec<u8>, Response> {
+pub(super) async fn read(req: Request) -> Result<Vec<u8>, Response> {
     axum::body::to_bytes(req.into_body(), MAX_BODY)
         .await
         .map(|b| b.to_vec())
         .map_err(|_| super::status(StatusCode::PAYLOAD_TOO_LARGE))
 }
 
-fn failed(what: &str, e: &dyn std::fmt::Display) -> Response {
+pub(super) fn failed(what: &str, e: &dyn std::fmt::Display) -> Response {
     tracing::warn!(target: "oxicloud::inplace", error = %e, "{what} failed");
     super::status(StatusCode::INTERNAL_SERVER_ERROR)
 }
@@ -64,7 +64,7 @@ fn value<'a>(updates: &'a [PropUpdate], ns: &str, name: &str) -> Option<&'a str>
         .and_then(|(_, v)| v.as_deref())
 }
 
-fn text(updates: &[PropUpdate], ns: &str, name: &str) -> Option<String> {
+pub(super) fn text(updates: &[PropUpdate], ns: &str, name: &str) -> Option<String> {
     value(updates, ns, name)
         .filter(|v| !v.is_empty())
         .map(str::to_owned)
