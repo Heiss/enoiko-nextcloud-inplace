@@ -154,8 +154,8 @@ COCO category:
 
 # Not covered
 
-* **HEIC and AVIF**: there is no decoder for them (upstream's decision on
-  HEIC, `docs/plan/Photos-People-Places.md` § 0.6). Such photos are
+* **HEIC and AVIF**: no decoder is built in yet
+  ([proposal](heic-and-avif.md)). Such photos are
   counted as refused. Nextcloud's iOS app can upload as JPEG.
 * **Videos.**
 * **Whole-library numbers.** The 10 000-user target is not measured. A
