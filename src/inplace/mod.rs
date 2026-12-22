@@ -49,6 +49,7 @@ pub mod text_preview;
 pub mod totp;
 pub mod totp_api;
 pub mod trash;
+mod upcoming;
 mod user_status;
 
 use std::sync::Arc;

@@ -734,6 +734,131 @@ async fn list(
     Ok(json(StatusCode::OK, Value::Array(out)))
 }
 
+/// How many notes the account has (the dashboard's "More notes" button).
+pub(super) async fn count(state: Arc<AppState>, session: SharedNcSession) -> usize {
+    match Ctx::new(state, session).await {
+        Ok(ctx) => ctx.walk(None).await.map_or(0, |f| f.len()),
+        Err(_) => 0,
+    }
+}
+
+/// The dashboard's notes: favourites first, then the most recently
+/// modified, at most `limit`, each with its excerpt (Nextcloud's
+/// `getTopNotes` and `getExcerpt`). Content is read only for those.
+pub(super) async fn top(
+    state: Arc<AppState>,
+    session: SharedNcSession,
+    limit: usize,
+) -> Result<Vec<(Note, String)>, AppError> {
+    let ctx = Ctx::new(state, session).await?;
+    let mut found = ctx.walk(None).await?;
+    let ids: Vec<&str> = found.iter().map(|f| f.file.id.as_str()).collect();
+    let favs = ctx.favorites(&ids).await;
+    found.sort_by_key(|f| {
+        (
+            !favs.contains(&f.file.id),
+            std::cmp::Reverse(f.file.modified_at.timestamp()),
+        )
+    });
+    found.truncate(limit);
+    let mut notes = ctx.notes(found, true).await?;
+    notes.sort_by_key(|n| (!n.favorite, std::cmp::Reverse(n.modified)));
+    Ok(notes
+        .into_iter()
+        .map(|n| {
+            let e = excerpt(&n.title, n.content.as_deref().unwrap_or(""), 100);
+            (n, e)
+        })
+        .collect())
+}
+
+/// Nextcloud's `Note::getExcerpt`: the content without Markdown marks and
+/// without its leading title, cut at `max` characters with "…", line
+/// breaks as em spaces.
+pub(super) fn excerpt(title: &str, content: &str, max: usize) -> String {
+    let stripped = strip_markdown(content);
+    let mut text = stripped.trim().to_owned();
+    if !title.is_empty() {
+        let n = title.chars().count();
+        let prefix: String = text.chars().take(n).collect();
+        if prefix.to_lowercase() == title.to_lowercase() {
+            text = text.chars().skip(n).collect();
+        }
+    }
+    let text = text.trim();
+    let mut out: String = text.chars().take(max).collect();
+    if text.chars().count() > max {
+        out.push('…');
+    }
+    out.replace('\n', "\u{2003}")
+}
+
+/// Nextcloud's `NoteUtil::stripMarkdown`: list bullets, headline marks,
+/// headline underlines and emphasis removed, line by line.
+fn strip_markdown(s: &str) -> String {
+    s.split('\n')
+        .map(|line| {
+            let t = line.trim_start();
+            // list item: `* `, `+ `, `- `
+            let line = match t.chars().next() {
+                Some('*' | '+' | '-') if t[1..].starts_with(char::is_whitespace) => {
+                    t[1..].trim_start().to_owned()
+                }
+                _ => line.to_owned(),
+            };
+            // headline: `## text ##`
+            let line = if line.starts_with('#')
+                && line
+                    .trim_start_matches('#')
+                    .starts_with(char::is_whitespace)
+            {
+                line.trim_start_matches('#')
+                    .trim()
+                    .trim_end_matches('#')
+                    .trim_end()
+                    .to_owned()
+            } else {
+                line
+            };
+            // headline underline: a line of only `=` or only `-`
+            let line = if !line.is_empty()
+                && (line.chars().all(|c| c == '=') || line.chars().all(|c| c == '-'))
+            {
+                String::new()
+            } else {
+                line
+            };
+            strip_emphasis(&line)
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// `(\*+|_+)(.*?)\1` → `$2` on one line.
+fn strip_emphasis(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    let mut rest = line;
+    while let Some(pos) = rest.find(['*', '_']) {
+        out.push_str(&rest[..pos]);
+        let mark = rest.as_bytes()[pos];
+        let run = rest[pos..].bytes().take_while(|b| *b == mark).count();
+        let delim = &rest[pos..pos + run];
+        let after = &rest[pos + run..];
+        match after.find(delim) {
+            Some(end) => {
+                out.push_str(&after[..end]);
+                rest = &after[end + run..];
+            }
+            None => {
+                out.push_str(delim);
+                rest = after;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
 /// `GET notes/{id}`.
 async fn fetch(
     State(state): State<Arc<AppState>>,
@@ -864,6 +989,21 @@ async fn remove(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn excerpt_follows_nextcloud() {
+        // Measured on the reference: "Probe note\nbody text" → "body text".
+        assert_eq!(
+            excerpt("Probe note", "Probe note\nbody text", 100),
+            "body text"
+        );
+        assert_eq!(
+            excerpt("T", "# T\n\n* **bold** and _it_\n===\nend", 100),
+            "bold and it\u{2003}\u{2003}end"
+        );
+        let long = "x".repeat(120);
+        assert_eq!(excerpt("", &long, 100), format!("{}…", "x".repeat(100)));
+    }
 
     #[test]
     fn titles_lose_what_a_file_name_cannot_hold() {
