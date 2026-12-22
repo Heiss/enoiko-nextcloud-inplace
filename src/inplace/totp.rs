@@ -336,16 +336,74 @@ async fn use_code(
 }
 
 async fn use_backup_code(pool: &PgPool, user: Uuid, code: &str) -> Result<bool, DomainError> {
+    if spend(pool, user, &hash_backup_code(code)).await? {
+        return Ok(true);
+    }
+    // Codes taken over from Nextcloud keep Nextcloud's hash: `3|` plus an
+    // Argon2 PHC string, checked against the code exactly as typed. Each
+    // check costs Argon2 time, so only for input shaped like such a code.
+    let code = code.trim();
+    if code.len() < 8 || !code.bytes().all(|b| b.is_ascii_alphanumeric()) {
+        return Ok(false);
+    }
+    let imported: Vec<String> = sqlx::query_scalar(
+        "SELECT code_hash FROM inplace.nc_totp_backup_codes
+          WHERE user_id = $1 AND used_at IS NULL AND code_hash NOT LIKE 'sha256:%'",
+    )
+    .bind(user)
+    .fetch_all(pool)
+    .await
+    .map_err(db)?;
+    if imported.is_empty() {
+        return Ok(false);
+    }
+    let typed = code.to_owned();
+    let matched = tokio::task::spawn_blocking(move || {
+        imported
+            .into_iter()
+            .find(|h| nextcloud_hash_matches(h, &typed))
+    })
+    .await
+    .map_err(|e| DomainError::internal_error("TOTP", format!("backup code check: {e}")))?;
+    match matched {
+        Some(h) => spend(pool, user, &h).await,
+        None => Ok(false),
+    }
+}
+
+/// Spend one backup code by its stored hash; false if already spent.
+async fn spend(pool: &PgPool, user: Uuid, code_hash: &str) -> Result<bool, DomainError> {
     let done = sqlx::query(
         "UPDATE inplace.nc_totp_backup_codes SET used_at = now()
           WHERE user_id = $1 AND code_hash = $2 AND used_at IS NULL",
     )
     .bind(user)
-    .bind(hash_backup_code(code))
+    .bind(code_hash)
     .execute(pool)
     .await
     .map_err(db)?;
     Ok(done.rows_affected() == 1)
+}
+
+/// A Nextcloud password-style hash (`<version>|$argon2…`) against a code.
+/// Other schemes (old bcrypt `1|$2y$…`) are not accepted.
+fn nextcloud_hash_matches(stored: &str, code: &str) -> bool {
+    use argon2::{Argon2, PasswordHash, PasswordVerifier};
+    // `<version>|<PHC>`; the importer reads login passwords the same way.
+    let Some(phc) = stored
+        .split_once('|')
+        .map(|(_, phc)| phc)
+        .filter(|phc| phc.starts_with("$argon2"))
+    else {
+        return false;
+    };
+    PasswordHash::new(phc)
+        .map(|h| {
+            Argon2::default()
+                .verify_password(code.as_bytes(), &h)
+                .is_ok()
+        })
+        .unwrap_or(false)
 }
 
 async fn new_backup_codes(pool: &PgPool, user: Uuid) -> Result<Vec<String>, DomainError> {
@@ -578,6 +636,22 @@ mod tests {
         assert_eq!(decrypt(&k1, &n, &ct).unwrap(), b"secret");
         assert!(decrypt(&k2, &n, &ct).is_none());
         assert_ne!(key_id(&k1), key_id(&k2));
+    }
+
+    /// Nextcloud 35 stores backup codes like login passwords:
+    /// `3|$argon2id$…` (measured by the importer thread).
+    #[test]
+    fn imported_nextcloud_backup_codes_verify_as_typed() {
+        use argon2::password_hash::{PasswordHasher, SaltString};
+        let salt = SaltString::encode_b64(b"0123456789abcdef").unwrap();
+        let phc = argon2::Argon2::default()
+            .hash_password(b"AbCdEfGh12345678", &salt)
+            .unwrap()
+            .to_string();
+        let stored = format!("3|{phc}");
+        assert!(nextcloud_hash_matches(&stored, "AbCdEfGh12345678"));
+        assert!(!nextcloud_hash_matches(&stored, "abcdefgh12345678"));
+        assert!(!nextcloud_hash_matches("1|$2y$10$abc", "AbCdEfGh12345678"));
     }
 
     #[test]
