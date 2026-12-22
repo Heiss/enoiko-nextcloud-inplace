@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
 use chrono::{DateTime, NaiveDateTime, Utc};
+use futures::TryStreamExt;
 use sqlx::any::{AnyConnectOptions, AnyPoolOptions, AnyRow};
 use sqlx::{AnyPool, ConnectOptions, Row, ValueRef};
 
@@ -180,6 +181,19 @@ impl Source {
     /// string / 0-1 / `YYYY-MM-DD HH:MM:SS`,
     /// `"name"` a quoted identifier.
     pub async fn rows(&self, sql: &str, args: &[Arg<'_>]) -> Result<Vec<Rec>, String> {
+        let mut out = Vec::new();
+        self.each(sql, args, |r| out.push(r)).await?;
+        Ok(out)
+    }
+
+    /// [`rows`](Self::rows) one by one, for queries with a row per file or
+    /// the like: a `Rec` takes several times the memory of what is in it.
+    pub async fn each(
+        &self,
+        sql: &str,
+        args: &[Arg<'_>],
+        mut take: impl FnMut(Rec),
+    ) -> Result<(), String> {
         let sql = render(self.dialect, &self.prefix, sql);
         let mut q = sqlx::query(&sql);
         for a in args {
@@ -188,11 +202,15 @@ impl Source {
                 Arg::I(i) => q.bind(*i),
             };
         }
-        let rows = q
-            .fetch_all(&self.pool)
+        let mut rows = q.fetch(&self.pool);
+        while let Some(row) = rows
+            .try_next()
             .await
-            .map_err(|e| format!("Nextcloud database: {e}"))?;
-        Ok(rows.into_iter().map(Rec).collect())
+            .map_err(|e| format!("Nextcloud database: {e}"))?
+        {
+            take(Rec(row));
+        }
+        Ok(())
     }
 
     /// Whether an app's table exists (apps can be absent). Any failure of

@@ -61,7 +61,10 @@ impl Target {
         // The server must be able to read the secrets stored here.
         crate::inplace::totp::set_key_material(&config.auth.jwt_secret);
         let mut quiet = config.clone();
-        quiet.database.connection_string = without_activity(&config.database.connection_string)?;
+        quiet.database.connection_string = connection_url(&config.database.connection_string)?;
+        // Meant for requests. Removing a large account takes longer than that
+        // (found by `run.sh bulk`: none could be imported a second time).
+        quiet.database.statement_timeout_secs = 0;
         let pools = create_database_pools(&quiet)
             .await
             .map_err(|e| format!("Enoiko database: {e}"))?;
@@ -131,6 +134,18 @@ impl Target {
 }
 
 impl Target {
+    /// Commit `tx`, and with it everything before it, to the disk.
+    pub async fn settle(
+        &self,
+        mut tx: sqlx::Transaction<'_, sqlx::Postgres>,
+    ) -> Result<(), sqlx::Error> {
+        // Nothing is written for a transaction without an id of its own.
+        sqlx::query("SELECT pg_current_xact_id(), set_config('synchronous_commit', 'on', TRUE)")
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await
+    }
+
     /// Keep the ids Enoiko hands out in `table` clear of Nextcloud's, of
     /// which `highest` is the last one, by `gap`: rows bring theirs along,
     /// and Nextcloud goes on while accounts move one after the other.
@@ -181,14 +196,21 @@ impl Target {
     }
 }
 
-/// The database URL with `inplace.no_activity` set for every connection:
-/// bringing a file over is nothing the account did, so the activity stream
-/// must not say "you created" for each. On the connection, because upstream's
-/// repositories open their own transactions.
-fn without_activity(url: &str) -> Result<String, String> {
+/// The database URL with what every connection of the importer sets, there
+/// because upstream's repositories open their own transactions.
+///
+/// * `inplace.no_activity`: bringing a file over is nothing the account did,
+///   so the activity stream must not say "you created" for each.
+/// * `synchronous_commit`: every file takes several commits, and on a hard
+///   disk waiting for each would take longer than the files themselves. Should
+///   the database server crash, it loses the last moment, in order: the
+///   account is then not finished yet and is imported again. What an import
+///   ends with waits for the disk ([`Target::settle`]).
+fn connection_url(url: &str) -> Result<String, String> {
     let mut url = url::Url::parse(url).map_err(|e| format!("Enoiko database URL: {e}"))?;
     url.query_pairs_mut()
-        .append_pair("options[inplace.no_activity]", "on");
+        .append_pair("options[inplace.no_activity]", "on")
+        .append_pair("options[synchronous_commit]", "off");
     Ok(url.into())
 }
 
@@ -236,14 +258,17 @@ mod tests {
     #[test]
     fn the_setting_is_added_and_the_url_kept() {
         for (url, options) in [
-            ("postgres://u:p%2Fw@db:5433/x", "-c inplace.no_activity=on"),
+            (
+                "postgres://u:p%2Fw@db:5433/x",
+                "-c inplace.no_activity=on -c synchronous_commit=off",
+            ),
             (
                 "postgres://u:p%2Fw@db:5433/x?sslmode=disable&options=-c%20a.b%3D1",
-                "-c a.b=1 -c inplace.no_activity=on",
+                "-c a.b=1 -c inplace.no_activity=on -c synchronous_commit=off",
             ),
         ] {
             let got: sqlx::postgres::PgConnectOptions =
-                without_activity(url).unwrap().parse().unwrap();
+                connection_url(url).unwrap().parse().unwrap();
             assert_eq!(got.get_options(), Some(options));
             assert_eq!((got.get_host(), got.get_port()), ("db", 5433));
         }

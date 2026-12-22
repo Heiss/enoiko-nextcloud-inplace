@@ -1,5 +1,8 @@
 //! What one account's import did, for the operator and for `nc_imports`.
 
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
 use serde::Serialize;
 
 /// Lines printed per list; an account's stored report has all of them.
@@ -101,6 +104,84 @@ pub(super) fn list(label: &str, lines: &[String]) {
         println!(
             "  {label}: … and {} more (enoiko nextcloud status --user <uid>)",
             lines.len() - SHOWN
+        );
+    }
+}
+
+/// Tells the operator now and then how far the contents of an account are:
+/// a large one takes hours.
+pub struct Progress {
+    files: usize,
+    bytes: u64,
+    began: Instant,
+    state: Mutex<Passed>,
+}
+
+struct Passed {
+    files: usize,
+    bytes: u64,
+    told: Instant,
+}
+
+impl Progress {
+    const EVERY: Duration = Duration::from_secs(30);
+
+    pub fn new(sizes: impl Iterator<Item = i64>) -> Self {
+        let (files, bytes) = sizes.fold((0, 0), |(n, sum), s| (n + 1, sum + size(s)));
+        let now = Instant::now();
+        Self {
+            files,
+            bytes,
+            began: now,
+            state: Mutex::new(Passed {
+                files: 0,
+                bytes: 0,
+                told: now,
+            }),
+        }
+    }
+
+    /// One more file is dealt with.
+    pub fn step(&self, bytes: i64) {
+        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        s.files += 1;
+        s.bytes += size(bytes);
+        if s.told.elapsed() >= Self::EVERY {
+            s.told = Instant::now();
+            println!("  {}", self.line(&s, self.began.elapsed()));
+        }
+    }
+
+    fn line(&self, s: &Passed, passed: Duration) -> String {
+        format!(
+            "{} of {} files and versions, {} of {} MiB, after {}:{:02} min",
+            s.files,
+            self.files,
+            s.bytes >> 20,
+            self.bytes >> 20,
+            passed.as_secs() / 60,
+            passed.as_secs() % 60
+        )
+    }
+}
+
+/// Nextcloud's -1 is "not known yet".
+fn size(bytes: i64) -> u64 {
+    bytes.max(0) as u64
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn progress_adds_up_and_takes_unknown_sizes() {
+        let p = Progress::new([3 << 20, -1, 1 << 20].into_iter());
+        p.step(3 << 20);
+        p.step(-1);
+        assert_eq!(
+            p.line(&p.state.lock().unwrap(), Duration::from_secs(150)),
+            "2 of 3 files and versions, 3 of 4 MiB, after 2:30 min"
         );
     }
 }

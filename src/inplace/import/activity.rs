@@ -14,7 +14,7 @@ use serde_json::Value;
 use sqlx::types::Json;
 use uuid::Uuid;
 
-use super::source::{Arg, Source};
+use super::source::{Arg, Rec, Source};
 use super::target::Target;
 use crate::inplace::activity::{KEEP_DAYS, kind};
 
@@ -103,20 +103,6 @@ pub async fn carry(
     .map_err(db)?;
 
     let since = Utc::now().timestamp() - i64::from(KEEP_DAYS) * 86_400;
-    let entries = src
-        .rows(
-            &format!(
-                "SELECT int(a.activity_id) AS id, int(a.\"timestamp\") AS at, a.\"user\" AS actor, \
-                        a.subject, a.subjectparams, a.messageparams, a.file, a.link, int(a.object_id) AS fileid, \
-                        s.id AS storage \
-                 FROM {{activity}} a LEFT JOIN {{filecache}} f ON f.fileid = a.object_id \
-                 LEFT JOIN {{storages}} s ON s.numeric_id = f.storage \
-                 WHERE a.affecteduser = ? AND a.\"timestamp\" > ? AND a.app IN ({APPS}) \
-                 ORDER BY a.activity_id"
-            ),
-            &[Arg::S(uid), Arg::I(since)],
-        )
-        .await?;
     out.left = src
         .rows(
             &format!(
@@ -133,7 +119,7 @@ pub async fn carry(
         all.into_iter().map(|u| (src.storage_key(&u), u)).collect();
     let mut events = Vec::new();
     let mut folders = HashSet::new();
-    for e in &entries {
+    let entry = |e: Rec| {
         let actor = e.text("actor");
         let Some(mut event) = event(
             &e.text("subject"),
@@ -143,7 +129,7 @@ pub async fn carry(
             e.int("fileid"),
         ) else {
             out.left += 1;
-            continue;
+            return;
         };
         if event.kind == kind::COMMENTED {
             event.comment = comment_id(&e.text("messageparams"));
@@ -158,7 +144,21 @@ pub async fn carry(
             }
             _ => events.push((e.int("id"), e.int("at"), e.int("fileid"), actor, event)),
         }
-    }
+    };
+    src.each(
+            &format!(
+                "SELECT int(a.activity_id) AS id, int(a.\"timestamp\") AS at, a.\"user\" AS actor, \
+                        a.subject, a.subjectparams, a.messageparams, a.file, a.link, int(a.object_id) AS fileid, \
+                        s.id AS storage \
+                 FROM {{activity}} a LEFT JOIN {{filecache}} f ON f.fileid = a.object_id \
+                 LEFT JOIN {{storages}} s ON s.numeric_id = f.storage \
+                 WHERE a.affecteduser = ? AND a.\"timestamp\" > ? AND a.app IN ({APPS}) \
+                 ORDER BY a.activity_id"
+            ),
+            &[Arg::S(uid), Arg::I(since)],
+            entry,
+        )
+        .await?;
 
     for part in events.chunks(5000) {
         let items: HashSet<i64> = part.iter().map(|(_, _, f, ..)| *f).collect();
