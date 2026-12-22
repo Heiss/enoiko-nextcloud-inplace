@@ -98,4 +98,6 @@ against the reference and against Enoiko.
    mount.
 3. Transfers across a mount boundary, and ETag folding for parents that
    contain mounts.
-4. `shared_with_me` in the OCS share API, reading the same targets.
+4. `shared_with_me` in the OCS share API, reading the same targets. Done:
+   each mount is listed at its target, owned by the sharer, as a user or
+   group share.

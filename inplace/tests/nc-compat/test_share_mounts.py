@@ -300,7 +300,7 @@ def test_move_and_copy_across_a_share_boundary(target):
     # The moved file now belongs to the share's owner.
     r = alice.request("PROPFIND", f"{base}/remote.php/dav/files/{alice_login}/{rw}/moved.txt",
                       headers={"Depth": "0"}, data=PROPS)
-    assert _value(r.text, "oc:owner-id") == target["users"]["Alice"]["stored_uid"], r.text
+    assert _value(r.text, "oc:owner-id") == target["users"]["Alice"]["login"], r.text
 
     # Out of it again.
     assert transfer("COPY", f"{rw}/inner.txt", f"copied{tag}.txt").status_code == 201
@@ -354,3 +354,42 @@ def test_chunked_upload_into_a_share(target):
     r = upload(ro)
     assert r.status_code == 403, r.text
     assert alice.get(f"{base}/remote.php/dav/files/{alice_login}/{ro}/big.bin").status_code == 404
+
+
+def test_shared_with_me_lists_mounts(target):
+    """`GET shares?shared_with_me=true` lists the caller's incoming shares.
+
+    Regression it would catch: the OCS share API answered an empty list, so
+    the Files app's "Shared with you" view and the desktop client's share
+    overview were empty after the move although the shares were mounted.
+    Each entry sits at the recipient's mount target and names the sharer.
+    """
+    base = target["base_url"]
+    alice, alice_login = _session(target, "Alice")
+    bob, _ = _session(target, "bob")
+    name = f"swm{uuid.uuid4().hex[:6]}"
+    assert alice.request("MKCOL", f"{base}/remote.php/dav/files/{alice_login}/{name}").status_code == 201
+    _share(target, "Alice", "bob", name)
+    url = f"{base}/ocs/v2.php/apps/files_sharing/api/v1/shares?format=json&shared_with_me=true"
+    r = bob.get(url, headers=OCS)
+    assert r.status_code == 200, r.text
+    mine = [s for s in r.json()["ocs"]["data"] if s["file_target"] == f"/{name}"]
+    assert len(mine) == 1, r.text
+    s = mine[0]
+    alice_uid = target["users"]["Alice"]["login"]
+    assert (s["share_type"], s["item_type"], s["path"]) == (0, "folder", f"/{name}")
+    assert (s["uid_owner"], s["uid_file_owner"]) == (alice_uid, alice_uid)
+    assert s["share_with"] == target["users"]["bob"]["login"]
+    assert (s["is-mount-root"], s["mount-type"]) == (True, "shared")
+    assert s["storage_id"] == f"shared::/{name}"
+    assert (s["can_edit"], s["can_delete"]) == (False, True)
+    # Read, update, create, delete; Nextcloud adds share (16) when resharing is on.
+    assert s["permissions"] & 15 == 15
+    for key in ("id", "stime", "item_source", "file_source", "file_parent", "mimetype",
+                "displayname_owner", "share_with_displayname", "item_mtime", "token"):
+        assert key in s, key
+    # The owner's own list does not show it as incoming.
+    r = alice.get(url, headers=OCS)
+    assert all(x["file_target"] != f"/{name}" for x in r.json()["ocs"]["data"])
+    r = bob.get(url + f"&path=/{name}", headers=OCS)
+    assert [x["file_target"] for x in r.json()["ocs"]["data"]] == [f"/{name}"]

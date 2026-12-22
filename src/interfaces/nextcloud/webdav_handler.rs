@@ -277,7 +277,8 @@ pub async fn handle_nc_webdav(
             inside.map(Box::pin(handle_nc_webdav_own(state.clone(), req, session, subpath)).await?)
         }
         Entered::Own(req, session, subpath, listing) => {
-            let r = handle_nc_webdav_own(state.clone(), req, session, subpath).await?;
+            let owner_id = crate::inplace::share_mounts::owner_id_fix(&session);
+            let r = owner_id.map(handle_nc_webdav_own(state.clone(), req, session, subpath).await?);
             match listing {
                 Some(l) => l.append(&state, r).await,
                 None => r,
