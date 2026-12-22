@@ -42,7 +42,7 @@
 	const photoLightbox = lazyComponent(() => import('$lib/components/PhotoLightbox.svelte'));
 	const placesMap = lazyComponent(() => import('$lib/components/PlacesMap.svelte'));
 	const peopleView = lazyComponent(() => import('$lib/components/PeopleView.svelte'));
-	const photoSearch = lazyComponent(() => import('$lib/components/PhotoSearch.svelte'));
+	const photoSearch = lazyComponent(() => import('$lib/inplace/PhotoSearch.svelte'));
 	let peopleAvailable = $state(false);
 
 	let items = $state<PhotoItem[]>([]);

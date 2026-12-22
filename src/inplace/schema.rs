@@ -273,6 +273,62 @@ const STEPS: &[(i32, &str)] = &[
          CREATE INDEX IF NOT EXISTS nc_share_targets_target
              ON inplace.nc_share_targets (recipient_id, target);",
     ),
+    (
+        11,
+        // TOTP second factor (src/inplace/totp.rs). `secret_enc` is
+        // AES-256-GCM under a key derived from ENOIKO_TOTP_KEY or the JWT
+        // secret; `key_id` is that key's fingerprint. `last_step` is the
+        // newest 30 s step used, so a code works once. Backup codes are
+        // stored as hashes ("sha256:…"; the importer may write Nextcloud's
+        // own hash format) and spent by setting `used_at`.
+        "CREATE TABLE inplace.nc_totp (
+             user_id    UUID PRIMARY KEY REFERENCES auth.users (id) ON DELETE CASCADE,
+             secret_enc BYTEA NOT NULL,
+             nonce      BYTEA NOT NULL,
+             key_id     TEXT NOT NULL,
+             enabled    BOOLEAN NOT NULL DEFAULT FALSE,
+             last_step  BIGINT,
+             created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+         );
+         CREATE TABLE inplace.nc_totp_backup_codes (
+             user_id   UUID NOT NULL REFERENCES auth.users (id) ON DELETE CASCADE,
+             code_hash TEXT NOT NULL,
+             used_at   TIMESTAMPTZ,
+             PRIMARY KEY (user_id, code_hash)
+         );",
+    ),
+    (
+        12,
+        // Nextcloud OAuth2 clients (src/inplace/oauth2.rs). `secret_hash`
+        // is "sha512:<hex>" for a client made here, "nc-hmac:<hex>" for one
+        // the importer took over. A grant's `hashed_code` is sha512 of its
+        // code, later of its refresh token (Nextcloud's own hash);
+        // `token_count` 0 = code not exchanged yet. `access_hash` is sha512
+        // of the current access token, which is the plaintext of the app
+        // password `app_password_id`; NULL for a grant the importer carried
+        // over, whose token is found through that app password instead.
+        "CREATE TABLE inplace.nc_oauth_clients (
+             id                BIGSERIAL PRIMARY KEY,
+             name              TEXT NOT NULL,
+             redirect_uri      TEXT NOT NULL,
+             client_identifier TEXT NOT NULL UNIQUE,
+             secret_hash       TEXT NOT NULL,
+             created_at        TIMESTAMPTZ NOT NULL DEFAULT now()
+         );
+         CREATE TABLE inplace.nc_oauth_grants (
+             id                BIGSERIAL PRIMARY KEY,
+             client_id         BIGINT NOT NULL REFERENCES inplace.nc_oauth_clients (id) ON DELETE CASCADE,
+             user_id           UUID NOT NULL REFERENCES auth.users (id) ON DELETE CASCADE,
+             hashed_code       TEXT NOT NULL UNIQUE,
+             token_count       INT NOT NULL DEFAULT 0,
+             code_created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+             app_password_id   UUID REFERENCES auth.app_passwords (id) ON DELETE SET NULL,
+             access_hash       TEXT,
+             access_expires_at TIMESTAMPTZ
+         );
+         CREATE INDEX nc_oauth_grants_access ON inplace.nc_oauth_grants (access_hash);
+         CREATE INDEX nc_oauth_grants_app_password ON inplace.nc_oauth_grants (app_password_id);",
+    ),
     // 100-199: the Nextcloud importer (src/inplace/import/).
     (
         100,
@@ -357,6 +413,67 @@ const STEPS: &[(i32, &str)] = &[
         "CREATE TABLE inplace.nc_import_tags (
             nc_id  BIGINT PRIMARY KEY,
             tag_id BIGINT REFERENCES inplace.nc_systemtags (id) ON DELETE SET NULL
+         );",
+    ),
+    (
+        104,
+        // nc_reminders: when an account wants to be reminded of a file
+        // (src/inplace/reminders.rs). The row goes once the reminder is out.
+        // nc_notification_ids: Nextcloud numbers notifications, Enoiko's
+        // have UUIDs (src/inplace/notifications.rs).
+        "ALTER TABLE inplace.nc_import_shared
+            DROP CONSTRAINT nc_import_shared_kind_check,
+            ADD CONSTRAINT nc_import_shared_kind_check
+                CHECK (kind IN ('member', 'share', 'dav', 'reminder'));
+         CREATE TABLE inplace.nc_reminders (
+            id         BIGSERIAL PRIMARY KEY,
+            user_id    UUID NOT NULL REFERENCES auth.users (id) ON DELETE CASCADE,
+            nc_id      BIGINT NOT NULL,
+            file_id    UUID REFERENCES storage.files (id) ON DELETE CASCADE,
+            folder_id  UUID REFERENCES storage.folders (id) ON DELETE CASCADE,
+            due_at     TIMESTAMPTZ NOT NULL,
+            UNIQUE (user_id, nc_id),
+            CHECK ((file_id IS NULL) <> (folder_id IS NULL))
+         );
+         CREATE INDEX nc_reminders_due ON inplace.nc_reminders (due_at);
+         CREATE INDEX nc_reminders_file ON inplace.nc_reminders (file_id);
+         CREATE INDEX nc_reminders_folder ON inplace.nc_reminders (folder_id);
+         CREATE TABLE inplace.nc_notification_ids (
+            id              BIGSERIAL PRIMARY KEY,
+            notification_id UUID NOT NULL UNIQUE
+                            REFERENCES notif.notifications (id) ON DELETE CASCADE
+         );",
+    ),
+    (
+        105,
+        // Subscribed web calendars (src/inplace/subscriptions.rs). The events
+        // are in an Enoiko calendar of their own; this is what makes it a
+        // subscription. NULL strip_*: not said, which Nextcloud takes as yes.
+        // nc_subscription_objects: what the last refresh stored, so the next
+        // one touches only what changed.
+        // nc_calendars.components: what a client created the calendar for,
+        // `VEVENT,VTODO`; NULL: not said.
+        "ALTER TABLE inplace.nc_calendars ADD COLUMN components TEXT;
+         CREATE TABLE inplace.nc_subscriptions (
+            calendar_id       UUID PRIMARY KEY
+                              REFERENCES caldav.calendars (id) ON DELETE CASCADE,
+            source            TEXT NOT NULL,
+            refresh_rate      TEXT,
+            calendar_order    INT NOT NULL DEFAULT 0,
+            strip_todos       BOOLEAN,
+            strip_alarms      BOOLEAN,
+            strip_attachments BOOLEAN,
+            modified_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+            next_refresh_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+            last_error        TEXT
+         );
+         CREATE INDEX nc_subscriptions_next ON inplace.nc_subscriptions (next_refresh_at);
+         CREATE TABLE inplace.nc_subscription_objects (
+            calendar_id UUID NOT NULL
+                        REFERENCES inplace.nc_subscriptions (calendar_id) ON DELETE CASCADE,
+            uid         TEXT NOT NULL,
+            hash        TEXT NOT NULL,
+            PRIMARY KEY (calendar_id, uid)
          );",
     ),
     // 200-299: the photo catalogue (src/inplace/photos/).

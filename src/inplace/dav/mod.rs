@@ -20,10 +20,12 @@ pub(crate) mod delegate;
 pub(in crate::inplace) mod photos;
 mod principal;
 pub mod systemtags;
+pub mod tag_props;
 pub(in crate::inplace) mod uris;
 pub(in crate::inplace) mod vcal_header;
 pub(crate) mod vcard;
 pub mod versions;
+mod webcal;
 pub mod xml;
 
 use std::sync::Arc;

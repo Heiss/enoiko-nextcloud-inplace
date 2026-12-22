@@ -21,6 +21,7 @@ use uuid::Uuid;
 use super::collection::{self, CALENDAR_RO, CALENDAR_RW, HOME, HOME_ALL, Privileges};
 use super::delegate::{self, Upstream};
 use super::uris::{self, Kind};
+use super::webcal;
 use super::xml::{self, CALDAV, CS, DAV, ICAL, Value, qn};
 use crate::application::adapters::webdav_adapter::{PropFindType, QualifiedName};
 use crate::application::dtos::calendar_dto::{CreateCalendarDto, UpdateCalendarDto};
@@ -28,6 +29,7 @@ use crate::application::ports::calendar_ports::{
     AccessibleCalendar, CalendarAccess, CalendarUseCase,
 };
 use crate::common::di::AppState;
+use crate::inplace::subscriptions::{self, Subscription};
 
 const PREFIX: &str = "/remote.php/dav/calendars/";
 
@@ -65,14 +67,42 @@ pub async fn handle(State(state): State<Arc<AppState>>, req: Request) -> Respons
 
     if req.method().as_str() == "OPTIONS" {
         return super::options_response(
-            "OPTIONS, GET, HEAD, DELETE, PROPFIND, PUT, PROPPATCH, COPY, MOVE, REPORT, MKCALENDAR",
-            "1, 3, extended-mkcol, access-control, calendar-access, calendar-auto-schedule",
+            "OPTIONS, GET, HEAD, DELETE, PROPFIND, PUT, PROPPATCH, COPY, MOVE, REPORT, MKCOL, \
+             MKCALENDAR",
+            "1, 3, extended-mkcol, access-control, calendar-access, calendar-auto-schedule, \
+             nc-calendar-webcal-cache, calendarserver-subscribed",
         );
     }
 
     let calendars = match visible_calendars(&state, pool, caller).await {
         Ok(c) => c,
         Err(r) => return r,
+    };
+
+    let ids: Vec<Uuid> = calendars
+        .list
+        .iter()
+        .filter_map(|c| c.calendar.id.parse().ok())
+        .collect();
+    let (subscribed, components) = match tokio::try_join!(
+        subscriptions::of(pool, caller),
+        uris::components(pool, &ids)
+    ) {
+        Ok(found) => found,
+        Err(e) => {
+            tracing::warn!(target: "oxicloud::inplace", error = %e, "reading calendars failed");
+            return super::status(StatusCode::INTERNAL_SERVER_ERROR);
+        }
+    };
+    let cached = webcal::wants_cached(&req);
+    let view = View {
+        state: &state,
+        caller,
+        home: &home,
+        mapped: &calendars.mapped,
+        subscribed: &subscribed,
+        components: &components,
+        cached,
     };
 
     // ── the home itself ──────────────────────────────────────────────
@@ -89,9 +119,7 @@ pub async fn handle(State(state): State<Arc<AppState>>, req: Request) -> Respons
         let mut out = vec![home_response(&home, &names)];
         if depth > 0 {
             for c in &calendars.list {
-                out.push(
-                    calendar_response(&state, caller, &home, c, &calendars.mapped, &names).await,
-                );
+                out.push(view.collection(c, &names).await);
             }
             for name in [BIRTHDAYS, INBOX, OUTBOX, TRASHBIN] {
                 out.push(synthetic_response(&home, name, &names));
@@ -117,21 +145,46 @@ pub async fn handle(State(state): State<Arc<AppState>>, req: Request) -> Respons
                 )]))
             }
             "REPORT" => super::multistatus_response(xml::multistatus(&[])),
+            "MKCOL" | "MKCALENDAR" => super::status(StatusCode::METHOD_NOT_ALLOWED),
             _ => super::status(StatusCode::FORBIDDEN),
         };
     }
 
     // ── a real calendar ─────────────────────────────────────────────
-    let ids: Vec<Uuid> = calendars
-        .list
-        .iter()
-        .filter_map(|c| c.calendar.id.parse().ok())
-        .collect();
+    let creates = matches!(req.method().as_str(), "MKCOL" | "MKCALENDAR");
     let Some(id) = uris::resolve(&calendars.mapped, &ids, cal_uri) else {
+        if creates && object.is_empty() {
+            let internal = session.user.kind.is_internal();
+            return webcal::create(&state, pool, caller, internal, cal_uri, req).await;
+        }
         return super::status(StatusCode::NOT_FOUND);
     };
+    if creates {
+        // It is there already, or is to be below a calendar.
+        return super::status(if object.is_empty() {
+            StatusCode::METHOD_NOT_ALLOWED
+        } else {
+            StatusCode::FORBIDDEN
+        });
+    }
     let href = format!("{home}{}/", super::seg(cal_uri));
-    if object.is_empty() && req.method().as_str() == "PROPFIND" && super::depth(&req) == 0 {
+    let subscription = subscribed.get(&id);
+    if let Some(s) = subscription {
+        let method = req.method().as_str();
+        if let Some(refused) = webcal::refuse(method, cached, !object.is_empty()) {
+            return super::status(refused);
+        }
+        match method {
+            "PROPPATCH" => {
+                return webcal::proppatch(&state, pool, caller, id, s, &href, req).await;
+            }
+            // Its events are to be had from the source.
+            "REPORT" if !cached => return empty_report(req).await,
+            _ => {}
+        }
+    }
+    let alone = super::depth(&req) == 0 || (subscription.is_some() && !cached);
+    if object.is_empty() && req.method().as_str() == "PROPFIND" && alone {
         let props = match super::read_propfind(req).await {
             Ok(p) => p,
             Err(r) => return r,
@@ -144,11 +197,129 @@ pub async fn handle(State(state): State<Arc<AppState>>, req: Request) -> Respons
         else {
             return super::status(StatusCode::NOT_FOUND);
         };
-        let resp = calendar_response(&state, caller, &home, c, &calendars.mapped, &names).await;
+        let resp = view.collection(c, &names).await;
         return super::multistatus_response(xml::multistatus(&[resp]));
     }
     let rest = object.join("/");
     forward_keeping_headers(&state, pool, req, id, rest, &href).await
+}
+
+/// Nextcloud finds nothing in a subscription, and does not sync it at all.
+async fn empty_report(req: Request) -> Response {
+    let Ok(body) = axum::body::to_bytes(req.into_body(), 1024 * 1024).await else {
+        return super::status(StatusCode::PAYLOAD_TOO_LARGE);
+    };
+    if xml::mentions(&body, DAV, "sync-collection") {
+        return super::status(StatusCode::UNSUPPORTED_MEDIA_TYPE);
+    }
+    super::multistatus_response(xml::multistatus(&[]))
+}
+
+/// What a listing of the caller's calendars draws on.
+struct View<'a> {
+    state: &'a Arc<AppState>,
+    caller: Uuid,
+    home: &'a str,
+    mapped: &'a HashMap<Uuid, String>,
+    subscribed: &'a HashMap<Uuid, Subscription>,
+    components: &'a HashMap<Uuid, String>,
+    /// The client wants the events of subscriptions, not their source.
+    cached: bool,
+}
+
+impl View<'_> {
+    /// A calendar, or a subscription in the form this client gets it.
+    async fn collection(&self, c: &AccessibleCalendar, names: &[QualifiedName]) -> xml::Response {
+        let id: Uuid = c.calendar.id.parse().unwrap_or_default();
+        match self.subscribed.get(&id) {
+            None => self.calendar(c, false, names).await,
+            Some(_) if self.cached => self.calendar(c, true, names).await,
+            Some(s) => {
+                let href = format!(
+                    "{}{}/",
+                    self.home,
+                    super::seg(&uris::uri_of(self.mapped, id))
+                );
+                let principal = self.home.replace("/calendars/", "/principals/users/");
+                let token = sync_token(self.state, id, self.caller).await;
+                webcal::response(href, &principal, &c.calendar, s, token.as_deref(), names)
+            }
+        }
+    }
+
+    async fn calendar(
+        &self,
+        c: &AccessibleCalendar,
+        read_only: bool,
+        names: &[QualifiedName],
+    ) -> xml::Response {
+        let Self {
+            state,
+            caller,
+            home,
+            mapped,
+            ..
+        } = *self;
+        let id: Uuid = c.calendar.id.parse().unwrap_or_default();
+        let uri = uris::uri_of(mapped, id);
+        let mut r = xml::Response::new(format!("{home}{}/", super::seg(&uri)));
+        let privileges: Privileges = match c.access {
+            _ if read_only => CALENDAR_RO,
+            CalendarAccess::Read => CALENDAR_RO,
+            _ => CALENDAR_RW,
+        };
+        let mut token: Option<Option<String>> = None;
+        for n in names {
+            match (n.namespace.as_str(), n.name.as_str()) {
+                (DAV, "resourcetype") => {
+                    r.found(n, Value::Xml("<d:collection/><cal:calendar/>".into()))
+                }
+                (DAV, "displayname") => r.found(n, Value::Text(c.calendar.name.clone())),
+                (DAV, "current-user-privilege-set") => {
+                    r.found(n, collection::privilege_set(privileges))
+                }
+                (CALDAV, "supported-calendar-component-set") => {
+                    // Nextcloud's `personal` holds events only; tasks go to a
+                    // calendar of their own. Enoiko calendars hold both.
+                    let comps = match self.components.get(&id) {
+                        Some(c) => c.as_str(),
+                        None if uri == DEFAULT_URI => "VEVENT",
+                        None => "VEVENT,VTODO",
+                    };
+                    // Journals, which Nextcloud would take, have no place here.
+                    let comps: String = comps
+                        .split(',')
+                        .filter(|c| matches!(*c, "VEVENT" | "VTODO"))
+                        .map(|c| format!("<cal:comp name=\"{c}\"/>"))
+                        .collect();
+                    r.found(n, Value::Xml(comps))
+                }
+                (ICAL, "calendar-color") => match &c.calendar.color {
+                    Some(color) => r.found(n, Value::Text(color.clone())),
+                    None => r.missing(n),
+                },
+                (CALDAV, "calendar-description") => match &c.calendar.description {
+                    Some(d) if !d.is_empty() => r.found(n, Value::Text(d.clone())),
+                    _ => r.missing(n),
+                },
+                (CS, "getctag") | (DAV, "sync-token") => {
+                    if token.is_none() {
+                        token = Some(sync_token(state, id, caller).await);
+                    }
+                    match token.clone().flatten() {
+                        Some(t) => r.found(n, Value::Text(t)),
+                        None => r.missing(n),
+                    }
+                }
+                (DAV, "owner") => r.found(
+                    n,
+                    Value::href(&home.replace("/calendars/", "/principals/users/")),
+                ),
+                _ => r.missing(n),
+            }
+        }
+        r
+    }
 }
 
 /// Forward to upstream, keeping the client's `VCALENDAR` header lines
@@ -344,68 +515,6 @@ fn home_response(home: &str, names: &[QualifiedName]) -> xml::Response {
         match (n.namespace.as_str(), n.name.as_str()) {
             (DAV, "resourcetype") => r.found(n, Value::Xml("<d:collection/>".into())),
             (DAV, "current-user-privilege-set") => r.found(n, collection::privilege_set(HOME)),
-            _ => r.missing(n),
-        }
-    }
-    r
-}
-
-async fn calendar_response(
-    state: &Arc<AppState>,
-    caller: Uuid,
-    home: &str,
-    c: &AccessibleCalendar,
-    mapped: &HashMap<Uuid, String>,
-    names: &[QualifiedName],
-) -> xml::Response {
-    let id: Uuid = c.calendar.id.parse().unwrap_or_default();
-    let uri = uris::uri_of(mapped, id);
-    let mut r = xml::Response::new(format!("{home}{}/", super::seg(&uri)));
-    let privileges: Privileges = match c.access {
-        CalendarAccess::Read => CALENDAR_RO,
-        _ => CALENDAR_RW,
-    };
-    let mut token: Option<Option<String>> = None;
-    for n in names {
-        match (n.namespace.as_str(), n.name.as_str()) {
-            (DAV, "resourcetype") => {
-                r.found(n, Value::Xml("<d:collection/><cal:calendar/>".into()))
-            }
-            (DAV, "displayname") => r.found(n, Value::Text(c.calendar.name.clone())),
-            (DAV, "current-user-privilege-set") => {
-                r.found(n, collection::privilege_set(privileges))
-            }
-            (CALDAV, "supported-calendar-component-set") => {
-                // Nextcloud's `personal` holds events only; tasks go to a
-                // calendar of their own. Enoiko calendars hold both.
-                let comps = if uri == DEFAULT_URI {
-                    "<cal:comp name=\"VEVENT\"/>"
-                } else {
-                    "<cal:comp name=\"VEVENT\"/><cal:comp name=\"VTODO\"/>"
-                };
-                r.found(n, Value::Xml(comps.into()))
-            }
-            (ICAL, "calendar-color") => match &c.calendar.color {
-                Some(color) => r.found(n, Value::Text(color.clone())),
-                None => r.missing(n),
-            },
-            (CALDAV, "calendar-description") => match &c.calendar.description {
-                Some(d) if !d.is_empty() => r.found(n, Value::Text(d.clone())),
-                _ => r.missing(n),
-            },
-            (CS, "getctag") | (DAV, "sync-token") => {
-                if token.is_none() {
-                    token = Some(sync_token(state, id, caller).await);
-                }
-                match token.clone().flatten() {
-                    Some(t) => r.found(n, Value::Text(t)),
-                    None => r.missing(n),
-                }
-            }
-            (DAV, "owner") => r.found(
-                n,
-                Value::href(&home.replace("/calendars/", "/principals/users/")),
-            ),
             _ => r.missing(n),
         }
     }

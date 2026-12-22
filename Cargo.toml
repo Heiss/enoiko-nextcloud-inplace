@@ -315,6 +315,9 @@ font8x8 = "0.3.1"
 # Nextcloud in-place layer: runs the photo models without a native library
 # (inplace/docs/decisions/photo-ml-in-rust.md).
 tract-onnx = "0.23.12"
+# Nextcloud in-place layer: TOTP codes (src/inplace/totp.rs).
+hmac = "0.13.0"
+sha1 = "0.11.0"
 
 [features]
 default = []

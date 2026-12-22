@@ -26,7 +26,7 @@
 //!   so a change inside a share reaches the recipient's root.
 //!
 //! Not yet (the decision's later steps): transfers across a mount boundary
-//! (refused with 403), chunked uploads into a mount, group shares.
+//! (refused with 403), chunked uploads into a mount.
 
 use std::sync::Arc;
 
@@ -170,29 +170,51 @@ pub async fn mounts(state: &Arc<AppState>, session: &NcSession) -> Result<Vec<Mo
 }
 
 async fn load(pool: &PgPool, recipient: Uuid) -> Result<Vec<Row>, AppError> {
+    // Grants to the recipient and to every group they belong to, nested
+    // groups included. A resource reached more than once is one mount with
+    // the strongest role (the enum sorts strongest first), as Nextcloud
+    // merges a user share and a group share of the same node.
+    //
     // `t.target IS NULL` with a row = hidden by the recipient (`''` here);
-    // no row = not placed yet (NULL here).
+    // no row = not placed yet (NULL here). The importer writes one row per
+    // member of a group share, so the key never names the group.
     sqlx::query_as::<_, Row>(
-        "SELECT CASE WHEN t.recipient_id IS NULL THEN NULL ELSE COALESCE(t.target, '') END AS target,
-                g.resource_type::text AS resource_type, g.resource_id,
+        "WITH RECURSIVE groups(group_id) AS (
+             SELECT sgm.group_id FROM auth.subject_group_members sgm
+              WHERE sgm.member_user_id = $1
+             UNION
+             SELECT sgm.group_id FROM auth.subject_group_members sgm
+               JOIN groups ON sgm.member_group_id = groups.group_id
+         ),
+         reached AS (
+             SELECT DISTINCT ON (g.resource_type::text, g.resource_id)
+                    g.resource_type::text AS resource_type, g.resource_id,
+                    g.role::text AS role, g.granted_at
+               FROM storage.role_grants g
+              WHERE ((g.subject_type::text = 'user' AND g.subject_id = $1)
+                  OR (g.subject_type::text = 'group'
+                      AND g.subject_id IN (SELECT group_id FROM groups)))
+                AND (g.expires_at IS NULL OR g.expires_at > now())
+              ORDER BY g.resource_type::text, g.resource_id, g.role ASC, g.granted_at
+         )
+         SELECT CASE WHEN t.recipient_id IS NULL THEN NULL ELSE COALESCE(t.target, '') END AS target,
+                r.resource_type, r.resource_id,
                 COALESCE(fo.name, fi.name) AS name,
                 COALESCE(n.nc_uid, u.username) AS owner_uid,
-                g.role::text AS role
-           FROM storage.role_grants g
-           LEFT JOIN storage.folders fo ON g.resource_type::text = 'folder' AND fo.id = g.resource_id
-           LEFT JOIN storage.files fi ON g.resource_type::text = 'file' AND fi.id = g.resource_id
+                r.role
+           FROM reached r
+           LEFT JOIN storage.folders fo ON r.resource_type = 'folder' AND fo.id = r.resource_id
+           LEFT JOIN storage.files fi ON r.resource_type = 'file' AND fi.id = r.resource_id
            JOIN storage.drives d ON d.id = COALESCE(fo.drive_id, fi.drive_id)
            JOIN auth.users u ON u.id = d.default_for_user
            LEFT JOIN inplace.nc_uids n ON n.user_id = u.id
            LEFT JOIN inplace.nc_share_targets t
-                  ON t.recipient_id = g.subject_id
-                 AND t.resource_type = g.resource_type::text
-                 AND t.resource_id = g.resource_id
-          WHERE g.subject_type::text = 'user' AND g.subject_id = $1
-            AND d.kind = 'personal' AND d.default_for_user <> $1
-            AND (g.expires_at IS NULL OR g.expires_at > now())
+                  ON t.recipient_id = $1
+                 AND t.resource_type = r.resource_type
+                 AND t.resource_id = r.resource_id
+          WHERE d.kind = 'personal' AND d.default_for_user <> $1
             AND NOT COALESCE(fo.is_trashed, fi.is_trashed, FALSE)
-          ORDER BY g.granted_at, g.resource_id",
+          ORDER BY r.granted_at, r.resource_id",
     )
     .bind(recipient)
     .fetch_all(pool)
@@ -709,7 +731,7 @@ impl Listing {
         }
         let root = nc_collection_href(&self.session.raw_username, "");
         let folder = Folder { root, etags };
-        map_responses(r, move |block| folder.fold(block))
+        crate::inplace::multistatus::map_responses(r, move |block| folder.fold(block))
     }
 }
 
@@ -775,67 +797,6 @@ fn between<'a>(text: &'a str, open: &str, close: &str) -> Option<&'a str> {
     Some(&text[start..start + len])
 }
 
-/// Apply `f` to each complete `<d:response>…</d:response>` of a streamed
-/// multistatus; everything between responses passes through unchanged.
-fn map_responses(
-    r: Response<Body>,
-    f: impl Fn(Vec<u8>) -> Vec<u8> + Send + 'static,
-) -> Response<Body> {
-    let (mut parts, body) = r.into_parts();
-    parts.headers.remove(header::CONTENT_LENGTH);
-    let mut stream = body.into_data_stream();
-    let out = async_stream::stream! {
-        let mut buf: Vec<u8> = Vec::new();
-        while let Some(chunk) = stream.next().await {
-            match chunk {
-                Ok(c) => {
-                    buf.extend_from_slice(&c);
-                    let out = drain_responses(&mut buf, &f);
-                    if !out.is_empty() {
-                        yield Ok::<Bytes, axum::Error>(Bytes::from(out));
-                    }
-                }
-                Err(e) => {
-                    yield Err(e);
-                    return;
-                }
-            }
-        }
-        if !buf.is_empty() {
-            yield Ok(Bytes::from(buf));
-        }
-    };
-    Response::from_parts(parts, Body::from_stream(out))
-}
-
-/// Emit everything in `buf` up to the last complete response, each
-/// response passed through `f`; keep the rest for the next chunk.
-fn drain_responses(buf: &mut Vec<u8>, f: &impl Fn(Vec<u8>) -> Vec<u8>) -> Vec<u8> {
-    const OPEN: &[u8] = b"<d:response>";
-    const CLOSE: &[u8] = b"</d:response>";
-    let mut out = Vec::new();
-    let mut i = 0;
-    loop {
-        let Some(start) = find_bytes(&buf[i..], OPEN).map(|s| s + i) else {
-            // No response starts here; keep a tail that could begin one.
-            let keep = buf.len().saturating_sub(OPEN.len() - 1).max(i);
-            out.extend_from_slice(&buf[i..keep]);
-            i = keep;
-            break;
-        };
-        let Some(end) = find_bytes(&buf[start..], CLOSE).map(|e| e + start + CLOSE.len()) else {
-            out.extend_from_slice(&buf[i..start]);
-            i = start;
-            break;
-        };
-        out.extend_from_slice(&buf[i..start]);
-        out.extend_from_slice(&f(buf[start..end].to_vec()));
-        i = end;
-    }
-    buf.drain(..i);
-    out
-}
-
 /// A mount root's own `<d:response>`, as a `Depth: 0` PROPFIND inside it
 /// answers it, mapped. `None` when the share is no longer readable.
 async fn mount_entry(
@@ -866,13 +827,9 @@ async fn mount_entry(
     .ok()?;
     let r = rewrite(r, rules_for(&session.raw_username, m));
     let body = axum::body::to_bytes(r.into_body(), 1 << 20).await.ok()?;
-    let start = find_bytes(&body, b"<d:response>")?;
-    let end = find_bytes(&body, b"</d:multistatus>")?;
+    let start = crate::inplace::multistatus::find_bytes(&body, b"<d:response>")?;
+    let end = crate::inplace::multistatus::find_bytes(&body, b"</d:multistatus>")?;
     Some(body[start..end].to_vec())
-}
-
-fn find_bytes(hay: &[u8], needle: &[u8]) -> Option<usize> {
-    hay.windows(needle.len()).position(|w| w == needle)
 }
 
 /// Apply `rules` to a body as it streams. Only XML answers are touched.
@@ -1046,26 +1003,6 @@ mod tests {
         };
         let root2 = String::from_utf8(changed.fold(resp("/remote.php/dav/files/Alice/"))).unwrap();
         assert_ne!(root, root2);
-    }
-
-    #[test]
-    fn responses_are_found_across_chunks() {
-        let mut buf = Vec::new();
-        let f = |b: Vec<u8>| b.to_ascii_uppercase();
-        let mut out = Vec::new();
-        for chunk in [
-            "<ms><d:resp",
-            "onse>a</d:res",
-            "ponse><d:response>b</d:response></ms>",
-        ] {
-            buf.extend_from_slice(chunk.as_bytes());
-            out.extend(drain_responses(&mut buf, &f));
-        }
-        out.extend(buf);
-        assert_eq!(
-            String::from_utf8(out).unwrap(),
-            "<ms><D:RESPONSE>A</D:RESPONSE><D:RESPONSE>B</D:RESPONSE></ms>"
-        );
     }
 
     #[test]

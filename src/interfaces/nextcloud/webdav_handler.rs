@@ -267,21 +267,27 @@ pub async fn handle_nc_webdav(
     subpath: String,
 ) -> Result<Response<Body>, AppError> {
     // inplace seam: incoming shares mounted into the tree (src/inplace/share_mounts.rs).
+    // inplace seam: `nc:system-tags` when asked for (src/inplace/dav/tag_props.rs).
     use crate::inplace::share_mounts::Entered;
     session.require_chroot()?;
-    match crate::inplace::share_mounts::enter(&state, req, session, subpath).await? {
-        Entered::Done(r) => Ok(r),
+    let (req, tag_props) = crate::inplace::dav::tag_props::requested(req, &session.user).await?;
+    let r = match crate::inplace::share_mounts::enter(&state, req, session, subpath).await? {
+        Entered::Done(r) => r,
         Entered::Inside(req, session, subpath, inside) => {
-            Ok(inside.map(Box::pin(handle_nc_webdav_own(state, req, session, subpath)).await?))
+            inside.map(Box::pin(handle_nc_webdav_own(state.clone(), req, session, subpath)).await?)
         }
         Entered::Own(req, session, subpath, listing) => {
             let r = handle_nc_webdav_own(state.clone(), req, session, subpath).await?;
-            Ok(match listing {
+            match listing {
                 Some(l) => l.append(&state, r).await,
                 None => r,
-            })
+            }
         }
-    }
+    };
+    Ok(match tag_props {
+        Some(t) => t.apply(&state, r),
+        None => r,
+    })
 }
 
 /// Upstream's dispatch, on the caller's own tree or (inplace) on the tree

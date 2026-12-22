@@ -186,6 +186,10 @@ def compare(base: str, uid: str, want: dict):
                  " JOIN storage.nextcloud_object_ids o ON o.object_id = a.file_id"
                  f" WHERE o.id = {plan} AND NOT t.user_visible"), "Hidden|f", f"{uid}: the hidden tag stays hidden")
 
+    for path, due in want.get("reminders", {}).items():
+        same(c.reminder(want["tree"][path]["fileid"]), due, f"{uid}: reminder on {path}")
+    same(c.subscriptions(), want.get("subscriptions", {}), f"{uid}: calendar subscriptions")
+
     # ── calendars and contacts ───────────────────────────────────────────
     cals = f"/remote.php/dav/calendars/{q(uid)}"
     books = f"/remote.php/dav/addressbooks/users/{q(uid)}"
@@ -255,6 +259,10 @@ def shares(base: str, want: dict):
           f"bob|{ids['/Empty folder']}|/Empty folder (2)", f"carol.smith|{ids['/Photos']}|",
           f"carol.smith|{ids['/Empty folder']}|/Empty folder (2)"], key=lambda x: (x.split("|")[0], int(x.split("|")[1]))),
          "where recipients had what was shared with them")
+
+    fileid, due = want["shared_reminder"]
+    bob = Client(base, "bob", users["bob"]["app_passwords"][0])
+    same(bob.reminder(fileid), due, "bob's reminder on a folder of Alice's")
 
     print("  recipients reach what was shared with them, and nothing else")
     folder = {p: sql(f"SELECT object_id FROM storage.nextcloud_object_ids WHERE id = {i}")

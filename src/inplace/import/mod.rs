@@ -11,6 +11,7 @@ mod account;
 mod files;
 mod php_config;
 mod pim;
+mod reminders;
 mod report;
 mod shares;
 mod source;

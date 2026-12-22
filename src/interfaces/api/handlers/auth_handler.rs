@@ -579,6 +579,15 @@ pub async fn login(
             Ok(response)
         }
         Err(err) => {
+            // inplace seam: TOTP answers; a missing code is no failed attempt.
+            if let Some((e, failed)) = crate::inplace::totp::wire_error(&err) {
+                if failed {
+                    auth_service
+                        .login_lockout
+                        .record_failure(&dto.username, &client_ip);
+                }
+                return Err(e);
+            }
             // ── Record failed attempt for lockout tracking ──
             auth_service
                 .login_lockout

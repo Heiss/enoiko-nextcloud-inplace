@@ -17,9 +17,12 @@ pub struct Report {
     pub favorites: u64,
     /// Tags on files and folders.
     pub tagged: u64,
+    pub reminders: u64,
     pub app_passwords: u64,
     pub calendars: u64,
     pub calendar_objects: u64,
+    /// Calendars on other servers the account follows.
+    pub subscriptions: u64,
     pub address_books: u64,
     pub contacts: u64,
     /// Data that should have come over and did not. Any entry keeps the
@@ -46,7 +49,7 @@ impl Report {
 
     pub fn print(&self) {
         println!(
-            "  {} files in {} folders ({} MiB, {} already stored), {} old versions, {} in the trash, {} favourites, {} tags",
+            "  {} files in {} folders ({} MiB, {} already stored), {} old versions, {} in the trash, {} favourites, {} tags, {} reminders",
             self.files,
             self.folders,
             self.bytes.div_ceil(1024 * 1024),
@@ -54,12 +57,14 @@ impl Report {
             self.versions,
             self.trashed,
             self.favorites,
-            self.tagged
+            self.tagged,
+            self.reminders
         );
         println!(
-            "  {} calendars with {} objects, {} address books with {} contacts, {} app passwords",
+            "  {} calendars with {} objects, {} calendar subscriptions, {} address books with {} contacts, {} app passwords",
             self.calendars,
             self.calendar_objects,
+            self.subscriptions,
             self.address_books,
             self.contacts,
             self.app_passwords

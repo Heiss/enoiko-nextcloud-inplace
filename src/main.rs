@@ -941,6 +941,8 @@ async fn run(config: common::config::AppConfig) -> Result<(), Box<dyn std::error
     // Build Nextcloud routes if enabled
     let nextcloud_router = if config.nextcloud.enabled {
         use oxicloud::interfaces::nextcloud::routes::nextcloud_routes_with_state;
+        // inplace seam: due reminders and calendar subscriptions.
+        oxicloud::inplace::start_background(app_state.clone());
         Some(nextcloud_routes_with_state(app_state.clone()))
     } else {
         None

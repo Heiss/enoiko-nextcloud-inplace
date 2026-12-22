@@ -54,18 +54,48 @@ pub async fn list(
     Ok(rows.into_iter().collect())
 }
 
-/// Record the URI of a collection. A URI already taken is left alone.
+/// Record the URI of a collection. `false`: another one of the account has
+/// that URI, or the collection already has one; nothing is changed.
 pub async fn insert(
     pool: &PgPool,
     kind: Kind,
     id: Uuid,
     owner: Uuid,
     uri: &str,
-) -> Result<(), sqlx::Error> {
-    sqlx::query(kind.insert_sql())
+) -> Result<bool, sqlx::Error> {
+    let done = sqlx::query(kind.insert_sql())
         .bind(id)
         .bind(owner)
         .bind(uri)
+        .execute(pool)
+        .await?;
+    Ok(done.rows_affected() > 0)
+}
+
+/// What each calendar was created for, `VEVENT,VTODO`, where that is known.
+pub async fn components(
+    pool: &PgPool,
+    calendars: &[Uuid],
+) -> Result<HashMap<Uuid, String>, sqlx::Error> {
+    let rows: Vec<(Uuid, String)> = sqlx::query_as(
+        "SELECT calendar_id, components FROM inplace.nc_calendars
+          WHERE calendar_id = ANY($1) AND components IS NOT NULL",
+    )
+    .bind(calendars)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows.into_iter().collect())
+}
+
+/// Record what a calendar, which has a URI already, is for.
+pub async fn set_components(
+    pool: &PgPool,
+    calendar: Uuid,
+    components: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("UPDATE inplace.nc_calendars SET components = $2 WHERE calendar_id = $1")
+        .bind(calendar)
+        .bind(components)
         .execute(pool)
         .await?;
     Ok(())

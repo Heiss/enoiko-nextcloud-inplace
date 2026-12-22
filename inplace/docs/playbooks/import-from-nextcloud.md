@@ -63,6 +63,13 @@ waits for. Run it again after those. It imports each share once, so what users
 change in Enoiko stays. What it leaves out and why:
 [decision](../decisions/importer-shares-last.md).
 
+# Subscribed web calendars
+
+Only the address and the settings come over. The server fetches the events
+itself once it runs. For calendars on the local network, start it with
+`ENOIKO_NEXTCLOUD_ALLOW_LOCAL_FEEDS=true`; without that they stay empty
+([why](../decisions/nc-calendar-subscriptions.md)).
+
 # Test it
 
     just inplace nc-import            # reuses the prepared Nextcloud

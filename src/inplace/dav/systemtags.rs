@@ -39,6 +39,7 @@ use crate::application::ports::file_ports::FileRetrievalUseCase;
 use crate::application::ports::folder_ports::FolderUseCase;
 use crate::common::di::AppState;
 use crate::domain::entities::user::UserRole;
+use crate::domain::errors::{DomainError, ErrorKind};
 use crate::domain::services::authorization::{Permission, Resource, Subject};
 use crate::interfaces::errors::AppError;
 
@@ -65,13 +66,13 @@ const TAG_COLUMNS: &str = "t.id, t.name, t.user_visible, t.user_assignable, t.co
 
 /// A file or folder, as a tag assignment names it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Object {
+pub(in crate::inplace) enum Object {
     File(Uuid),
     Folder(Uuid),
 }
 
 impl Object {
-    fn resource(self) -> Resource {
+    pub(in crate::inplace) fn resource(self) -> Resource {
         match self {
             Object::File(id) => Resource::File(id),
             Object::Folder(id) => Resource::Folder(id),
@@ -79,7 +80,7 @@ impl Object {
     }
 
     /// `(file_id, folder_id)`, one of them NULL.
-    fn columns(self) -> (Option<Uuid>, Option<Uuid>) {
+    pub(in crate::inplace) fn columns(self) -> (Option<Uuid>, Option<Uuid>) {
         match self {
             Object::File(id) => (Some(id), None),
             Object::Folder(id) => (None, Some(id)),
@@ -111,6 +112,49 @@ struct TagChanges {
     color: Option<String>,
 }
 
+/// The file or folder with Nextcloud id `nc_id`, if `caller` may read it.
+pub(in crate::inplace) async fn find_object(
+    state: &AppState,
+    pool: &PgPool,
+    caller: Uuid,
+    nc_id: i64,
+) -> Result<Option<Object>, AppError> {
+    let row: Option<(String, Uuid)> = sqlx::query_as(
+        "SELECT object_type, object_id FROM storage.nextcloud_object_ids WHERE id = $1",
+    )
+    .bind(nc_id)
+    .fetch_optional(pool)
+    .await
+    .map_err(db_error)?;
+    // "May not" is as good as "is not"; "could not find out" is neither.
+    let hidden = |e: DomainError| match e.kind {
+        ErrorKind::NotFound | ErrorKind::AccessDenied => Ok(None),
+        _ => Err(AppError::from(e)),
+    };
+    let subject = Subject::User(caller);
+    let apps = &state.applications;
+    Ok(match row {
+        Some((kind, id)) if kind == "file" => apps
+            .file_retrieval_service
+            .get_file_with_perms(&id.to_string(), subject)
+            .await
+            .map(|_| Some(Object::File(id)))
+            .or_else(hidden)?,
+        Some((kind, id)) if kind == "folder" => apps
+            .folder_service
+            .get_folder_with_perms(&id.to_string(), subject)
+            .await
+            .map(|_| Some(Object::Folder(id)))
+            .or_else(hidden)?,
+        _ => None,
+    })
+}
+
+/// An admin sees and assigns every tag, as in Nextcloud.
+pub(super) fn is_admin(caller: &CurrentCaller) -> bool {
+    caller.kind.is_internal() && caller.kind.role().at_least(UserRole::Admin)
+}
+
 /// The tag operations, each authorised for `caller`.
 struct SystemTags<'a> {
     state: &'a Arc<AppState>,
@@ -120,7 +164,7 @@ struct SystemTags<'a> {
 
 impl SystemTags<'_> {
     fn is_admin(&self) -> bool {
-        self.caller.kind.is_internal() && self.caller.kind.role().at_least(UserRole::Admin)
+        is_admin(self.caller)
     }
 
     fn can_see(&self, t: &Tag) -> bool {
@@ -246,43 +290,15 @@ impl SystemTags<'_> {
         Ok(())
     }
 
-    /// The file or folder with Nextcloud id `nc_id`, if the caller may
-    /// read it.
     async fn object(&self, nc_id: i64) -> Result<Object, AppError> {
-        let not_found = || {
-            refuse(
-                StatusCode::NOT_FOUND,
-                "Entity does not exist or is not available",
-            )
-        };
-        let row: Option<(String, Uuid)> = sqlx::query_as(
-            "SELECT object_type, object_id FROM storage.nextcloud_object_ids WHERE id = $1",
-        )
-        .bind(nc_id)
-        .fetch_optional(self.pool)
-        .await
-        .map_err(db_error)?;
-        let (kind, id) = row.ok_or_else(not_found)?;
-        let subject = Subject::User(self.caller.id);
-        let apps = &self.state.applications;
-        let object = match kind.as_str() {
-            "file" => {
-                apps.file_retrieval_service
-                    .get_file_with_perms(&id.to_string(), subject)
-                    .await
-                    .map_err(|_| not_found())?;
-                Object::File(id)
-            }
-            "folder" => {
-                apps.folder_service
-                    .get_folder_with_perms(&id.to_string(), subject)
-                    .await
-                    .map_err(|_| not_found())?;
-                Object::Folder(id)
-            }
-            _ => return Err(not_found()),
-        };
-        Ok(object)
+        find_object(self.state, self.pool, self.caller.id, nc_id)
+            .await?
+            .ok_or_else(|| {
+                refuse(
+                    StatusCode::NOT_FOUND,
+                    "Entity does not exist or is not available",
+                )
+            })
     }
 
     async fn tags_of(&self, object: Object) -> Result<Vec<Tag>, AppError> {

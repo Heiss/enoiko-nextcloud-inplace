@@ -1001,7 +1001,10 @@ pub fn create_api_routes(app_state: &Arc<AppState>) -> GatedRouter<Arc<AppState>
     // `/api/admin/transfer-ownership` tightens to Owner, which
     // `require_admin` could not express at all; that refusal lives in the
     // service until `admin_routes()` can declare per verb.
-    let admin_router = admin_handler::admin_routes(app_state).with_state(app_state.clone());
+    // inplace seam: Nextcloud OAuth2 client management (src/inplace/oauth2_api.rs).
+    let admin_router = admin_handler::admin_routes(app_state)
+        .merge(crate::inplace::oauth2_api::admin_routes())
+        .with_state(app_state.clone());
     router = router.nest(
         "/admin",
         // Both axes in one slice: a repeated AXIS is the boot error, two
@@ -1187,7 +1190,11 @@ impl ApiSubRouters {
             refresh: auth_handler::refresh_route(),
             auth_public: auth_handler::auth_public_routes(),
             auth_protected: auth_handler::auth_protected_routes(),
-            app_passwords: app_password_handler::app_password_routes(),
+            // inplace seam: TOTP enrolment and OAuth2 consent share the app
+            // passwords' stack.
+            app_passwords: app_password_handler::app_password_routes()
+                .merge(crate::inplace::totp_api::routes())
+                .merge(crate::inplace::oauth2_api::routes()),
             opaque_register: opaque_auth_handler::opaque_register_routes(),
             opaque_login: opaque_auth_handler::opaque_login_routes(),
             opaque_params: opaque_auth_handler::opaque_params_routes(),
