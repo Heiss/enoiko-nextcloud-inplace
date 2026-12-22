@@ -11,6 +11,7 @@ pub mod capabilities;
 #[cfg(all(test, feature = "integration_tests"))]
 mod chunk_order_tests;
 pub mod dav;
+mod direct_editing;
 pub mod download_limit;
 pub mod file_locks;
 pub mod files;
@@ -20,6 +21,7 @@ pub mod legacy_webdav;
 pub mod links;
 pub mod mount_transfer;
 pub mod multistatus;
+mod nc_dav;
 pub mod nc_etags;
 pub mod nc_profile;
 pub mod nc_tokens;
@@ -59,6 +61,7 @@ pub fn routes(
     axum::Router::new()
         .merge(activity::routes(state.clone()))
         .merge(dav::routes(state.clone()))
+        .merge(direct_editing::routes(state.clone()))
         .merge(file_locks::routes(state.clone()))
         .merge(download_limit::routes(state.clone()))
         .merge(notes::routes(state.clone()))
@@ -77,6 +80,7 @@ pub fn routes(
 pub fn declare_policies(reg: &mut crate::application::services::scope_table::PolicyRegistry) {
     activity::declare_policies(reg);
     dav::declare_policies(reg);
+    direct_editing::declare_policies(reg);
     file_locks::declare_policies(reg);
     download_limit::declare_policies(reg);
     notes::declare_policies(reg);
@@ -93,6 +97,7 @@ pub fn declare_policies(reg: &mut crate::application::services::scope_table::Pol
 pub fn non_spec_ops() -> Vec<crate::application::ports::scope_ports::Op> {
     let mut ops = dav::non_spec_ops();
     ops.extend(activity::non_spec_ops());
+    ops.extend(direct_editing::non_spec_ops());
     ops.extend(file_locks::non_spec_ops());
     ops.extend(download_limit::non_spec_ops());
     ops.extend(notes::non_spec_ops());

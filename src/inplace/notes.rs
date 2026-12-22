@@ -22,8 +22,8 @@ use std::sync::Arc;
 use axum::{
     Json, Router,
     body::Body,
-    extract::{Path, Query, Request, State},
-    http::{HeaderMap, HeaderValue, Method, StatusCode, header},
+    extract::{Path, Query, State},
+    http::{HeaderMap, HeaderValue, StatusCode, header},
     middleware,
     response::{IntoResponse, Response},
     routing::get,
@@ -46,7 +46,7 @@ use crate::domain::services::authorization::Subject;
 use crate::interfaces::errors::AppError;
 use crate::interfaces::nextcloud::basic_auth_middleware::basic_auth_middleware;
 use crate::interfaces::nextcloud::session::SharedNcSession;
-use crate::interfaces::nextcloud::webdav_handler::{self, nc_to_internal_path};
+use crate::interfaces::nextcloud::webdav_handler::nc_to_internal_path;
 
 const NOTES: &str = "/index.php/apps/notes/api/v1/notes";
 const NOTE: &str = "/index.php/apps/notes/api/v1/notes/{id}";
@@ -579,8 +579,7 @@ impl Ctx {
             .ok_or_else(|| AppError::not_found("note not found"))
     }
 
-    /// Run a WebDAV request on the session's file tree through upstream's
-    /// Nextcloud handler.
+    /// Run a WebDAV request on the session's file tree.
     async fn dav(
         &self,
         method: &str,
@@ -588,27 +587,7 @@ impl Ctx {
         headers: &[(&str, String)],
         body: Body,
     ) -> Result<Response, AppError> {
-        let uri = format!(
-            "/remote.php/dav/files/{}/{}",
-            urlencoding::encode(&self.session.raw_username),
-            delegate::encode_path(subpath)
-        );
-        let mut req = Request::builder()
-            .method(Method::from_bytes(method.as_bytes()).unwrap_or(Method::GET))
-            .uri(uri);
-        for (k, v) in headers {
-            req = req.header(*k, v);
-        }
-        let req = req
-            .body(body)
-            .map_err(|_| AppError::bad_request("invalid note path"))?;
-        webdav_handler::handle_nc_webdav(
-            self.state.clone(),
-            req,
-            self.session.clone(),
-            subpath.to_owned(),
-        )
-        .await
+        super::nc_dav::call(&self.state, &self.session, method, subpath, headers, body).await
     }
 
     /// Create the notes folder and `category` below it where missing.
