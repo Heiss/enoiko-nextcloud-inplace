@@ -62,8 +62,15 @@ Enoiko's photo page shows the same albums under "Albums", through
 `/api/photos/albums` (`src/inplace/photos/albums_api.rs`): one service
 decides for the page and for DAV. The page loads photos by way of the album,
 because the files of other people are closed to the viewer anywhere else.
-Two differences to DAV: a rename never replaces an album that has the name
-(409), and changing whom an album is shared with needs the `sharing` scope.
+One difference to DAV: a rename never replaces an album that has the name
+(409).
+
+**Changing whom an album is shared with needs the `sharing` scope**, on the
+page and over DAV, as creating any other share does. App passwords from the
+login flow and imported ones
+[have it](nc-app-password-sharing.md); one made by hand gets it when its
+owner picks it. Without it the whole `PROPPATCH` is a 403 and changes
+nothing. Nextcloud has no such scopes.
 
 **`places/<town>/` lists photos by where they were taken.** The town is the
 nearest one in GeoNames' `cities1000`, whose names Nextcloud uses too. The
@@ -121,9 +128,6 @@ against the 35.0.4 reference and against Enoiko.
 * **The DAV tree of the app `recognize`** (`/remote.php/dav/recognize/`). It is an
   app of its own and not measured. Faces are found by the
   [photo catalogue](photo-ml-in-rust.md).
-* **The `sharing` scope over DAV.** An app password that may write files may
-  share an album. It should need `sharing` too, once app passwords from the login
-  flow carry it.
 
 # Import
 
