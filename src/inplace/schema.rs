@@ -583,6 +583,27 @@ const STEPS: &[(i32, &str)] = &[
          );
          CREATE INDEX nc_album_files_file ON inplace.nc_album_files (file_id);",
     ),
+    (
+        202,
+        // Shared albums. A collaborator is an account, a group or a public
+        // link. `added_by` NULL: the album's owner added the photo.
+        "CREATE TABLE inplace.nc_album_collaborators (
+            id         BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+            album_id   BIGINT NOT NULL REFERENCES inplace.nc_albums (id) ON DELETE CASCADE,
+            user_id    UUID REFERENCES auth.users (id) ON DELETE CASCADE,
+            group_id   UUID REFERENCES auth.subject_groups (id) ON DELETE CASCADE,
+            link_token TEXT UNIQUE,
+            CHECK (num_nonnulls(user_id, group_id, link_token) = 1),
+            UNIQUE (album_id, user_id),
+            UNIQUE (album_id, group_id)
+         );
+         CREATE INDEX nc_album_collaborators_user
+             ON inplace.nc_album_collaborators (user_id) WHERE user_id IS NOT NULL;
+         CREATE INDEX nc_album_collaborators_group
+             ON inplace.nc_album_collaborators (group_id) WHERE group_id IS NOT NULL;
+         ALTER TABLE inplace.nc_album_files
+             ADD COLUMN added_by UUID REFERENCES auth.users (id) ON DELETE CASCADE;",
+    ),
 ];
 
 /// Arbitrary, fixed: the advisory-lock key of the layer's migrator.

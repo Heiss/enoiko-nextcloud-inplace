@@ -20,7 +20,7 @@ their entries is part of the item's PR.
 | 4 | Trial run on a copy with an unchanged desktop client and an unchanged Android device | open | `tests/nextcloudcmd/` + manual checklist |
 | 5 | Notes API (done, [decision](../decisions/nc-notes-api.md)) and OCS Share API (public links done, [decision](../decisions/nc-share-api.md); user shares next), then notifications (list done, [decision](../decisions/nc-file-reminders.md)) and activity; display names (done, [decision](../decisions/nc-display-names.md)); provisioning API, then Nextcloud's Behat suites via `occ_shim.py` | open | `notes.*`, `sharing.*`, `notifications.*` |
 | 6 | File versions ✓, system tags (DAV ✓, file-list prop open), TOTP, OAuth2 clients | in progress | `files.versions` ✓ + new scenarios |
-| 7 | Photo catalogue instead of an Immich import, which is not wanted: faces, tags and search by meaning on the photos in Files ([decision](../decisions/photo-ml-in-rust.md)) | in progress: index, tags, unified search and worker done; [albums over DAV](../decisions/nc-photo-albums.md) and search in the web UI done; open: shared albums, places, sentences in German | `src/inplace/photos/` tests |
+| 7 | Photo catalogue instead of an Immich import, which is not wanted: faces, tags and search by meaning on the photos in Files ([decision](../decisions/photo-ml-in-rust.md)) | in progress: index, tags, unified search and worker done; [albums over DAV](../decisions/nc-photo-albums.md) and search in the web UI and shared albums with public links done, in the web UI too; open: places | `src/inplace/photos/` tests |
 
 The current numbers per scenario are in the [baseline](compat-baseline.md).
 Decisions behind the order: item 0 first so every later item is measured

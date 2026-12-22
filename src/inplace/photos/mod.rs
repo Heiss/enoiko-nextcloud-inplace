@@ -12,6 +12,7 @@
 //! Decision: `inplace/docs/decisions/photo-ml-in-rust.md`; how to run it:
 //! `inplace/docs/playbooks/photo-catalogue.md`.
 
+pub mod albums_api;
 pub mod analyzer;
 pub mod cli;
 mod config;

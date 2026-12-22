@@ -14,6 +14,8 @@
 //! the case-preserving uid (`super::nc_uid`) are the same as for `files/`.
 
 mod addressbooks;
+mod album_page;
+pub(in crate::inplace) mod albums;
 mod calendars;
 mod collection;
 pub(crate) mod delegate;
@@ -37,7 +39,7 @@ use axum::{
     http::{HeaderValue, Method, StatusCode, header},
     middleware::{self, Next},
     response::{IntoResponse, Response},
-    routing::any,
+    routing::{any, get},
 };
 
 use crate::common::di::AppState;
@@ -92,6 +94,8 @@ pub fn routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
         .route("/remote.php/dav/photos/{user}", any(photos::handle))
         .route("/remote.php/dav/photos/{user}/", any(photos::handle))
         .route("/remote.php/dav/photos/{user}/{*rest}", any(photos::handle))
+        .route(PHOTO_PREVIEW[0], get(photos::preview))
+        .route(PHOTO_PREVIEW[1], get(photos::preview))
         .route("/remote.php/dav/systemtags", any(systemtags::handle_tags))
         .route("/remote.php/dav/systemtags/", any(systemtags::handle_tags))
         .route(
@@ -108,7 +112,30 @@ pub fn routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
         ))
         .layer(middleware::from_fn_with_state(state, basic_auth_middleware));
 
-    Router::new().merge(root).merge(protected)
+    // The token in the address is the credential.
+    let mut public = Router::new()
+        .route(
+            "/remote.php/dav/photospublic/{token}",
+            any(photos::handle_public),
+        )
+        .route(
+            "/remote.php/dav/photospublic/{token}/",
+            any(photos::handle_public),
+        )
+        .route(
+            "/remote.php/dav/photospublic/{token}/{*rest}",
+            any(photos::handle_public),
+        );
+    for base in ["/index.php/apps/photos", "/apps/photos"] {
+        public = public
+            .route(&format!("{base}/public/{{token}}"), get(album_page::page))
+            .route(
+                &format!("{base}/api/v1/publicPreview/{{id}}"),
+                get(photos::public_preview),
+            );
+    }
+
+    Router::new().merge(root).merge(protected).merge(public)
 }
 
 async fn auth_unless_probe(state: State<Arc<AppState>>, request: Request, next: Next) -> Response {
@@ -152,8 +179,11 @@ fn http_date(secs: i64) -> String {
         .unwrap_or_default()
 }
 
+/// As Nextcloud writes it, which leaves parentheses alone.
 fn seg(s: &str) -> String {
-    urlencoding::encode(s).into_owned()
+    urlencoding::encode(s)
+        .replace("%28", "(")
+        .replace("%29", ")")
 }
 
 fn principal_href(uid: &str) -> String {
@@ -227,8 +257,14 @@ fn is(req: &Request, m: &str) -> bool {
 /// where its own homes are and nothing else, and every sync client — a
 /// calendar-only one too — must be able to ask.
 pub fn declare_policies(reg: &mut crate::application::services::scope_table::PolicyRegistry) {
-    use crate::application::ports::scope_ports::{Condition, Op};
+    use crate::application::ports::scope_ports::{Access, Condition, Op, Scope};
     use crate::application::services::scope_table::Site;
+    for path in PHOTO_PREVIEW {
+        reg.declare(
+            Site::Exact(Op::Rest("GET", path)),
+            vec![Condition::scope(Scope::Files, Access::ReadOnly)],
+        );
+    }
     for path in DISCOVERY_PATHS {
         reg.declare(
             Site::Exact(Op::Rest("PROPFIND", path)),
@@ -237,7 +273,13 @@ pub fn declare_policies(reg: &mut crate::application::services::scope_table::Pol
     }
 }
 
-/// The routes of [`declare_policies`] — keep the two in step.
+/// Previews as the Photos app asks for them, albums of other people included.
+const PHOTO_PREVIEW: [&str; 2] = [
+    "/index.php/apps/photos/api/v1/preview/{id}",
+    "/apps/photos/api/v1/preview/{id}",
+];
+
+/// The DAV routes of [`declare_policies`] — keep the two in step.
 pub const DISCOVERY_PATHS: [&str; 4] = [
     "/remote.php/dav",
     "/remote.php/dav/",
@@ -252,5 +294,6 @@ pub fn non_spec_ops() -> Vec<crate::application::ports::scope_ports::Op> {
     DISCOVERY_PATHS
         .iter()
         .map(|p| Op::Rest("PROPFIND", p))
+        .chain(PHOTO_PREVIEW.iter().map(|p| Op::Rest("GET", p)))
         .collect()
 }
