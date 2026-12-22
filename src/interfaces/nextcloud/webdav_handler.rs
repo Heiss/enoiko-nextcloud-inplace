@@ -2247,7 +2247,8 @@ pub fn write_folder_response<W: std::io::Write>(
     xml.write_event(Event::End(BytesEnd::new("d:propstat")))
         .xml_err()?;
 
-    WebDavAdapter::write_dead_props_propstat(xml, dead_props).xml_err()?;
+    // inplace seam: dead props in the `d:` prefix this document declares.
+    crate::inplace::props::write_dead_props(xml, dead_props)?;
 
     xml.write_event(Event::End(BytesEnd::new("d:response")))
         .xml_err()?;
@@ -2406,7 +2407,8 @@ pub fn write_file_response<W: std::io::Write>(
     xml.write_event(Event::End(BytesEnd::new("d:propstat")))
         .xml_err()?;
 
-    WebDavAdapter::write_dead_props_propstat(xml, dead_props).xml_err()?;
+    // inplace seam: dead props in the `d:` prefix this document declares.
+    crate::inplace::props::write_dead_props(xml, dead_props)?;
 
     xml.write_event(Event::End(BytesEnd::new("d:response")))
         .xml_err()?;

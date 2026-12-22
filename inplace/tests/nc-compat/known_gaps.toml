@@ -18,10 +18,6 @@ item = 5
 reason = "creating a link needs sharing:rw, which app passwords do not carry (decision pending)"
 item = 5
 
-["litmus.props"]
-reason = "propget after PROPPATCH fails in 3 tests (dead properties not stored)"
-item = 5
-
 ["litmus.locks"]
 reason = "precondition step skipped, so the lock suite does not run"
 item = 5
