@@ -218,9 +218,13 @@ def shares(base: str, want: dict):
              " FROM auth.subject_groups g JOIN auth.subject_group_members m ON m.group_id = g.id"
              " JOIN auth.users u ON u.id = m.member_user_id GROUP BY 1, 2 ORDER BY 1"),
          "Buero-2.-OG|Büro 2. OG|alice,bob\nfamily||bob,carol.smith", "groups and their members")
-    same(sql("SELECT target FROM inplace.nc_import_shared s JOIN auth.users u ON u.id = s.recipient_id"
-             " WHERE kind = 'share' AND u.username = 'bob' ORDER BY nc_id LIMIT 1"),
-         "/Documents (2)", "where bob had Alice's folder")
+    same(sql("SELECT u.username, o.id, t.target FROM inplace.nc_share_targets t"
+             " JOIN auth.users u ON u.id = t.recipient_id"
+             " JOIN storage.nextcloud_object_ids o ON o.object_id = t.resource_id ORDER BY 1, 2").splitlines(),
+         sorted([f"bob|{ids['/Documents']}|/Documents (2)", f"bob|{ids['/Photos']}|/Photos (2)",
+          f"bob|{ids['/Empty folder']}|/Empty folder (2)", f"carol.smith|{ids['/Photos']}|",
+          f"carol.smith|{ids['/Empty folder']}|/Empty folder (2)"], key=lambda x: (x.split("|")[0], int(x.split("|")[1]))),
+         "where recipients had what was shared with them")
 
     print("  recipients reach what was shared with them, and nothing else")
     folder = {p: sql(f"SELECT object_id FROM storage.nextcloud_object_ids WHERE id = {i}")

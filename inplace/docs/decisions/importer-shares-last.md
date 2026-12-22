@@ -54,9 +54,8 @@ respect.
 
 * Some shares give less than before, also counted: recipients of a folder can
   add and change but not delete, and links are read-only.
-* A member who had removed a group share for themselves sees it again.
-* Where a recipient had the item in their own tree is kept
-  (`nc_import_shared.target`) for the day shared items appear in the
+* Where a recipient had the item in their own tree, or that they had removed it
+  from there, is kept (`inplace.nc_share_targets`) for the day shared items appear in the
   recipient's Nextcloud tree; until then they are under "Shared" in the web UI,
   and a recipient's desktop client removes its local copy of them.
 * A running server notices new group members after up to 30 seconds.

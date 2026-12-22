@@ -361,6 +361,9 @@ class Seeder:
         # He has a folder of that name; Nextcloud renames the shared one.
         renamed = next(p for p in bob.tree() if p.startswith("Empty folder ("))
         share(f"/{renamed}", by=bob, shareType=0, shareWith="Carol.Smith", permissions=17)
+        # Carol removes the group's folder from her tree.
+        carol = Client(self.base, "Carol.Smith", users["Carol.Smith"]["app_passwords"][0])
+        carol.delete_file(next(p for p in carol.tree() if p.startswith("Photos (")))
         # Visitors may only upload: must not become a link that shows it.
         share("/dup", shareType=3, permissions=4)
         # Looking without downloading: Enoiko cannot enforce it.

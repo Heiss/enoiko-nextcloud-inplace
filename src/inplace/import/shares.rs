@@ -202,17 +202,15 @@ impl Run<'_> {
         id: &str,
         owner: Uuid,
         recipient: Option<Uuid>,
-        target: Option<&str>,
     ) -> Result<(), String> {
         sqlx::query(
-            "INSERT INTO inplace.nc_import_shared (kind, nc_id, owner_id, recipient_id, target)
-             VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING",
+            "INSERT INTO inplace.nc_import_shared (kind, nc_id, owner_id, recipient_id)
+             VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING",
         )
         .bind(kind)
         .bind(id)
         .bind(owner)
         .bind(recipient)
-        .bind(target)
         .execute(self.dst.pool.as_ref())
         .await
         .map_err(db)?;
@@ -325,7 +323,7 @@ impl Run<'_> {
             .add_member(group, GroupMember::User(user), user)
             .await
             .map_err(|e| e.to_string())?;
-        self.record("member", key, user, None, None).await
+        self.record("member", key, user, None).await
     }
 
     fn group_subject(&self, gid: &str) -> Result<Subject, Skip> {
@@ -369,10 +367,11 @@ impl Run<'_> {
             let id = r.int("id").to_string();
             let share_type = r.int("share_type");
             if share_type == kind::USER_OF_GROUP {
-                if r.int("permissions") == 0 {
-                    self.out.leave(
-                        "group shares a member had removed for themselves; they see them again",
-                    );
+                if self.done.contains(&("share".to_owned(), id.clone())) {
+                    continue;
+                }
+                if let Err(Skip::Problem(e)) = self.member_place(&r, &id).await {
+                    self.out.problems.push(format!("group share {id}: {e}"));
                 }
                 continue;
             }
@@ -460,9 +459,46 @@ impl Run<'_> {
             self.out
                 .leave("folder shares let recipients delete; in Enoiko they can add and change");
         }
-        // Where the recipient has it in their own tree.
-        self.record("share", id, by, recipient, r.opt("file_target").as_deref())
-            .await?;
+        if let Some(user) = recipient {
+            self.place(user, resource, r.opt("file_target")).await?;
+        }
+        self.record("share", id, by, recipient).await?;
+        Ok(())
+    }
+
+    /// Where one member has a group share. The share itself is reported with
+    /// the group's row, so only a failure is worth a word here.
+    async fn member_place(&self, r: &Rec, id: &str) -> Result<(), Skip> {
+        let (by, resource, _) = self.common(r).await?;
+        let user = self.people.find(&r.text("share_with"))?;
+        let target = r.opt("file_target").filter(|_| r.int("permissions") != 0);
+        self.place(user, resource, target).await?;
+        self.record("share", id, by, Some(user)).await?;
+        Ok(())
+    }
+
+    /// Remember the item's place in the recipient's own tree; `None` when
+    /// they removed it. Of two shares of one item the visible one counts.
+    async fn place(
+        &self,
+        user: Uuid,
+        resource: Resource,
+        target: Option<String>,
+    ) -> Result<(), String> {
+        sqlx::query(
+            "INSERT INTO inplace.nc_share_targets AS t
+                    (recipient_id, resource_type, resource_id, target)
+             VALUES ($1, $2, $3, $4)
+             ON CONFLICT (recipient_id, resource_type, resource_id)
+             DO UPDATE SET target = EXCLUDED.target WHERE t.target IS NULL",
+        )
+        .bind(user)
+        .bind(resource.type_str())
+        .bind(resource.id())
+        .bind(target)
+        .execute(self.dst.pool.as_ref())
+        .await
+        .map_err(db)?;
         Ok(())
     }
 
@@ -593,7 +629,7 @@ impl Run<'_> {
             self.out
                 .leave("links let visitors change files; in Enoiko they can only read");
         }
-        self.record("share", id, by, None, None).await?;
+        self.record("share", id, by, None).await?;
         Ok(())
     }
 
@@ -682,7 +718,7 @@ impl Run<'_> {
             ));
         };
         self.set(by, subject, role, resource, None).await?;
-        self.record("dav", id, by, recipient, None).await?;
+        self.record("dav", id, by, recipient).await?;
         Ok(())
     }
 

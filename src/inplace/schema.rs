@@ -263,8 +263,11 @@ const STEPS: &[(i32, &str)] = &[
         101,
         // What `enoiko nextcloud shares` has imported (src/inplace/import/
         // shares.rs), so a later run leaves it alone. A NULL group was
-        // deleted in Enoiko and does not come back. `target` is where the
-        // recipient had the shared item in their own tree.
+        // deleted in Enoiko and does not come back.
+        // nc_share_targets: where a recipient has a shared item in their own
+        // Nextcloud tree (`/Documents (2)`); NULL when they removed it from
+        // there. No row: nothing is known, the item goes where a new share
+        // would.
         "CREATE TABLE inplace.nc_import_groups (
             gid      TEXT PRIMARY KEY,
             group_id UUID REFERENCES auth.subject_groups (id) ON DELETE SET NULL
@@ -274,8 +277,14 @@ const STEPS: &[(i32, &str)] = &[
             nc_id        TEXT NOT NULL,
             owner_id     UUID NOT NULL REFERENCES auth.users (id) ON DELETE CASCADE,
             recipient_id UUID REFERENCES auth.users (id) ON DELETE CASCADE,
-            target       TEXT,
             PRIMARY KEY (kind, nc_id)
+         );
+         CREATE TABLE inplace.nc_share_targets (
+            recipient_id  UUID NOT NULL REFERENCES auth.users (id) ON DELETE CASCADE,
+            resource_type TEXT NOT NULL CHECK (resource_type IN ('file', 'folder')),
+            resource_id   UUID NOT NULL,
+            target        TEXT,
+            PRIMARY KEY (recipient_id, resource_type, resource_id)
          );
          CREATE INDEX nc_import_shared_owner ON inplace.nc_import_shared (owner_id);
          CREATE INDEX nc_import_shared_recipient ON inplace.nc_import_shared (recipient_id);",
