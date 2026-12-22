@@ -1,0 +1,795 @@
+//! The last step: what connects accounts. Groups, shares, public links,
+//! shared calendars and address books.
+//!
+//! Repeatable: every item is recorded in `inplace.nc_import_shared` and not
+//! touched again, so what users change or delete in Enoiko stays that way,
+//! and a later run only adds what waited for an account to arrive.
+//!
+//! Decision: `inplace/docs/decisions/importer-shares-last.md`.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+
+use chrono::{DateTime, NaiveDateTime, Utc};
+use uuid::Uuid;
+
+use super::account;
+use super::report::{SHOWN, list};
+use super::source::{Rec, Source};
+use super::target::Target;
+use crate::application::ports::authorization_ports::AuthorizationEngine;
+use crate::application::ports::share_ports::ShareStoragePort;
+use crate::domain::entities::share::{Share, ShareItemType};
+use crate::domain::entities::subject_group::{GroupMember, SubjectGroup};
+use crate::domain::repositories::subject_group_repository::SubjectGroupRepository;
+use crate::domain::services::authorization::{Resource, Role, Subject};
+use crate::inplace::shares::{Meta, role_for, write_meta};
+
+/// Nextcloud's share types (`OCP\Share\IShare`).
+mod kind {
+    pub const USER: i64 = 0;
+    pub const GROUP: i64 = 1;
+    /// One member's own state of a group share.
+    pub const USER_OF_GROUP: i64 = 2;
+    pub const LINK: i64 = 3;
+    pub const EMAIL: i64 = 4;
+}
+
+/// Nextcloud's permission bits.
+const READ: i64 = 1;
+const WRITE: i64 = 2 | 4 | 8;
+const DELETE: i64 = 8;
+
+/// `oc_share.accepted`: the recipient declined.
+const REJECTED: i64 = 2;
+
+/// Nextcloud's administrators; a role in Enoiko, not a group.
+const ADMIN_GROUP: &str = "admin";
+
+#[derive(Default)]
+struct Shared {
+    groups: u64,
+    members: u64,
+    shares: u64,
+    links: u64,
+    calendars: u64,
+    address_books: u64,
+    already: u64,
+    /// Nextcloud accounts something still waits for, and how much.
+    waiting: BTreeMap<String, u64>,
+    /// What does not come over, by reason.
+    left: BTreeMap<&'static str, u64>,
+    problems: Vec<String>,
+}
+
+impl Shared {
+    fn leave(&mut self, why: &'static str) {
+        *self.left.entry(why).or_default() += 1;
+    }
+
+    fn print(&self) {
+        println!(
+            "{} groups with {} members, {} shares, {} public links, {} shared calendars, \
+             {} shared address books ({} imported earlier)",
+            self.groups,
+            self.members,
+            self.shares,
+            self.links,
+            self.calendars,
+            self.address_books,
+            self.already
+        );
+        let notes: Vec<String> = self
+            .left
+            .iter()
+            .map(|(why, n)| format!("{n} {why}"))
+            .collect();
+        list("note", &notes);
+        if !self.waiting.is_empty() {
+            let names: Vec<&str> = self
+                .waiting
+                .keys()
+                .map(String::as_str)
+                .take(SHOWN)
+                .collect();
+            println!(
+                "  waiting for accounts that are not imported yet: {} ({}{}); run this again after them",
+                self.waiting.values().sum::<u64>(),
+                names.join(", "),
+                if self.waiting.len() > SHOWN {
+                    ", …"
+                } else {
+                    ""
+                }
+            );
+        }
+        list("PROBLEM", &self.problems);
+    }
+}
+
+/// Why one item is not imported now.
+enum Skip {
+    /// The account it needs is not imported yet.
+    Waiting(String),
+    Never(&'static str),
+    Problem(String),
+}
+
+impl From<String> for Skip {
+    fn from(e: String) -> Self {
+        Skip::Problem(e)
+    }
+}
+
+/// Imported accounts by Nextcloud uid, and every uid Nextcloud has.
+struct People {
+    here: HashMap<String, Uuid>,
+    all: HashSet<String>,
+}
+
+impl People {
+    fn find(&self, uid: &str) -> Result<Uuid, Skip> {
+        match self.here.get(uid) {
+            Some(id) => Ok(*id),
+            None if self.all.contains(uid) => Err(Skip::Waiting(uid.to_owned())),
+            None => Err(Skip::Never("belong to accounts Nextcloud no longer has")),
+        }
+    }
+}
+
+struct Run<'a> {
+    src: &'a Source,
+    dst: &'a Target,
+    people: People,
+    /// `None`: deleted in Enoiko after it was imported.
+    groups: HashMap<String, Option<Uuid>>,
+    done: HashSet<(String, String)>,
+    out: Shared,
+}
+
+/// Exit code: 1 when something that should have come over did not.
+pub async fn import(src: &Source, dst: &Target) -> Result<u8, String> {
+    let here = sqlx::query_as::<_, (String, Uuid)>(
+        "SELECT nc_uid, user_id FROM inplace.nc_imports WHERE state = 'done'",
+    )
+    .fetch_all(dst.pool.as_ref())
+    .await
+    .map_err(db)?;
+    if here.is_empty() {
+        return Err("no account is imported yet; shares come last".into());
+    }
+    let groups = sqlx::query_as::<_, (String, Option<Uuid>)>(
+        "SELECT gid, group_id FROM inplace.nc_import_groups",
+    )
+    .fetch_all(dst.pool.as_ref())
+    .await
+    .map_err(db)?;
+    let done =
+        sqlx::query_as::<_, (String, String)>("SELECT kind, nc_id FROM inplace.nc_import_shared")
+            .fetch_all(dst.pool.as_ref())
+            .await
+            .map_err(db)?;
+    let mut run = Run {
+        src,
+        dst,
+        people: People {
+            here: here.into_iter().collect(),
+            all: account::uids(src).await?.into_iter().collect(),
+        },
+        groups: groups.into_iter().collect(),
+        done: done.into_iter().collect(),
+        out: Shared::default(),
+    };
+    run.groups().await?;
+    run.files().await?;
+    run.dav().await?;
+    run.unsupported().await?;
+    run.out.print();
+    Ok(u8::from(!run.out.problems.is_empty()))
+}
+
+impl Run<'_> {
+    fn is_done(&mut self, kind: &str, id: &str) -> bool {
+        let done = self.done.contains(&(kind.to_owned(), id.to_owned()));
+        self.out.already += u64::from(done);
+        done
+    }
+
+    /// Remember an item as imported. The row goes with either account, so an
+    /// account imported again gets its shares again.
+    async fn record(
+        &self,
+        kind: &str,
+        id: &str,
+        owner: Uuid,
+        recipient: Option<Uuid>,
+        target: Option<&str>,
+    ) -> Result<(), String> {
+        sqlx::query(
+            "INSERT INTO inplace.nc_import_shared (kind, nc_id, owner_id, recipient_id, target)
+             VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING",
+        )
+        .bind(kind)
+        .bind(id)
+        .bind(owner)
+        .bind(recipient)
+        .bind(target)
+        .execute(self.dst.pool.as_ref())
+        .await
+        .map_err(db)?;
+        Ok(())
+    }
+
+    /// Count the outcome of one item; only a broken database ends the run.
+    fn settle(&mut self, what: &str, r: Result<(), Skip>, count: fn(&mut Shared) -> &mut u64) {
+        match r {
+            Ok(()) => *count(&mut self.out) += 1,
+            Err(Skip::Waiting(uid)) => *self.out.waiting.entry(uid).or_default() += 1,
+            Err(Skip::Never(why)) => self.out.leave(why),
+            Err(Skip::Problem(e)) => self.out.problems.push(format!("{what}: {e}")),
+        }
+    }
+
+    // ── groups ──────────────────────────────────────────────────────────
+
+    async fn groups(&mut self) -> Result<(), String> {
+        let rows = self
+            .src
+            .rows("SELECT gid, displayname FROM {groups} ORDER BY gid", &[])
+            .await?;
+        let shared_with: BTreeSet<String> = self
+            .src
+            .rows("SELECT share_with FROM {share} WHERE share_type = 1", &[])
+            .await?
+            .iter()
+            .map(|r| r.text("share_with"))
+            .collect();
+        for r in rows {
+            let gid = r.text("gid");
+            if self.groups.contains_key(&gid)
+                || (gid == ADMIN_GROUP && !shared_with.contains(ADMIN_GROUP))
+            {
+                continue;
+            }
+            let made = self.group(&gid, r.opt("displayname")).await;
+            self.settle(&format!("group '{gid}'"), made, |o| &mut o.groups);
+        }
+        let members = self
+            .src
+            .rows("SELECT gid, uid FROM {group_user} ORDER BY gid, uid", &[])
+            .await?;
+        for m in members {
+            let (gid, uid) = (m.text("gid"), m.text("uid"));
+            let Some(Some(group)) = self.groups.get(&gid).copied() else {
+                continue;
+            };
+            // Neither part contains a line break.
+            let key = format!("{gid}\n{uid}");
+            if self.is_done("member", &key) {
+                continue;
+            }
+            let joined = match self.people.find(&uid) {
+                Ok(user) => self.join(group, user, &key).await.map_err(Skip::from),
+                Err(s) => Err(s),
+            };
+            self.settle(&format!("member '{uid}' of group '{gid}'"), joined, |o| {
+                &mut o.members
+            });
+        }
+        Ok(())
+    }
+
+    async fn group(&mut self, gid: &str, display_name: Option<String>) -> Result<(), Skip> {
+        let shown = display_name.unwrap_or_else(|| gid.to_owned());
+        let name = self.free_group_name(gid).await?;
+        let description = (shown != name).then_some(shown);
+        let group = SubjectGroup::new(&name, description).map_err(|e| e.to_string())?;
+        let group = self
+            .dst
+            .groups
+            .create(&group)
+            .await
+            .map_err(|e| e.to_string())?;
+        sqlx::query("INSERT INTO inplace.nc_import_groups (gid, group_id) VALUES ($1, $2)")
+            .bind(gid)
+            .bind(group.id)
+            .execute(self.dst.pool.as_ref())
+            .await
+            .map_err(db)?;
+        self.groups.insert(gid.to_owned(), Some(group.id));
+        Ok(())
+    }
+
+    /// Never an existing group: its members would get what was shared with
+    /// Nextcloud's group of that name.
+    async fn free_group_name(&self, gid: &str) -> Result<String, String> {
+        let base = group_name(gid);
+        let mut name = base.clone();
+        let mut n = 2;
+        while self
+            .dst
+            .groups
+            .get_by_name(&name)
+            .await
+            .map_err(|e| e.to_string())?
+            .is_some()
+        {
+            name = format!("{base}-{n}");
+            n += 1;
+        }
+        Ok(name)
+    }
+
+    async fn join(&self, group: Uuid, user: Uuid, key: &str) -> Result<(), String> {
+        self.dst
+            .groups
+            .add_member(group, GroupMember::User(user), user)
+            .await
+            .map_err(|e| e.to_string())?;
+        self.record("member", key, user, None, None).await
+    }
+
+    fn group_subject(&self, gid: &str) -> Result<Subject, Skip> {
+        match self.groups.get(gid) {
+            Some(Some(id)) => Ok(Subject::Group(*id)),
+            Some(None) => Err(Skip::Never("are for groups deleted in Enoiko")),
+            None => Err(Skip::Never("are for groups Nextcloud no longer has")),
+        }
+    }
+
+    // ── files and folders ───────────────────────────────────────────────
+
+    async fn files(&mut self) -> Result<(), String> {
+        let limits: HashMap<String, (i64, i64)> = if self.src.has_table("shares_limits").await? {
+            self.src
+                .rows(
+                    "SELECT id, int(\"limit\") AS max, int(downloads) AS used FROM {shares_limits}",
+                    &[],
+                )
+                .await?
+                .iter()
+                .map(|r| (r.text("id"), (r.int("max"), r.int("used"))))
+                .collect()
+        } else {
+            HashMap::new()
+        };
+        let rows = self
+            .src
+            .rows(
+                "SELECT int(id) AS id, int(share_type) AS share_type, share_with, password, \
+                        uid_owner, uid_initiator, int(file_source) AS file_source, file_target, \
+                        int(permissions) AS permissions, int(stime) AS stime, \
+                        int(accepted) AS accepted, when(expiration) AS expiration, token, \
+                        int(hide_download) AS hide_download, label, text(note) AS note, \
+                        text(attributes) AS attributes \
+                 FROM {share} WHERE item_type IN ('file', 'folder') ORDER BY id",
+                &[],
+            )
+            .await?;
+        for r in rows {
+            let id = r.int("id").to_string();
+            let share_type = r.int("share_type");
+            if share_type == kind::USER_OF_GROUP {
+                if r.int("permissions") == 0 {
+                    self.out.leave(
+                        "group shares a member had removed for themselves; they see them again",
+                    );
+                }
+                continue;
+            }
+            if self.is_done("share", &id) {
+                continue;
+            }
+            let what = format!(
+                "share {id} by '{}' ({})",
+                r.text("uid_owner"),
+                r.text("file_target")
+            );
+            match share_type {
+                kind::USER | kind::GROUP => {
+                    let made = self.grant(&r, &id).await;
+                    self.settle(&what, made, |o| &mut o.shares);
+                }
+                kind::LINK | kind::EMAIL => {
+                    let limit = limits.get(&r.text("token")).copied();
+                    let made = self.link(&r, &id, limit).await;
+                    self.settle(&what, made, |o| &mut o.links);
+                }
+                _ => self
+                    .out
+                    .leave("shares with other servers, teams or chats: Enoiko has none"),
+            }
+        }
+        Ok(())
+    }
+
+    /// What user shares and links have in common: who made it, what it is
+    /// for, and until when.
+    async fn common(&self, r: &Rec) -> Result<(Uuid, Resource, Option<DateTime<Utc>>), Skip> {
+        let owner = r.text("uid_owner");
+        self.people.find(&owner)?;
+        // Someone who passed a share on manages what they passed on.
+        let by = self.people.find(&r.opt("uid_initiator").unwrap_or(owner))?;
+        let expires = r.opt("expiration").map(|t| expiry(&t)).transpose()?;
+        if expires.is_some_and(|t| t <= Utc::now()) {
+            return Err(Skip::Never("shares had expired"));
+        }
+        if download_forbidden(&r.text("attributes")) {
+            return Err(Skip::Never(
+                "shares allow looking but not downloading, which Enoiko cannot enforce; not imported",
+            ));
+        }
+        let item: Option<(String, Uuid)> = sqlx::query_as(
+            "SELECT o.object_type, o.object_id FROM storage.nextcloud_object_ids o
+              WHERE o.id = $1
+                AND (EXISTS (SELECT 1 FROM storage.files f WHERE f.id = o.object_id AND NOT f.is_trashed)
+                  OR EXISTS (SELECT 1 FROM storage.folders d WHERE d.id = o.object_id AND NOT d.is_trashed))",
+        )
+        .bind(r.int("file_source"))
+        .fetch_optional(self.dst.pool.as_ref())
+        .await
+        .map_err(db)?;
+        let resource = match item {
+            Some((t, id)) if t == "folder" => Resource::Folder(id),
+            Some((_, id)) => Resource::File(id),
+            None => return Err(Skip::Never("shares are for files that are not in Enoiko")),
+        };
+        Ok((by, resource, expires))
+    }
+
+    async fn grant(&mut self, r: &Rec, id: &str) -> Result<(), Skip> {
+        let (by, resource, expires) = self.common(r).await?;
+        let with = r.text("share_with");
+        let (subject, recipient) = if r.int("share_type") == kind::GROUP {
+            (self.group_subject(&with)?, None)
+        } else {
+            if r.int("accepted") == REJECTED {
+                return Err(Skip::Never("shares were declined by their recipient"));
+            }
+            let user = self.people.find(&with)?;
+            (Subject::User(user), Some(user))
+        };
+        let bits = r.int("permissions");
+        if bits & READ == 0 {
+            return Err(Skip::Never(
+                "shares do not let the recipient read; not imported",
+            ));
+        }
+        self.set(by, subject, role_for(bits).into(), resource, expires)
+            .await?;
+        if bits & DELETE != 0 && matches!(resource, Resource::Folder(_)) {
+            self.out
+                .leave("folder shares let recipients delete; in Enoiko they can add and change");
+        }
+        // Where the recipient has it in their own tree.
+        self.record("share", id, by, recipient, r.opt("file_target").as_deref())
+            .await?;
+        Ok(())
+    }
+
+    /// Grant a role unless that would take something away or, by mixing two
+    /// shares of the same item, allow more than either did.
+    async fn set(
+        &mut self,
+        by: Uuid,
+        subject: Subject,
+        role: Role,
+        resource: Resource,
+        expires: Option<DateTime<Utc>>,
+    ) -> Result<(), String> {
+        let held: Option<(String, Option<DateTime<Utc>>)> = sqlx::query_as(
+            "SELECT role::text, expires_at FROM storage.role_grants
+              WHERE subject_type = $1 AND subject_id = $2 AND resource_type = $3 AND resource_id = $4",
+        )
+        .bind(subject.type_str())
+        .bind(subject.id())
+        .bind(resource.type_str())
+        .bind(resource.id())
+        .fetch_optional(self.dst.pool.as_ref())
+        .await
+        .map_err(db)?;
+        if let Some((held, until)) = held {
+            let covers = |a: &str, b: &str| rank(a) >= rank(b);
+            let outlasts = |a: Option<DateTime<Utc>>, b: Option<DateTime<Utc>>| match (a, b) {
+                (None, _) => true,
+                (Some(_), None) => false,
+                (Some(a), Some(b)) => a >= b,
+            };
+            if !(covers(role.as_str(), &held) && outlasts(expires, until)) {
+                if !(covers(&held, role.as_str()) && outlasts(until, expires)) {
+                    self.out.leave(
+                        "items were shared twice with the same recipient on different terms; \
+                         the first share counts",
+                    );
+                }
+                return Ok(());
+            }
+        }
+        self.dst
+            .authz
+            .set_role(by, subject, role, resource, expires)
+            .await
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    /// A public link under the address it had.
+    async fn link(&mut self, r: &Rec, id: &str, limit: Option<(i64, i64)>) -> Result<(), Skip> {
+        let (by, resource, expires) = self.common(r).await?;
+        let bits = r.int("permissions");
+        if bits & READ == 0 {
+            // Imported as readable it would show what was uploaded.
+            return Err(Skip::Never(
+                "links only take uploads, which Enoiko's links cannot; not imported",
+            ));
+        }
+        let password = match r.opt("password") {
+            None => None,
+            Some(h) => match account::argon2_phc(&h) {
+                Some(phc) => Some(phc.to_owned()),
+                None => {
+                    return Err(Skip::Never(
+                        "links have a password hash too old to take over; share them again",
+                    ));
+                }
+            },
+        };
+        let token = r.text("token");
+        let (kind, item) = match resource {
+            Resource::Folder(id) => (ShareItemType::Folder, id),
+            r => (ShareItemType::File, r.id()),
+        };
+        // An interrupted run may have left the link without its grant.
+        let known: Option<Uuid> =
+            sqlx::query_scalar("SELECT id FROM storage.shares WHERE token = $1")
+                .bind(&token)
+                .fetch_optional(self.dst.pool.as_ref())
+                .await
+                .map_err(db)?;
+        let name = r.text("file_target").trim_start_matches('/').to_owned();
+        let share = Share::from_raw(
+            known.unwrap_or_else(Uuid::new_v4),
+            item.to_string(),
+            Some(name),
+            kind,
+            token,
+            password,
+            None,
+            r.int("stime").max(0) as u64,
+            by,
+            0,
+            limit.map(|(max, _)| u32::try_from(max).unwrap_or(u32::MAX)),
+            limit.map_or(0, |(_, used)| used.max(0) as u64),
+        );
+        let share = self
+            .dst
+            .links
+            .save_share(&share)
+            .await
+            .map_err(|e| e.to_string())?;
+        let meta = Meta {
+            // A link sent by mail says to whom, as Nextcloud shows it.
+            label: r
+                .opt("label")
+                .or_else(|| r.opt("share_with"))
+                .unwrap_or_default(),
+            note: r.text("note"),
+            hide_download: r.int("hide_download") != 0,
+        };
+        write_meta(&self.dst.pool, share.id(), &meta)
+            .await
+            .map_err(db)?;
+        self.dst
+            .authz
+            .set_role(
+                by,
+                Subject::Token(share.id()),
+                Role::Viewer,
+                resource,
+                expires,
+            )
+            .await
+            .map_err(|e| e.to_string())?;
+        if bits & WRITE != 0 {
+            self.out
+                .leave("links let visitors change files; in Enoiko they can only read");
+        }
+        self.record("share", id, by, None, None).await?;
+        Ok(())
+    }
+
+    // ── calendars and address books ─────────────────────────────────────
+
+    async fn dav(&mut self) -> Result<(), String> {
+        let rows = self
+            .src
+            .rows(
+                "SELECT int(s.id) AS id, s.principaluri AS with_principal, s.type, \
+                        int(s.access) AS access, \
+                        COALESCE(c.uri, b.uri) AS uri, \
+                        COALESCE(c.principaluri, b.principaluri) AS owner \
+                 FROM {dav_shares} s \
+                 LEFT JOIN {calendars} c ON s.type = 'calendar' AND c.id = s.resourceid \
+                 LEFT JOIN {addressbooks} b ON s.type = 'addressbook' AND b.id = s.resourceid \
+                 ORDER BY s.id",
+                &[],
+            )
+            .await?;
+        for r in rows {
+            let id = r.int("id").to_string();
+            if self.is_done("dav", &id) {
+                continue;
+            }
+            let what = format!("shared {} '{}'", r.text("type"), r.text("uri"));
+            let made = self.dav_share(&r, &id).await;
+            if r.text("type") == "calendar" {
+                self.settle(&what, made, |o| &mut o.calendars);
+            } else {
+                self.settle(&what, made, |o| &mut o.address_books);
+            }
+        }
+        Ok(())
+    }
+
+    async fn dav_share(&mut self, r: &Rec, id: &str) -> Result<(), Skip> {
+        // OCA\DAV\DAV\Sharing\Backend: 2 read-write, 3 read, 4 public link,
+        // 5 declined.
+        let role = match r.int("access") {
+            2 => Role::Editor,
+            3 => Role::Viewer,
+            4 => {
+                return Err(Skip::Never(
+                    "public calendar links: Enoiko has none; not imported",
+                ));
+            }
+            _ => return Err(Skip::Never("shares were declined by their recipient")),
+        };
+        let gone = Skip::Never("shares are for calendars or address books that no longer exist");
+        let owner = r.text("owner");
+        let Some(owner) = owner.strip_prefix("principals/users/") else {
+            return Err(gone);
+        };
+        let by = self.people.find(owner)?;
+        let sql = if r.text("type") == "calendar" {
+            "SELECT calendar_id FROM inplace.nc_calendars WHERE owner_id = $1 AND uri = $2"
+        } else {
+            "SELECT address_book_id FROM inplace.nc_address_books WHERE owner_id = $1 AND uri = $2"
+        };
+        let Some(item) = sqlx::query_scalar::<_, Uuid>(sql)
+            .bind(by)
+            .bind(r.text("uri"))
+            .fetch_optional(self.dst.pool.as_ref())
+            .await
+            .map_err(db)?
+        else {
+            return Err(gone);
+        };
+        let resource = if r.text("type") == "calendar" {
+            Resource::Calendar(item)
+        } else {
+            Resource::AddressBook(item)
+        };
+        let with = r.text("with_principal");
+        let (subject, recipient) = if let Some(uid) = with.strip_prefix("principals/users/") {
+            let user = self.people.find(uid)?;
+            (Subject::User(user), Some(user))
+        } else if let Some(gid) = with.strip_prefix("principals/groups/") {
+            // Group principals are URL-encoded there; user principals are not.
+            let gid = urlencoding::decode(gid).map_or(gid.into(), |g| g.into_owned());
+            (self.group_subject(&gid)?, None)
+        } else {
+            return Err(Skip::Never(
+                "shares with other servers, teams or chats: Enoiko has none",
+            ));
+        };
+        self.set(by, subject, role, resource, None).await?;
+        self.record("dav", id, by, recipient, None).await?;
+        Ok(())
+    }
+
+    /// Shares other servers made with accounts here.
+    async fn unsupported(&mut self) -> Result<(), String> {
+        if self.src.has_table("share_external").await? {
+            let rows = self
+                .src
+                .rows("SELECT COUNT(*) AS n FROM {share_external}", &[])
+                .await?;
+            let n = rows.first().map_or(0, |r| r.int("n"));
+            if n > 0 {
+                self.out.left.insert(
+                    "shares received from other servers: Enoiko has none",
+                    n as u64,
+                );
+            }
+        }
+        Ok(())
+    }
+}
+
+fn rank(role: &str) -> u8 {
+    match role {
+        "viewer" => 0,
+        "commenter" => 1,
+        "contributor" => 2,
+        "editor" => 3,
+        _ => 4,
+    }
+}
+
+/// A group id as an Enoiko group name: ASCII letters, digits, `.`, `_`, `-`,
+/// starting with a letter or digit, 64 at most. Leaves room for a number.
+fn group_name(gid: &str) -> String {
+    let mut out = String::new();
+    for c in gid.chars() {
+        match c {
+            'ä' => out.push_str("ae"),
+            'ö' => out.push_str("oe"),
+            'ü' => out.push_str("ue"),
+            'ß' => out.push_str("ss"),
+            c if c.is_ascii_alphanumeric() || matches!(c, '.' | '_') => out.push(c),
+            _ if out.ends_with('-') => {}
+            _ => out.push('-'),
+        }
+    }
+    let name = out.trim_matches(|c: char| !c.is_ascii_alphanumeric());
+    let name: String = name.chars().take(58).collect();
+    if name.is_empty() {
+        "group".into()
+    } else {
+        name
+    }
+}
+
+/// `oc_share.expiration`, written in UTC.
+fn expiry(s: &str) -> Result<DateTime<Utc>, String> {
+    NaiveDateTime::parse_from_str(s.get(..19).unwrap_or(s), "%Y-%m-%d %H:%M:%S")
+        .map(|t| t.and_utc())
+        .map_err(|_| format!("unreadable expiry date '{s}'"))
+}
+
+/// Whether a share's attributes forbid downloading. The database holds
+/// `[["permissions","download",false]]`, not the objects the API speaks.
+fn download_forbidden(attributes: &str) -> bool {
+    let Ok(serde_json::Value::Array(list)) = serde_json::from_str(attributes) else {
+        return false;
+    };
+    list.iter()
+        .any(|a| a[0] == "permissions" && a[1] == "download" && a[2] == false)
+}
+
+fn db(e: sqlx::Error) -> String {
+    format!("Enoiko database: {e}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn group_ids_become_valid_names() {
+        for (gid, name) in [
+            ("family", "family"),
+            ("Familie Müller & Söhne", "Familie-Mueller-Soehne"),
+            ("_x_", "x"),
+            ("日本", "group"),
+        ] {
+            assert_eq!(group_name(gid), name);
+            SubjectGroup::validate_name(name).unwrap();
+        }
+        assert!(group_name(&"x".repeat(64)).len() < 60);
+    }
+
+    #[test]
+    fn a_share_without_download_is_recognised() {
+        assert!(download_forbidden(r#"[["permissions","download",false]]"#));
+        assert!(!download_forbidden(r#"[["permissions","download",true]]"#));
+        assert!(!download_forbidden(""));
+    }
+
+    #[test]
+    fn expiry_dates_are_read_from_every_database() {
+        let t = expiry("2099-12-31 23:59:59").unwrap();
+        assert_eq!(expiry("2099-12-31 23:59:59.000000").unwrap(), t);
+        assert_eq!(t.to_rfc3339(), "2099-12-31T23:59:59+00:00");
+        assert!(expiry("soon").is_err());
+    }
+}

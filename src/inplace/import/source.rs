@@ -129,7 +129,8 @@ impl Source {
 
     /// Run a query written with these markers, so one text serves all three
     /// databases: `{x}` is table `x` with its prefix, `?` a parameter,
-    /// `int(c)` / `text(c)` / `bool(c)` a column as integer / string / 0-1,
+    /// `int(c)` / `text(c)` / `bool(c)` / `when(c)` a column as integer /
+    /// string / 0-1 / `YYYY-MM-DD HH:MM:SS`,
     /// `"name"` a quoted identifier.
     pub async fn rows(&self, sql: &str, args: &[Arg<'_>]) -> Result<Vec<Rec>, String> {
         let sql = render(self.dialect, &self.prefix, sql);
@@ -255,7 +256,7 @@ fn render(d: Dialect, prefix: &str, sql: &str) -> String {
     let mut rest = sql;
     let mut n = 0;
     while let Some(c) = rest.chars().next() {
-        let call = ["int(", "text(", "bool("].iter().find(|f| {
+        let call = ["int(", "text(", "bool(", "when("].iter().find(|f| {
             rest.starts_with(**f) && !out.ends_with(|p: char| p.is_alphanumeric() || p == '_')
         });
         if let Some(f) = call
@@ -266,7 +267,8 @@ fn render(d: Dialect, prefix: &str, sql: &str) -> String {
                 ("int(", Dialect::MySql) => format!("CAST({col} AS SIGNED)"),
                 ("int(", _) => format!("CAST({col} AS BIGINT)"),
                 ("text(", Dialect::MySql) => col.clone(),
-                ("text(", _) => format!("CAST({col} AS TEXT)"),
+                ("when(", Dialect::MySql) => format!("CAST({col} AS CHAR)"),
+                ("text(" | "when(", _) => format!("CAST({col} AS TEXT)"),
                 _ => format!(
                     "CAST(CASE WHEN {col} THEN 1 ELSE 0 END AS {})",
                     if d == Dialect::MySql {

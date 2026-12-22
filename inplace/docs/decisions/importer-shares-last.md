@@ -1,0 +1,67 @@
+---
+type: Decision
+title: Shares come last, once, and never with more rights than before
+description: How enoiko nextcloud shares brings groups, shares, public links and shared calendars after the accounts - repeatable, and what it leaves out on purpose.
+tags: [importer, migration, sharing]
+status: draft
+generated: { by: claude-code/claude-opus-5-6, at: "2026-12-22T03:00:00Z" }
+---
+
+# Context
+
+The person wants shares and other state between accounts as a separate last
+step, after [the accounts](importer-runs-per-account.md). Accounts arrive one
+by one, so at any time some shares have only one end in Enoiko.
+
+# Decision
+
+**Command.** `enoiko nextcloud shares`, run as often as wanted. It imports
+what connects accounts that are there and names the accounts the rest waits
+for.
+
+**Each item is imported once.** `inplace.nc_import_shared` remembers it. A
+later run does not bring back what a user has revoked or changed in Enoiko.
+The memory goes with the account, so an account imported again with
+`--replace` gets its shares again.
+
+**Groups** become Enoiko groups with their members. An id Enoiko does not
+allow as a group name is rewritten (`Büro 2. OG` → `Buero-2.-OG`), the
+original stays as description. An existing group of that name is never
+reused: its members would get what was not meant for them. Nextcloud's
+`admin` group is a role in Enoiko and only comes over when something is
+shared with it.
+
+**Shares** become grants with the role the
+[share API](nc-share-api.md) gives the same permission bits, made by whoever
+made them there, with their expiry date. Recipients are not notified.
+
+**Public links keep their address**: the token, password (Argon2 hash),
+expiry date, label, note and download limit with its count.
+`/index.php/s/<token>` and `…/download` lead to the link's page.
+
+**Never more than before.** Left out, and counted in the report:
+
+* links that only take uploads — as an Enoiko link they would show the folder;
+* shares that forbid downloading, which Enoiko cannot enforce;
+* expired and declined shares, and links whose password hash is too old;
+* public calendar links, federated, team and chat shares: no counterpart.
+
+The same item shared twice with one recipient on different terms is one
+grant in Enoiko. The first share counts, unless the other gives more in every
+respect.
+
+# Consequences
+
+* Some shares give less than before, also counted: recipients of a folder can
+  add and change but not delete, and links are read-only.
+* A member who had removed a group share for themselves sees it again.
+* Where a recipient had the item in their own tree is kept
+  (`nc_import_shared.target`) for the day shared items appear in the
+  recipient's Nextcloud tree; until then they are under "Shared" in the web UI.
+* A running server notices new group members after up to 30 seconds.
+
+# Rejected alternatives
+
+* **Shares during the account import** — the other end is often not there yet,
+  and nobody could try an account before others see its files.
+* **Keeping shares in step on every run** — it would undo what users changed.

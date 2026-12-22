@@ -65,6 +65,13 @@ pub async fn uids(src: &Source) -> Result<Vec<String>, String> {
     Ok(out)
 }
 
+/// The part of one of Nextcloud's password hashes that verifies as it is:
+/// `<version>|<PHC string>`, when that is Argon2.
+pub fn argon2_phc(hash: &str) -> Option<&str> {
+    let (_, phc) = hash.split_once('|')?;
+    phc.starts_with("$argon2").then_some(phc)
+}
+
 pub async fn load(src: &Source, uid: &str) -> Result<NcAccount, String> {
     let local = src
         .rows(
@@ -101,11 +108,7 @@ pub async fn load(src: &Source, uid: &str) -> Result<NcAccount, String> {
     let hash = local.first().and_then(|r| r.opt("password"));
     let password = match hash.as_deref() {
         None => Password::None,
-        // `<version>|<PHC string>`; Argon2 hashes verify as they are.
-        Some(h) => match h.split_once('|') {
-            Some((_, phc)) if phc.starts_with("$argon2") => Password::Argon2(phc.to_owned()),
-            _ => Password::Unsupported,
-        },
+        Some(h) => argon2_phc(h).map_or(Password::Unsupported, |p| Password::Argon2(p.to_owned())),
     };
     let quota = match src.preference(uid, "files", "quota").await? {
         Some(q) if q != "default" => q,

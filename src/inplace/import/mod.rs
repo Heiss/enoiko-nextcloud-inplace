@@ -12,6 +12,7 @@ mod files;
 mod php_config;
 mod pim;
 mod report;
+mod shares;
 mod source;
 mod target;
 
@@ -52,6 +53,15 @@ pub enum Action {
         /// Show what would be imported; writes nothing.
         #[arg(long)]
         dry_run: bool,
+    },
+    /// The last step, after the accounts: groups, shares, public links,
+    /// shared calendars and address books.
+    ///
+    /// Between accounts that are imported; run it again when more are. What
+    /// it imported once it leaves alone.
+    Shares {
+        #[command(flatten)]
+        from: From,
     },
     /// Show which accounts have been imported.
     Status {
@@ -132,6 +142,12 @@ async fn dispatch(action: Action) -> Result<u8, String> {
                 return preview(&src, &users).await;
             }
             import(&src, users, all, replace).await
+        }
+        Action::Shares { from } => {
+            let src = from.open().await?;
+            let dst = Target::open().await?;
+            remember_instance(&src, &dst).await?;
+            shares::import(&src, &dst).await
         }
         Action::Status { user } => status(user).await,
     }

@@ -259,6 +259,27 @@ const STEPS: &[(i32, &str)] = &[
             user_id    UUID NOT NULL REFERENCES auth.users (id) ON DELETE CASCADE
          );",
     ),
+    (
+        101,
+        // What `enoiko nextcloud shares` has imported (src/inplace/import/
+        // shares.rs), so a later run leaves it alone. A NULL group was
+        // deleted in Enoiko and does not come back. `target` is where the
+        // recipient had the shared item in their own tree.
+        "CREATE TABLE inplace.nc_import_groups (
+            gid      TEXT PRIMARY KEY,
+            group_id UUID REFERENCES auth.subject_groups (id) ON DELETE SET NULL
+         );
+         CREATE TABLE inplace.nc_import_shared (
+            kind         TEXT NOT NULL CHECK (kind IN ('member', 'share', 'dav')),
+            nc_id        TEXT NOT NULL,
+            owner_id     UUID NOT NULL REFERENCES auth.users (id) ON DELETE CASCADE,
+            recipient_id UUID REFERENCES auth.users (id) ON DELETE CASCADE,
+            target       TEXT,
+            PRIMARY KEY (kind, nc_id)
+         );
+         CREATE INDEX nc_import_shared_owner ON inplace.nc_import_shared (owner_id);
+         CREATE INDEX nc_import_shared_recipient ON inplace.nc_import_shared (recipient_id);",
+    ),
 ];
 
 /// Arbitrary, fixed: the advisory-lock key of the layer's migrator.

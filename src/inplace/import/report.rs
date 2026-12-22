@@ -2,8 +2,8 @@
 
 use serde::Serialize;
 
-/// Lines printed per list; the stored report has all of them.
-const SHOWN: usize = 20;
+/// Lines printed per list; an account's stored report has all of them.
+pub(super) const SHOWN: usize = 20;
 
 #[derive(Default, Serialize)]
 pub struct Report {
@@ -66,7 +66,7 @@ impl Report {
     }
 }
 
-fn list(label: &str, lines: &[String]) {
+pub(super) fn list(label: &str, lines: &[String]) {
     for l in lines.iter().take(SHOWN) {
         println!("  {label}: {l}");
     }
