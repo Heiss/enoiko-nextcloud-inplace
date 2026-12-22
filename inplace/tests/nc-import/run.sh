@@ -8,6 +8,8 @@
 #   run.sh rehearsal   the whole move, in the playbook's order (rehearse.py):
 #                      Nextcloud goes on running until the switch. Uses the
 #                      source up; the next run builds a new one.
+#   run.sh bulk …      a large generated account: speed, memory, and going on
+#                      after being killed (bulk.py, which takes the rest)
 #
 # The source is built once and kept, so the importer can be run over and
 # over against the same data; every run starts from an empty Enoiko.
@@ -86,6 +88,13 @@ if [[ "${1:-}" == rehearsal ]]; then
 --entrypoint $BIN $(docker inspect -f '{{.Image}}' "$NC_REF_CONTAINER")"
     python3 "$HERE/rehearse.py" --base-url "http://localhost:$PORT" --nextcloud-url "$NEXTCLOUD" \
         --server-config "$COMMON/server.env" --expected "$WORK/expected.json"
+    exit
+fi
+if [[ "${1:-}" == bulk ]]; then
+    [[ "${NC_IMPORT_DB:-mariadb} ${NC_IMPORT_STORAGE:-disk}" == @(mariadb|pgsql)\ disk ]] \
+        || die "bulk needs MariaDB or PostgreSQL, and files on disk"
+    python3 "$HERE/bulk.py" --base-url "http://localhost:$PORT" \
+        --server-config "$COMMON/server.env" "${@:2}"
     exit
 fi
 python3 "$HERE/verify.py" --base-url "http://localhost:$PORT" \

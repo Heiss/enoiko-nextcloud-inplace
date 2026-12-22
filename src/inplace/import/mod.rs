@@ -161,7 +161,12 @@ async fn dispatch(action: Action) -> Result<u8, String> {
             let src = from.open().await?;
             let dst = Target::open().await?;
             remember_instance(&src, &dst).await?;
-            shares::import(&src, &dst).await
+            let code = shares::import(&src, &dst).await?;
+            let db = |e: sqlx::Error| format!("Enoiko database: {e}");
+            dst.settle(dst.pool.begin().await.map_err(db)?)
+                .await
+                .map_err(db)?;
+            Ok(code)
         }
         Action::Status { user } => status(user).await,
     }

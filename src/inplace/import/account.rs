@@ -297,6 +297,15 @@ async fn remove(pool: &PgPool, user: Uuid) -> Result<(), sqlx::Error> {
     .bind(user)
     .execute(&mut *tx)
     .await?;
+    // They would go with the account, but only after it had been taken out of
+    // each as author, one by one.
+    sqlx::query(
+        "DELETE FROM storage.files WHERE drive_id IN
+            (SELECT id FROM storage.drives WHERE default_for_user = $1)",
+    )
+    .bind(user)
+    .execute(&mut *tx)
+    .await?;
     sqlx::query("DELETE FROM auth.users WHERE id = $1")
         .bind(user)
         .execute(&mut *tx)
@@ -631,7 +640,7 @@ async fn finish(dst: &Target, acc: &NcAccount, id: Uuid, rep: &Report) -> Result
             .await
             .map_err(db)?;
     }
-    tx.commit().await.map_err(db)?;
+    dst.settle(tx).await.map_err(db)?;
     tracing::info!(target: "audit", event = "nextcloud_import.account_imported", user_id = %id,
         nc_uid = %acc.uid, active = clean && acc.enabled, problems = rep.problems.len(),
         "👮🏻‍♂️ account imported from Nextcloud");

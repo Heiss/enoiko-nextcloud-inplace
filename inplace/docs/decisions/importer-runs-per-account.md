@@ -42,7 +42,15 @@ forgotten with it, and `shares` brings it again.
 
 **Content is read once.** `inplace.nc_import_content` remembers which blob a
 Nextcloud file id, ETag and size became, so a repeated import only writes
-metadata.
+metadata. That holds after a crash or a power cut, too.
+
+**Large accounts.** Eight files are read at a time, because small ones mostly
+wait for the databases. The importer's own database sessions have no
+statement timeout, which is meant for requests and stopped the removal of a
+large account; and they do not wait for the disk after every commit
+(`synchronous_commit = off`), only at the end of an account and of the shares.
+If the database server crashes in between, the account is unfinished and is
+imported again.
 
 **What clients recognise stays the same:** the uid's spelling, file ids
 (`storage.nextcloud_object_ids`; new ids start 10⁹ above Nextcloud's
@@ -97,6 +105,12 @@ account off.
   is filled over its own APIs, and each imported account must answer clients
   as it did there. `run.sh rehearsal` goes through the whole move with a
   Nextcloud in use and a real desktop client that is switched over.
+  `run.sh bulk` imports a generated account of any size and kills the importer
+  on the way.
+* An import killed on the way can leave the references of the few contents it
+  had in hand counted one too high: they would be kept after their last file
+  is deleted. Upstream's job `manifests_consistency` finds that, and corrects
+  it when run with `repair`.
 
 # Rejected alternatives
 
