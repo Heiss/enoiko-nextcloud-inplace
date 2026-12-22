@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>{{title}}</title>
+<style nonce="{{nonce}}">
+:root {
+  --de-bg: #ffffff;
+  --de-fg: #222222;
+  --de-muted: #6b6b6b;
+  --de-border: #dbdbdb;
+  --de-accent: #00679e;
+  --de-accent-fg: #ffffff;
+  --de-error: #c40000;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --de-bg: #171717;
+    --de-fg: #ebebeb;
+    --de-muted: #a3a3a3;
+    --de-border: #3b3b3b;
+    --de-accent: #4fa3d1;
+    --de-accent-fg: #0b0b0b;
+    --de-error: #ff6b6b;
+  }
+}
+html, body { height: 100%; margin: 0; background: var(--de-bg); color: var(--de-fg);
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+.editor { display: flex; flex-direction: column; height: 100%; }
+.editor__bar { display: flex; align-items: center; gap: 0.75rem; padding: 0.5rem 0.75rem;
+  border-bottom: 1px solid var(--de-border); }
+.editor__title { flex: 1; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.editor__status { color: var(--de-muted); font-size: 0.875rem; }
+.editor__status--error { color: var(--de-error); }
+.editor__close { background: var(--de-accent); color: var(--de-accent-fg); border: 0;
+  border-radius: 1rem; padding: 0.4rem 0.9rem; font: inherit; }
+.editor__text { flex: 1; width: 100%; box-sizing: border-box; border: 0; resize: none; outline: none;
+  padding: 1rem; background: var(--de-bg); color: var(--de-fg);
+  font: 1rem/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+</style>
+</head>
+<body>
+<div class="editor" id="editor" data-session="{{session}}" data-url="{{content_url}}" data-header="{{session_header}}">
+  <div class="editor__bar">
+    <span class="editor__title">{{title}}</span>
+    <span class="editor__status" id="status" role="status">Loading…</span>
+    <button class="editor__close" id="close" type="button">Close</button>
+  </div>
+  <textarea class="editor__text" id="text" spellcheck="true" disabled aria-label="{{title}}"></textarea>
+</div>
+<script nonce="{{nonce}}">
+(function () {
+  'use strict';
+  var root = document.getElementById('editor');
+  var text = document.getElementById('text');
+  var status = document.getElementById('status');
+  var url = root.dataset.url;
+  var headers = {};
+  headers[root.dataset.header] = root.dataset.session;
+  var etag = null;
+  var saved = '';
+  var timer = null;
+  var saving = null;
+  var conflict = false;
+
+  // The apps' bridge, as Nextcloud's Text calls it.
+  function mobile(name) {
+    var bridge = window.DirectEditingMobileInterface;
+    if (bridge && typeof bridge[name] === 'function') { bridge[name](); }
+    var w = window.webkit;
+    if (w && w.messageHandlers && w.messageHandlers.DirectEditingMobileInterface) {
+      w.messageHandlers.DirectEditingMobileInterface.postMessage(name);
+    }
+    window.postMessage(name, window.location.origin);
+  }
+
+  function show(message, error) {
+    status.textContent = message;
+    status.className = error ? 'editor__status editor__status--error' : 'editor__status';
+  }
+
+  function save() {
+    timer = null;
+    if (conflict || text.value === saved) { return Promise.resolve(); }
+    if (saving) { return saving.then(save); }
+    var body = text.value;
+    var h = Object.assign({ 'If-Match': etag, 'Content-Type': 'text/plain; charset=utf-8' }, headers);
+    show('Saving…');
+    saving = fetch(url, { method: 'PUT', headers: h, body: body, credentials: 'omit' })
+      .then(function (r) {
+        if (r.status === 412) {
+          conflict = true;
+          show('Changed elsewhere. Copy your text and reopen the file.', true);
+          return;
+        }
+        if (!r.ok) { show('Not saved (' + r.status + ')', true); return; }
+        etag = r.headers.get('ETag');
+        saved = body;
+        show('Saved');
+      })
+      .catch(function () { show('Not saved: offline', true); })
+      .then(function () { saving = null; });
+    return saving;
+  }
+
+  text.addEventListener('input', function () {
+    if (timer) { clearTimeout(timer); }
+    show('Edited');
+    timer = setTimeout(save, 1500);
+  });
+
+  document.getElementById('close').addEventListener('click', function () {
+    if (timer) { clearTimeout(timer); }
+    save().then(function () { mobile('close'); });
+  });
+
+  window.addEventListener('beforeunload', function (e) {
+    if (text.value !== saved && !conflict) { e.preventDefault(); }
+  });
+
+  mobile('loading');
+  fetch(url, { headers: headers, credentials: 'omit' })
+    .then(function (r) {
+      if (!r.ok) { throw new Error(String(r.status)); }
+      etag = r.headers.get('ETag');
+      return r.text();
+    })
+    .then(function (body) {
+      text.value = body;
+      saved = body;
+      text.disabled = false;
+      show('');
+      text.focus();
+      mobile('loaded');
+    })
+    .catch(function (e) {
+      show('Cannot open the file (' + e.message + ')', true);
+      mobile('loaded');
+    });
+})();
+</script>
+</body>
+</html>

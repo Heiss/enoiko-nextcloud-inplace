@@ -1,0 +1,624 @@
+//! Nextcloud's dashboard API: the widgets the layer can fill, their items,
+//! and an account's layout and statuses.
+//!
+//! The Android app's home-screen widget and the desktop client read
+//! `apps/dashboard/api/v1/widgets` and `…/v{1,2}/widget-items`; the web
+//! dashboard keeps its layout under `…/v3/layout` and `…/v3/statuses`.
+//! Decision: `inplace/docs/decisions/nc-dashboard.md`.
+//!
+//! Widgets served, with Nextcloud's ids, titles, orders and buttons:
+//! `activity` (activities by others, from the layer's activity stream),
+//! `files-favorites` (v2 only, as on Nextcloud) and `user_status` (others'
+//! recently chosen statuses). A widget the layer does not have is not
+//! listed, so the apps do not offer it.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use axum::{
+    Router,
+    body::Bytes,
+    extract::State,
+    http::{HeaderMap, StatusCode, Uri},
+    middleware,
+    response::Response,
+    routing::get,
+};
+use chrono::Utc;
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use uuid::Uuid;
+
+use super::shares::{ocs, ocs_error, params};
+use crate::application::dtos::favorites_dto::ItemKind;
+use crate::application::ports::favorites_ports::FavoritesUseCase;
+use crate::application::ports::scope_ports::{Access, Condition, Op, Scope};
+use crate::application::services::scope_table::{PolicyRegistry, Site};
+use crate::common::di::AppState;
+use crate::interfaces::middleware::auth::AuthUser;
+use crate::interfaces::nextcloud::basic_auth_middleware::basic_auth_middleware;
+
+const PREFIXES: [&str; 2] = ["/ocs/v1.php", "/ocs/v2.php"];
+const WIDGETS: &str = "/apps/dashboard/api/v1/widgets";
+const ITEMS_V1: &str = "/apps/dashboard/api/v1/widget-items";
+const ITEMS_V2: &str = "/apps/dashboard/api/v2/widget-items";
+const LAYOUT: &str = "/apps/dashboard/api/v3/layout";
+const STATUSES: &str = "/apps/dashboard/api/v3/statuses";
+
+const ACTIVITY: &str = "activity";
+const FAVORITES: &str = "files-favorites";
+const USER_STATUS: &str = "user_status";
+
+/// Nextcloud's default layout when an account has none.
+const DEFAULT_LAYOUT: [&str; 4] = ["recommendations", "spreed", "mail", "calendar"];
+const DEFAULT_LIMIT: i64 = 7;
+const MAX_LIMIT: i64 = 30;
+
+fn paths() -> Vec<(&'static str, String)> {
+    let mut out = Vec::new();
+    for prefix in PREFIXES {
+        out.push(("GET", format!("{prefix}{WIDGETS}")));
+        out.push(("GET", format!("{prefix}{ITEMS_V1}")));
+        out.push(("GET", format!("{prefix}{ITEMS_V2}")));
+        out.push(("GET", format!("{prefix}{LAYOUT}")));
+        out.push(("POST", format!("{prefix}{LAYOUT}")));
+        out.push(("GET", format!("{prefix}{STATUSES}")));
+        out.push(("POST", format!("{prefix}{STATUSES}")));
+    }
+    out
+}
+
+/// The paths live for the process, as the policy registry keeps them.
+fn leaked() -> &'static [(&'static str, &'static str)] {
+    static PATHS: std::sync::OnceLock<Vec<(&'static str, &'static str)>> =
+        std::sync::OnceLock::new();
+    PATHS.get_or_init(|| {
+        paths()
+            .into_iter()
+            .map(|(m, p)| (m, &*Box::leak(p.into_boxed_str())))
+            .collect()
+    })
+}
+
+pub fn routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
+    let mut r = Router::new();
+    for prefix in PREFIXES {
+        r = r
+            .route(&format!("{prefix}{WIDGETS}"), get(widgets))
+            .route(&format!("{prefix}{ITEMS_V1}"), get(items_v1))
+            .route(&format!("{prefix}{ITEMS_V2}"), get(items_v2))
+            .route(&format!("{prefix}{LAYOUT}"), get(layout).post(set_layout))
+            .route(
+                &format!("{prefix}{STATUSES}"),
+                get(statuses).post(set_statuses),
+            );
+    }
+    r.route_layer(middleware::from_fn_with_state(
+        state.clone(),
+        crate::interfaces::middleware::policy::policy_gate_layer,
+    ))
+    .layer(middleware::from_fn_with_state(state, basic_auth_middleware))
+}
+
+/// The items show file names and activities, so they need what reading
+/// the activity stream needs; the widget list and the layout are the
+/// account's own settings.
+pub fn declare_policies(reg: &mut PolicyRegistry) {
+    for (method, path) in leaked() {
+        let condition = if path.ends_with("widget-items") {
+            Condition::scope(Scope::Files, Access::ReadOnly)
+        } else {
+            Condition::scopeless()
+        };
+        reg.declare(Site::Exact(Op::Rest(method, path)), vec![condition]);
+    }
+}
+
+pub fn non_spec_ops() -> Vec<Op> {
+    leaked().iter().map(|(m, p)| Op::Rest(m, p)).collect()
+}
+
+fn widget_list(base: &str) -> Value {
+    json!({
+        ACTIVITY: {
+            "id": ACTIVITY,
+            "title": "Recent activity",
+            "order": 20,
+            "icon_class": "icon-activity",
+            "icon_url": format!("{base}/apps/activity/img/activity-dark.svg"),
+            "widget_url": format!("{base}/apps/activity/"),
+            "item_icons_round": true,
+            "item_api_versions": [1, 2],
+            "reload_interval": 30,
+            "buttons": [{ "type": "more", "text": "More activities",
+                          "link": format!("{base}/apps/activity/") }],
+        },
+        FAVORITES: {
+            "id": FAVORITES,
+            "title": "Favorite files",
+            "order": 0,
+            "icon_class": "icon-starred-dark",
+            "icon_url": format!("{base}/core/img/actions/star-dark.svg"),
+            "widget_url": format!("{base}/apps/files/favorites"),
+            "item_icons_round": false,
+            "item_api_versions": [2],
+            "reload_interval": 0,
+            "buttons": [{ "type": "more", "text": "More favorites",
+                          "link": format!("{base}/apps/files/favorites") }],
+        },
+        USER_STATUS: {
+            "id": USER_STATUS,
+            "title": "Recent statuses",
+            "order": 5,
+            "icon_class": "icon-user-status-dark",
+            "icon_url": format!("{base}/apps/user_status/img/app-dark.svg"),
+            "widget_url": null,
+            "item_icons_round": true,
+            "item_api_versions": [1, 2],
+            "reload_interval": 0,
+        },
+    })
+}
+
+async fn widgets(State(state): State<Arc<AppState>>, _user: AuthUser, uri: Uri) -> Response {
+    let base = base(&state);
+    ocs(&uri, StatusCode::OK, "OK", widget_list(&base))
+}
+
+fn base(state: &AppState) -> String {
+    state
+        .core
+        .config
+        .base_url()
+        .trim_end_matches('/')
+        .to_owned()
+}
+
+// ───────────────────────────── items ───────────────────────────────────
+
+/// `widgets[]`, `sinceIds[<widget>]` and `limit` as PHP reads a query.
+struct ItemsQuery {
+    widgets: Vec<String>,
+    since: HashMap<String, String>,
+    limit: i64,
+}
+
+fn items_query(uri: &Uri) -> ItemsQuery {
+    let mut q = ItemsQuery {
+        widgets: Vec::new(),
+        since: HashMap::new(),
+        limit: DEFAULT_LIMIT,
+    };
+    for (k, v) in url::form_urlencoded::parse(uri.query().unwrap_or("").as_bytes()) {
+        if k == "widgets[]" || (k.starts_with("widgets[") && k.ends_with(']')) {
+            q.widgets.push(v.into_owned());
+        } else if let Some(id) = k
+            .strip_prefix("sinceIds[")
+            .and_then(|r| r.strip_suffix(']'))
+        {
+            q.since.insert(id.to_owned(), v.into_owned());
+        } else if k == "limit" {
+            q.limit = v.parse().unwrap_or(DEFAULT_LIMIT).clamp(1, MAX_LIMIT);
+        }
+    }
+    q
+}
+
+/// Nextcloud's `WidgetItem`.
+fn item(title: &str, subtitle: &str, link: &str, icon: &str, since: &str, overlay: &str) -> Value {
+    json!({
+        "subtitle": subtitle,
+        "title": title,
+        "link": link,
+        "iconUrl": icon,
+        "overlayIconUrl": overlay,
+        "sinceId": since,
+    })
+}
+
+/// Which widgets to fill: those asked for, else the account's layout.
+async fn shown(state: &AppState, user: Uuid, asked: Vec<String>) -> Vec<String> {
+    if !asked.is_empty() {
+        return asked;
+    }
+    load(state, user).await.0
+}
+
+/// One widget's items, as `(items, empty message)`, or `None` when the
+/// widget does not answer this version.
+async fn fill(
+    state: &AppState,
+    user: &AuthUser,
+    id: &str,
+    since: Option<&str>,
+    limit: i64,
+    v2: bool,
+) -> Option<(Vec<Value>, &'static str)> {
+    let base = base(state);
+    let now = Utc::now().timestamp();
+    match id {
+        ACTIVITY => {
+            let since = since.and_then(|s| s.parse().ok()).unwrap_or(0);
+            let rows = super::activity::recent(state, user.id, &user.username, since, limit).await;
+            let items = rows
+                .iter()
+                .map(|a| {
+                    let at = a["datetime"]
+                        .as_str()
+                        .and_then(|d| chrono::DateTime::parse_from_rfc3339(d).ok())
+                        .map_or(now, |d| d.timestamp());
+                    let title = a["subject"].as_str().unwrap_or("");
+                    let link = a["link"].as_str().unwrap_or("");
+                    let icon = a["icon"].as_str().unwrap_or("");
+                    let since = a["activity_id"].to_string();
+                    let span = time_span(at, now);
+                    if v2 {
+                        let avatar = match a["user"].as_str() {
+                            Some(uid) if !uid.is_empty() => avatar(&base, uid, 512),
+                            _ => String::new(),
+                        };
+                        item(title, &span, link, &avatar, &since, icon)
+                    } else {
+                        item(title, &span, link, icon, &since, "")
+                    }
+                })
+                .collect();
+            Some((items, "No activities"))
+        }
+        FAVORITES if v2 => Some((
+            favorites(state, user.id, &base, limit).await,
+            "No favorites",
+        )),
+        USER_STATUS => {
+            let pool = state.db_pool.as_deref()?;
+            let since = since.and_then(|s| s.parse().ok());
+            let recent = super::user_status::recent(pool, user, since, limit)
+                .await
+                .unwrap_or_default();
+            let mut items = Vec::with_capacity(recent.len());
+            for r in recent {
+                let name = super::nc_profile::display_name(Some(pool), r.user_id, &r.uid).await;
+                let icon = r.icon.unwrap_or_default();
+                let sep = if icon.is_empty() { "" } else { " " };
+                let subtitle = format!(
+                    "{icon}{sep}{}, {}",
+                    r.message.unwrap_or_default(),
+                    time_span(r.at, now)
+                );
+                let link = format!("{base}/u/{}", urlencoding::encode(&r.uid));
+                items.push(item(
+                    &name,
+                    &subtitle,
+                    &link,
+                    &avatar(&base, &r.uid, 44),
+                    &r.at.to_string(),
+                    "",
+                ));
+            }
+            Some((items, "No recent status changes"))
+        }
+        _ => None,
+    }
+}
+
+fn avatar(base: &str, uid: &str, size: u32) -> String {
+    format!(
+        "{base}/index.php/avatar/{}/{size}",
+        urlencoding::encode(uid)
+    )
+}
+
+/// The account's favourites: files with a preview, folders with the
+/// folder icon, linked by their Nextcloud number.
+async fn favorites(state: &AppState, user: Uuid, base: &str, limit: i64) -> Vec<Value> {
+    let (Some(fav), Some(nc)) = (state.favorites_service.as_ref(), state.nextcloud.as_ref()) else {
+        return Vec::new();
+    };
+    let Ok(list) = fav.get_favorites(user).await else {
+        return Vec::new();
+    };
+    let (files, folders): (Vec<_>, Vec<_>) =
+        list.iter().partition(|f| f.item_type == ItemKind::File);
+    let file_ids: Vec<&str> = files.iter().map(|f| f.item_id.as_str()).collect();
+    let folder_ids: Vec<&str> = folders.iter().map(|f| f.item_id.as_str()).collect();
+    let mut numbers = nc
+        .file_ids
+        .get_or_create_file_ids(&file_ids)
+        .await
+        .unwrap_or_default();
+    numbers.extend(
+        nc.file_ids
+            .get_or_create_folder_ids(&folder_ids)
+            .await
+            .unwrap_or_default(),
+    );
+    list.iter()
+        .filter_map(|f| {
+            let number = Uuid::parse_str(&f.item_id)
+                .ok()
+                .and_then(|u| numbers.get(&u).copied())?;
+            let name = f.item_name.clone()?;
+            let icon = if f.item_type == ItemKind::File {
+                format!("{base}/index.php/core/preview?fileId={number}&x=256&y=256&mimeFallback=1")
+            } else {
+                format!("{base}/core/img/filetypes/folder.svg")
+            };
+            Some(item(
+                &name,
+                "",
+                &format!("{base}/f/{number}"),
+                &icon,
+                "0",
+                "",
+            ))
+        })
+        .take(limit as usize)
+        .collect()
+}
+
+async fn items_v1(State(state): State<Arc<AppState>>, user: AuthUser, uri: Uri) -> Response {
+    let q = items_query(&uri);
+    let mut out = serde_json::Map::new();
+    for id in shown(&state, user.id, q.widgets).await {
+        let since = q.since.get(&id).map(String::as_str);
+        if let Some((items, _)) = fill(&state, &user, &id, since, q.limit, false).await {
+            out.insert(id, Value::Array(items));
+        }
+    }
+    ocs(&uri, StatusCode::OK, "OK", items_data(out))
+}
+
+async fn items_v2(State(state): State<Arc<AppState>>, user: AuthUser, uri: Uri) -> Response {
+    let q = items_query(&uri);
+    let mut out = serde_json::Map::new();
+    for id in shown(&state, user.id, q.widgets).await {
+        let since = q.since.get(&id).map(String::as_str);
+        if let Some((items, empty)) = fill(&state, &user, &id, since, q.limit, true).await {
+            let empty = if items.is_empty() { empty } else { "" };
+            out.insert(
+                id,
+                json!({ "items": items, "emptyContentMessage": empty,
+                        "halfEmptyContentMessage": "" }),
+            );
+        }
+    }
+    ocs(&uri, StatusCode::OK, "OK", items_data(out))
+}
+
+/// PHP encodes an empty map as `[]`, which the reference answers.
+fn items_data(out: serde_json::Map<String, Value>) -> Value {
+    if out.is_empty() {
+        json!([])
+    } else {
+        Value::Object(out)
+    }
+}
+
+/// Nextcloud's `formatTimeSpan` in English: "seconds ago", "3 hours ago",
+/// "yesterday", "in 7 days", ….
+fn time_span(at: i64, now: i64) -> String {
+    let diff = now - at;
+    let future = diff < 0;
+    let secs = diff.abs();
+    let (n, unit) = match secs {
+        s if s < 60 => {
+            return if future {
+                "in a few seconds"
+            } else {
+                "seconds ago"
+            }
+            .to_owned();
+        }
+        s if s < 3600 => (s / 60, "minute"),
+        s if s < 86_400 => (s / 3600, "hour"),
+        s if s < 30 * 86_400 => (s / 86_400, "day"),
+        s if s < 365 * 86_400 => (s / (30 * 86_400), "month"),
+        s => (s / (365 * 86_400), "year"),
+    };
+    match (n, unit, future) {
+        (1, "day", false) => "yesterday".to_owned(),
+        (1, "day", true) => "tomorrow".to_owned(),
+        (1, "month", false) => "last month".to_owned(),
+        (1, "month", true) => "next month".to_owned(),
+        (1, "year", false) => "last year".to_owned(),
+        (1, "year", true) => "next year".to_owned(),
+        (1, unit, false) => format!("1 {unit} ago"),
+        (1, unit, true) => format!("in 1 {unit}"),
+        (n, unit, false) => format!("{n} {unit}s ago"),
+        (n, unit, true) => format!("in {n} {unit}s"),
+    }
+}
+
+// ───────────────────────────── layout and statuses ─────────────────────
+
+/// A stored `(layout, statuses)` row; `NULL` is "never set".
+type Stored = (Option<Vec<String>>, Option<Vec<String>>);
+
+/// The account's layout and statuses, with Nextcloud's defaults.
+async fn load(state: &AppState, user: Uuid) -> (Vec<String>, Vec<String>) {
+    let row: Option<Stored> = match pool(state) {
+        Some(pool) => {
+            sqlx::query_as("SELECT layout, statuses FROM inplace.nc_dashboard WHERE user_id = $1")
+                .bind(user)
+                .fetch_optional(pool)
+                .await
+                .ok()
+                .flatten()
+        }
+        None => None,
+    };
+    let (layout, statuses) = row.unwrap_or((None, None));
+    (
+        layout.unwrap_or_else(|| DEFAULT_LAYOUT.iter().map(|s| (*s).to_owned()).collect()),
+        statuses.unwrap_or_default(),
+    )
+}
+
+fn pool(state: &AppState) -> Option<&PgPool> {
+    state.db_pool.as_deref()
+}
+
+/// A list parameter, `layout[]=a&layout[]=b`, a JSON array, or Nextcloud's
+/// comma-separated string.
+fn list_param(uri: &Uri, headers: &HeaderMap, body: &[u8], name: &str) -> Vec<String> {
+    if let Ok(v) = serde_json::from_slice::<Value>(body)
+        && let Some(a) = v.get(name).and_then(Value::as_array)
+    {
+        return a
+            .iter()
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect();
+    }
+    let key = format!("{name}[]");
+    let form = url::form_urlencoded::parse(body).chain(url::form_urlencoded::parse(
+        uri.query().unwrap_or("").as_bytes(),
+    ));
+    let listed: Vec<String> = form
+        .filter(|(k, _)| *k == key || (k.starts_with(&format!("{name}[")) && k.ends_with(']')))
+        .map(|(_, v)| v.into_owned())
+        .collect();
+    if !listed.is_empty() {
+        return listed;
+    }
+    params(uri, headers, body)
+        .get(name)
+        .map(|s| {
+            s.split(',')
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Nextcloud keeps widget ids of letters, digits, `-`, `_` and `.`, each
+/// once.
+fn sanitized(list: Vec<String>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for id in list {
+        let ok = !id.is_empty()
+            && id.len() <= 64
+            && id
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
+        if ok && !out.contains(&id) {
+            out.push(id);
+        }
+    }
+    out
+}
+
+async fn layout(State(state): State<Arc<AppState>>, user: AuthUser, uri: Uri) -> Response {
+    let (layout, _) = load(&state, user.id).await;
+    ocs(&uri, StatusCode::OK, "OK", json!({ "layout": layout }))
+}
+
+async fn statuses(State(state): State<Arc<AppState>>, user: AuthUser, uri: Uri) -> Response {
+    let (_, statuses) = load(&state, user.id).await;
+    ocs(&uri, StatusCode::OK, "OK", json!({ "statuses": statuses }))
+}
+
+async fn set_layout(
+    State(state): State<Arc<AppState>>,
+    user: AuthUser,
+    uri: Uri,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    let layout = sanitized(list_param(&uri, &headers, &body, "layout"));
+    match store(&state, user.id, "layout", &layout).await {
+        Ok(()) => ocs(&uri, StatusCode::OK, "OK", json!({ "layout": layout })),
+        Err(e) => failed(&uri, &e),
+    }
+}
+
+async fn set_statuses(
+    State(state): State<Arc<AppState>>,
+    user: AuthUser,
+    uri: Uri,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    let statuses = sanitized(list_param(&uri, &headers, &body, "statuses"));
+    match store(&state, user.id, "statuses", &statuses).await {
+        Ok(()) => ocs(&uri, StatusCode::OK, "OK", json!({ "statuses": statuses })),
+        Err(e) => failed(&uri, &e),
+    }
+}
+
+async fn store(
+    state: &AppState,
+    user: Uuid,
+    column: &'static str,
+    value: &[String],
+) -> Result<(), sqlx::Error> {
+    let Some(pool) = pool(state) else {
+        return Err(sqlx::Error::PoolClosed);
+    };
+    // `column` is one of two literals above, never input.
+    sqlx::query(&format!(
+        "INSERT INTO inplace.nc_dashboard (user_id, {column}) VALUES ($1, $2)
+         ON CONFLICT (user_id) DO UPDATE SET {column} = EXCLUDED.{column}"
+    ))
+    .bind(user)
+    .bind(value)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+fn failed(uri: &Uri, e: &dyn std::fmt::Display) -> Response {
+    tracing::error!(target: "oxicloud::inplace", error = %e, "dashboard failed");
+    ocs_error(uri, StatusCode::INTERNAL_SERVER_ERROR, "")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn time_spans_read_like_nextcloud() {
+        let now = 1_000_000_000;
+        assert_eq!(time_span(now - 5, now), "seconds ago");
+        assert_eq!(time_span(now - 3 * 3600, now), "3 hours ago");
+        assert_eq!(time_span(now - 3600, now), "1 hour ago");
+        assert_eq!(time_span(now - 86_400, now), "yesterday");
+        assert_eq!(time_span(now + 7 * 86_400, now), "in 7 days");
+        assert_eq!(time_span(now - 400 * 86_400, now), "last year");
+    }
+
+    // The Android widget asks `widgets[]=activity&sinceIds[activity]=212`;
+    // a misread array would fill every widget or none.
+    #[test]
+    fn php_style_query_arrays() {
+        let uri: Uri =
+            "/x?widgets[]=activity&widgets[]=user_status&sinceIds[activity]=212&limit=99"
+                .parse()
+                .unwrap();
+        let q = items_query(&uri);
+        assert_eq!(q.widgets, ["activity", "user_status"]);
+        assert_eq!(q.since.get("activity").map(String::as_str), Some("212"));
+        assert_eq!(q.limit, MAX_LIMIT);
+    }
+
+    #[test]
+    fn layout_ids_are_cleaned_and_unique() {
+        let ids = sanitized(vec![
+            "calendar".into(),
+            "calendar".into(),
+            "bad id".into(),
+            "files-favorites".into(),
+        ]);
+        assert_eq!(ids, ["calendar", "files-favorites"]);
+    }
+
+    #[test]
+    fn widget_list_names_nextclouds_widgets() {
+        let w = widget_list("https://cloud.example");
+        assert_eq!(w[FAVORITES]["item_api_versions"], json!([2]));
+        assert_eq!(w[ACTIVITY]["reload_interval"], 30);
+        assert_eq!(w[USER_STATUS]["title"], "Recent statuses");
+    }
+}

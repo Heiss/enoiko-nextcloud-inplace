@@ -446,28 +446,7 @@ async fn page(
     }
     let last = rows.last().map_or(first, |r| r.activity_id);
     let base = state.core.config.base_url();
-    let me = super::nc_uid::resolve(Some(pool), user.id, &user.username).await;
-    let ids = nc_ids(&state, &rows).await;
-    // The renderer reads display names from the cache, which otherwise only
-    // knows the accounts that signed in lately.
-    let people: HashMap<Uuid, &str> = rows
-        .iter()
-        .flat_map(|r| {
-            let with = r.subject_type.as_deref() == Some("user");
-            [
-                r.actor.zip(r.actor_name.as_deref()),
-                r.subject_id.filter(|_| with).zip(r.subject_name.as_deref()),
-            ]
-        })
-        .flatten()
-        .collect();
-    for (id, uid) in people {
-        super::nc_profile::warm(Some(pool), id, uid).await;
-    }
-    let data: Vec<Value> = rows
-        .iter()
-        .map(|r| render(&base, &me, user.id, r, &ids))
-        .collect();
+    let data = rendered(&state, pool, user.id, &user.username, &rows).await;
 
     let mut resp = ocs(&uri, StatusCode::OK, "", Value::Array(data));
     let h: &mut HeaderMap = resp.headers_mut();
@@ -484,6 +463,65 @@ async fn page(
         }
     }
     resp
+}
+
+/// `rows` as the activity API renders them for account `user_id`.
+async fn rendered(
+    state: &AppState,
+    pool: &PgPool,
+    user_id: Uuid,
+    username: &Arc<str>,
+    rows: &[Row],
+) -> Vec<Value> {
+    let base = state.core.config.base_url();
+    let me = super::nc_uid::resolve(Some(pool), user_id, username).await;
+    let ids = nc_ids(state, rows).await;
+    // The renderer reads display names from the cache, which otherwise only
+    // knows the accounts that signed in lately.
+    let people: HashMap<Uuid, &str> = rows
+        .iter()
+        .flat_map(|r| {
+            let with = r.subject_type.as_deref() == Some("user");
+            [
+                r.actor.zip(r.actor_name.as_deref()),
+                r.subject_id.filter(|_| with).zip(r.subject_name.as_deref()),
+            ]
+        })
+        .flatten()
+        .collect();
+    for (id, uid) in people {
+        super::nc_profile::warm(Some(pool), id, uid).await;
+    }
+    rows.iter()
+        .map(|r| render(&base, &me, user_id, r, &ids))
+        .collect()
+}
+
+/// The newest activities by others for account `user_id`, older than
+/// `since` when it is set, rendered as the activity API does (the
+/// dashboard widget, which reads Nextcloud's "by" filter).
+pub(super) async fn recent(
+    state: &AppState,
+    user_id: Uuid,
+    username: &Arc<str>,
+    since: i64,
+    limit: i64,
+) -> Vec<Value> {
+    let Some(pool) = state.db_pool.as_deref() else {
+        return Vec::new();
+    };
+    let window = Window {
+        since: since.max(0),
+        limit: limit.clamp(1, MAX_LIMIT),
+        asc: false,
+    };
+    match fetch(pool, user_id, Filter::ByOthers, None, &window).await {
+        Ok(rows) => rendered(state, pool, user_id, username, &rows).await,
+        Err(e) => {
+            tracing::error!(target: "oxicloud::inplace", error = %e, "activity widget failed");
+            Vec::new()
+        }
+    }
 }
 
 fn not_modified() -> Response {

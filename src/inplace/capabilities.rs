@@ -57,6 +57,11 @@ pub fn extend(payload: &mut Value, base_url: &str, min_password_length: u8) {
         files.insert("version_deletion".into(), true.into());
         // `super::dav::comments`.
         files.insert("comments".into(), true.into());
+        // The apps offer "edit" on text files only with this entry.
+        files.insert(
+            "directEditing".into(),
+            super::direct_editing::capability(base_url),
+        );
         // Upstream's trashbin deletes single items and empties the bin.
         files.insert("delete_from_trash".into(), true.into());
         // Names the clients refuse locally, Nextcloud's defaults. Upstream
