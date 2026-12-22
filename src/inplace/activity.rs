@@ -754,7 +754,7 @@ fn render_share(base: &str, me: &str, my_id: Uuid, r: &Row, ids: &HashMap<Uuid, 
         };
         format!("{who} {what}")
     };
-    if !mine {
+    if !mine || r.kind == kind::LEFT {
         params.insert("actor".into(), user_param(&actor));
     }
     let dir = if r.object_kind == "folder" {
@@ -944,6 +944,7 @@ mod tests {
 
         let v = show(&row(kind::LEFT, Some(alice)));
         assert_eq!(v["subject"], "You removed yourself from docs/b.txt");
+        assert_eq!(v["subject_rich"][1]["actor"]["id"], "Alice");
     }
 
     // `since` counts down in the default order and up with sort=asc; a

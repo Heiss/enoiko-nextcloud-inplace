@@ -1,6 +1,7 @@
 # Update Log
 
 ## 2026-12-22
+* **Update**: the importer brings the [activity stream](decisions/nc-activity.md) and [comments](decisions/nc-comments.md) with their read marks (`src/inplace/import/{activity,comments}.rs`, layer schema step 108); imported app passwords with file access may share ([decision](decisions/nc-app-password-sharing.md)).
 * **Update**: `enoiko nextcloud shares` brings whom [photo albums](decisions/nc-photo-albums.md) are shared with and who added which photo (schema step 107).
 * **Update**: Enoiko's photo page has a tab "Albums" (`/api/photos/albums`): create, fill, rename, share and leave [photo albums](decisions/nc-photo-albums.md).
 * **Update**: [photo albums](decisions/nc-photo-albums.md) can be shared with accounts, groups and by public link (`nc:collaborators`, `sharedalbums/`, schema step 202), measured on the reference and pinned by `test_photo_albums.py`. Only a file one may share goes into an album, and the policies of a drive hold in albums.

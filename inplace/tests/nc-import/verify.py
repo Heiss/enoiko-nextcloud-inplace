@@ -354,6 +354,21 @@ def shares(base: str, want: dict):
          "Music|||For the band||2099-12-31 23:59:59".replace("|||", "||0|")
          + "\narchive.zip||0|||\nplan.md|3|1||Please read|", "links in detail")
 
+    print("  comments, and who has read them")
+    for fileid, seen in want["comments"].items():
+        for uid, w in seen.items():
+            same(Client(base, uid, users[uid]["app_passwords"][0]).comments(fileid), w,
+                 f"{uid}: comments on {fileid}")
+
+    # As in Nextcloud: a client's share dialog uses its app password.
+    alice = Client(base, "Alice", users["Alice"]["app_passwords"][0])
+    api = "/ocs/v2.php/apps/files_sharing/api/v1/shares"
+    s, body = alice.request("POST", f"{api}?format=json", body=b"path=/archive.zip&shareType=3",
+                            headers={"Content-Type": "application/x-www-form-urlencoded"})
+    same(s, 200, "an imported app password may share")
+    if s == 200:
+        alice.request("DELETE", f"{api}/{json.loads(body)['ocs']['data']['id']}", ok=(200,))
+
     print("  a second run changes nothing, also not what was changed in Enoiko")
     sql(f"DELETE FROM storage.role_grants WHERE resource_id = '{folder['/Documents']}'")
     before = sql(GRANTS)
@@ -480,10 +495,6 @@ def scenario(server: Server, want: dict):
              " WHERE f.is_trashed AND u.username = 'alice'"), "1", "a deleted file keeps its versions")
     print("shares, the last step")
     shares(base, want)
-    for fileid, seen in want["comments"].items():
-        for uid, w in seen.items():
-            same(Client(base, uid, users[uid]["app_passwords"][0]).comments(fileid), w,
-                 f"{uid}: comments on {fileid}")
     for uid, w in users.items():
         if "activities" in w:
             got = {e["activity_id"]: e for e in Client(base, uid, w["app_passwords"][0]).activities()}

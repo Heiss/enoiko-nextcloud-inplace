@@ -41,7 +41,8 @@ pub enum Action {
         from: From,
     },
     /// Import accounts with their own data: sign-in, app passwords, files,
-    /// trash, favourites, calendars, tasks and contacts.
+    /// trash, favourites, comments, activities, calendars, tasks and
+    /// contacts.
     ///
     /// An account is switched on only when everything arrived. After an
     /// interrupted or failed run, run the same command again.

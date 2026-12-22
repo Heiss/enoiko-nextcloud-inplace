@@ -88,8 +88,25 @@ Measured on the reference (35.0.4, activity 8.0.0):
   the worker counts only grants that existed when the change happened,
   picks the deepest share per recipient and writes the path as mounted
   there). 3: favourites,
-  calendar, contacts and security filters, and the importer carrying
-  `oc_activity` over.
+  calendar, contacts and security filters. The importer carries
+  `oc_activity` over (done, below).
+* **What the importer brings** (`src/inplace/import/activity.rs`): the
+  entries of `files`, `files_sharing` and `sharebymail` of the last year.
+  They keep Nextcloud's `activity_id`, and Enoiko's own ids start ten
+  million above the highest one, so the order holds and a client that
+  remembers the last entry it saw goes on from there. Kinds Enoiko does
+  not record itself come over too and render as measured: uploads and
+  downloads through a public link, favourites, a share passed on by its
+  recipient, left by its recipient, or sent by mail.
+* Names of accounts and groups that are not in Enoiko, and mail
+  addresses, stand in `actor_name` and `subject_name` (layer schema step
+  108). An item that no longer exists gets an id of its own in
+  `storage.nextcloud_object_ids`, so its entries stay together.
+* Entries on files of an account that is not imported yet wait for the
+  `shares` step. Those on calendars, contacts, tags and security are
+  counted in the report and left behind: the stream has no such kinds.
+* Measured: a move that also renames the item names the item itself as
+  `{newfile}`, not the folder it went to; `link` is URL-encoded.
 
 # Consequences
 

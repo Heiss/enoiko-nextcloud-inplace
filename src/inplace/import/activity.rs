@@ -269,7 +269,8 @@ fn event(subject: &str, params: &str, file: &str, me: &str, fileid: i64) -> Opti
             kind
         }
     };
-    Some(e)
+    // Nextcloud wrote some without a path, and shows none of them.
+    (!e.path.is_empty()).then_some(e)
 }
 
 /// `{"<fileid>": "<path>"}`
@@ -482,6 +483,11 @@ mod tests {
     fn unknown_entries_are_left() {
         assert_eq!(event("shared_with_circle", "[]", "/m", "Alice", 7), None);
         assert_eq!(event("renamed_self", "[]", "/m", "Alice", 7), None);
+        let nameless = r#"[null,"x@example.org"]"#;
+        assert_eq!(
+            event("unshared_with_email_self", nameless, "", "Alice", 7),
+            None
+        );
         assert_eq!(event("created_self", "no json", "/m", "Alice", 7), None);
     }
 }
