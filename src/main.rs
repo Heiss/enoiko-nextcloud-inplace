@@ -818,6 +818,7 @@ async fn run(config: common::config::AppConfig) -> Result<(), Box<dyn std::error
     // Wrap in Arc so that Axum clones a single refcount per request
     // instead of deep-copying ~42 Arc fields + 16 String/PathBuf allocations.
     let app_state = Arc::new(app_state);
+    oxicloud::inplace::photos::start(&app_state).await;
 
     // Build application router
     // Route, layer and policy are written in ONE place in `routes.rs`, and

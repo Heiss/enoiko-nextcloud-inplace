@@ -312,6 +312,9 @@ rustix = { version = "1", features = ["fs"] }
 maxminddb = { version = "0.33.0", features = ["mmap"] }
 # Nextcloud in-place layer: text previews (src/inplace/text_preview.rs).
 font8x8 = "0.3.1"
+# Nextcloud in-place layer: runs the photo models without a native library
+# (inplace/docs/decisions/photo-ml-in-rust.md).
+tract-onnx = "0.23.12"
 
 [features]
 default = []
