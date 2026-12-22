@@ -1,6 +1,7 @@
 # Update Log
 
 ## 2026-12-22
+* **Creation**: Decision [File versions are kept by a trigger and counted as blob references](decisions/nc-file-versions.md): `/remote.php/dav/versions/` (list, read, restore, label, delete) over `inplace.nc_file_versions` (layer schema step 7), with Nextcloud's automatic expiry; the blob handler's reference registry counts the table (seam in `common/di.rs`). `files.versions` matches, pinned by `test_versions.py`.
 * **Update**: MKCOL on `/remote.php/dav/files/` answers 405 over an existing file (upstream created a same-named folder beside it) and 415 to a request body, via `inplace::files::mkcol_refusal` (seam in the Nextcloud WebDAV dispatch); litmus `basic` expected to match, pinned by `test_mkcol.py`. CI now prints the litmus output, which an xfailed suite otherwise hides.
 
 ## 2026-12-21

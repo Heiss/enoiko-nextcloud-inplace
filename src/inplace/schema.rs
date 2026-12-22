@@ -96,6 +96,121 @@ const STEPS: &[(i32, &str)] = &[
             PRIMARY KEY (calendar_id, name)
          );",
     ),
+    (
+        7,
+        // Old file versions (src/inplace/versions.rs). A row holds one
+        // reference on its blob, taken in the same transaction as the
+        // overwrite that made it a version and released by the delete
+        // trigger: the pair upstream uses for file_attached_blobs. Readers
+        // of "what references a blob" learn about the table through
+        // `inplace::versions::reference_registry` (seam in common/di.rs).
+        r#"CREATE TABLE inplace.nc_file_versions (
+            id           BIGSERIAL PRIMARY KEY,
+            file_id      UUID NOT NULL REFERENCES storage.files (id) ON DELETE CASCADE,
+            blob_hash    VARCHAR(64) NOT NULL,
+            size         BIGINT NOT NULL,
+            mime_type    TEXT NOT NULL,
+            -- The content mtime of the version in Unix seconds; Nextcloud
+            -- names a version by it.
+            version_ts   BIGINT NOT NULL,
+            -- Who wrote that content. No foreign key: deleting a user must
+            -- not rewrite history (upstream's provenance convention).
+            author       UUID,
+            label        TEXT NOT NULL DEFAULT '',
+            created_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+         );
+         CREATE INDEX nc_file_versions_file
+             ON inplace.nc_file_versions (file_id, version_ts DESC, id DESC);
+         CREATE INDEX nc_file_versions_blob ON inplace.nc_file_versions (blob_hash);
+
+         CREATE TRIGGER nc_file_versions_release_blob
+             AFTER DELETE ON inplace.nc_file_versions
+             FOR EACH ROW EXECUTE FUNCTION storage.decrement_blob_ref();
+
+         -- Nextcloud's automatic expiry (files_versions "auto"), newest
+         -- first: one version per 2 s in the first 10 s, per 10 s in the
+         -- first minute, per minute in the first hour, per hour in the first
+         -- day, per day in the first 30 days, per week after that. The
+         -- newest version and labelled versions are always kept.
+         CREATE FUNCTION inplace.nc_expire_versions(p_file_id UUID) RETURNS void AS $$
+         DECLARE
+             v_now      BIGINT := EXTRACT(EPOCH FROM now())::bigint;
+             v_ends     BIGINT[] := ARRAY[10, 60, 3600, 86400, 2592000, -1];
+             v_steps    BIGINT[] := ARRAY[2, 10, 60, 3600, 86400, 604800];
+             v_band     INT := 1;
+             v_prev     BIGINT;
+             v_next     BIGINT;
+             v_band_end BIGINT := v_now - 10;
+             r          RECORD;
+         BEGIN
+             FOR r IN SELECT id, version_ts, label FROM inplace.nc_file_versions
+                       WHERE file_id = p_file_id
+                       ORDER BY version_ts DESC, id DESC
+             LOOP
+                 IF v_prev IS NULL THEN
+                     v_prev := r.version_ts;
+                     v_next := r.version_ts - v_steps[1];
+                     CONTINUE;
+                 END IF;
+                 LOOP
+                     IF v_ends[v_band] = -1 OR v_prev > v_band_end THEN
+                         IF r.version_ts > v_next AND r.label = '' THEN
+                             DELETE FROM inplace.nc_file_versions WHERE id = r.id;
+                         ELSE
+                             v_next := r.version_ts - v_steps[v_band];
+                             v_prev := r.version_ts;
+                         END IF;
+                         EXIT;
+                     END IF;
+                     v_band := v_band + 1;
+                     v_next := v_prev - v_steps[v_band];
+                     IF v_ends[v_band] <> -1 THEN
+                         v_band_end := v_now - v_ends[v_band];
+                     END IF;
+                 END LOOP;
+             END LOOP;
+         END;
+         $$ LANGUAGE plpgsql;
+
+         -- Upstream's `swap_blob_hash` is the only statement that changes a
+         -- file's blob_hash. The old content becomes a version inside that
+         -- statement's transaction, so there is no moment at which the old
+         -- blob has lost its last reference. The all-zeros hash is
+         -- upstream's placeholder for a write-behind file whose content has
+         -- not landed yet: not a version.
+         -- A version is addressed by its second, so one that would share a
+         -- second with a kept (labelled) version moves to the next free one;
+         -- Nextcloud would overwrite the older instead.
+         CREATE FUNCTION inplace.nc_keep_version() RETURNS trigger AS $$
+         DECLARE
+             v_unmatched TEXT[];
+             v_ts        BIGINT := EXTRACT(EPOCH FROM COALESCE(OLD.content_modified_at, OLD.updated_at))::bigint;
+         BEGIN
+             v_unmatched := storage.add_blob_references(ARRAY[OLD.blob_hash::text]);
+             IF cardinality(v_unmatched) > 0 THEN
+                 RAISE WARNING 'nc_keep_version: % names no blob, no version kept', OLD.blob_hash;
+                 RETURN NULL;
+             END IF;
+             WHILE EXISTS (SELECT 1 FROM inplace.nc_file_versions
+                            WHERE file_id = OLD.id AND version_ts = v_ts) LOOP
+                 v_ts := v_ts + 1;
+             END LOOP;
+             INSERT INTO inplace.nc_file_versions
+                 (file_id, blob_hash, size, mime_type, version_ts, author)
+             VALUES (OLD.id, OLD.blob_hash, OLD.size, OLD.mime_type, v_ts,
+                     COALESCE(OLD.content_modified_by, OLD.updated_by));
+             PERFORM inplace.nc_expire_versions(OLD.id);
+             RETURN NULL;
+         END;
+         $$ LANGUAGE plpgsql;
+
+         CREATE TRIGGER inplace_nc_keep_version
+             AFTER UPDATE OF blob_hash ON storage.files
+             FOR EACH ROW
+             WHEN (OLD.blob_hash IS DISTINCT FROM NEW.blob_hash
+                   AND OLD.blob_hash <> '0000000000000000000000000000000000000000000000000000000000000000')
+             EXECUTE FUNCTION inplace.nc_keep_version();"#,
+    ),
 ];
 
 /// Arbitrary, fixed: the advisory-lock key of the layer's migrator.

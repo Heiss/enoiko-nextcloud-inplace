@@ -14,10 +14,6 @@
 reason = "capability blocks of apps the fork does not have (activity, circles, password_policy, ...); notes and files_sharing match"
 item = 5
 
-["files.versions"]
-reason = "/remote.php/dav/versions/ not implemented"
-item = 6
-
 ["sharing.public-link"]
 reason = "creating a link needs sharing:rw, which app passwords do not carry (decision pending)"
 item = 5
