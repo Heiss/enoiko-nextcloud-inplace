@@ -7,6 +7,7 @@
 
 pub mod activity;
 mod admin_password;
+mod bulk_upload;
 pub mod capabilities;
 #[cfg(all(test, feature = "integration_tests"))]
 mod chunk_order_tests;
@@ -49,6 +50,7 @@ pub mod text_preview;
 pub mod totp;
 pub mod totp_api;
 pub mod trash;
+mod upcoming;
 mod user_status;
 
 use std::sync::Arc;
@@ -62,6 +64,7 @@ pub fn routes(
     axum::Router::new()
         .merge(activity::routes(state.clone()))
         .merge(flow::ocs::routes(state.clone()))
+        .merge(bulk_upload::routes(state.clone()))
         .merge(dashboard::routes(state.clone()))
         .merge(dav::routes(state.clone()))
         .merge(direct_editing::routes(state.clone()))
@@ -82,6 +85,7 @@ pub fn routes(
 /// `interfaces/api/policy_declarations.rs`).
 pub fn declare_policies(reg: &mut crate::application::services::scope_table::PolicyRegistry) {
     activity::declare_policies(reg);
+    bulk_upload::declare_policies(reg);
     dashboard::declare_policies(reg);
     dav::declare_policies(reg);
     direct_editing::declare_policies(reg);
@@ -102,6 +106,7 @@ pub fn declare_policies(reg: &mut crate::application::services::scope_table::Pol
 pub fn non_spec_ops() -> Vec<crate::application::ports::scope_ports::Op> {
     let mut ops = dav::non_spec_ops();
     ops.extend(activity::non_spec_ops());
+    ops.extend(bulk_upload::non_spec_ops());
     ops.extend(dashboard::non_spec_ops());
     ops.extend(direct_editing::non_spec_ops());
     ops.extend(file_locks::non_spec_ops());

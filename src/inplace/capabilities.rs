@@ -86,6 +86,11 @@ pub fn extend(payload: &mut Value, base_url: &str, min_password_length: u8) {
         // `GET /ocs/v2.php/core/getapppassword` exists.
         core.insert("can-create-app-token".into(), true.into());
     }
+    if let Some(dav) = caps.get_mut("dav").and_then(Value::as_object_mut) {
+        // `POST /remote.php/dav/bulk` (`super::bulk_upload`); the desktop
+        // client batches small files only when this is advertised.
+        dav.insert("bulkupload".into(), "1.0".into());
+    }
     if let Some(theming) = caps.get_mut("theming").and_then(Value::as_object_mut) {
         // The product name the clients show; decision nc-productname.md.
         theming.insert("name".into(), PRODUCT_NAME.into());
@@ -168,6 +173,7 @@ mod tests {
             "files_sharing": { "api_enabled": false },
             "files": { "versioning": false },
             "core": { "webdav-root": "remote.php/dav" },
+            "dav": { "chunking": "1.0" },
             "theming": { "name": "Enoiko" }
         } } } });
         extend(&mut p, "https://cloud.example", 8);
@@ -187,6 +193,7 @@ mod tests {
             json!(["\\", "/", "\n"])
         );
         assert_eq!(caps["core"]["webdav-root"], "remote.php/webdav");
+        assert_eq!(caps["dav"]["bulkupload"], "1.0");
         assert_eq!(caps["theming"]["name"], "Nextcloud");
         assert_eq!(caps["systemtags"]["enabled"], true);
     }

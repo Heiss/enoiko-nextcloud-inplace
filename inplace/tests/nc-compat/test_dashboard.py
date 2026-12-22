@@ -130,3 +130,96 @@ def test_layout_and_statuses(target):
     finally:
         s.post(f"{base}{API}/v3/layout", data={"layout[]": before})
         s.post(f"{base}{API}/v3/statuses", data={"statuses[]": []})
+
+
+def _ics(uid, body):
+    return (
+        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//compat//EN\r\nBEGIN:VEVENT\r\n"
+        f"UID:{uid}\r\nDTSTAMP:20260101T000000Z\r\n{body}END:VEVENT\r\nEND:VCALENDAR\r\n"
+    )
+
+
+def test_upcoming_events(target):
+    """The calendar widget, as the Calendar app fills it.
+
+    Regression it would catch: no ``calendar`` widget, so the apps showed
+    no upcoming events; or a daily series shown at its first (past)
+    instance, a running, cancelled or far-off event listed.
+    """
+    import datetime as dt
+
+    base = target["base_url"]
+    alice = _session(target, "Alice")
+    login = target["users"]["Alice"]["login"]
+    w = _data(alice.get(f"{base}{API}/v1/widgets"))["calendar"]
+    assert w["title"] == "Upcoming events" and w["order"] == 2
+    assert w["item_api_versions"] == [1, 2] and w["reload_interval"] == 600
+
+    tag = uuid.uuid4().hex[:6]
+    now = dt.datetime.now(dt.UTC).replace(microsecond=0)
+    f = lambda d: d.strftime("%Y%m%dT%H%M%SZ")  # noqa: E731
+    daily_first = now - dt.timedelta(days=3) + dt.timedelta(hours=1)
+    events = {
+        f"daily-{tag}": f"DTSTART:{f(daily_first)}\r\nRRULE:FREQ=DAILY\r\nSUMMARY:Daily {tag}\r\n",
+        f"run-{tag}": f"DTSTART:{f(now - dt.timedelta(minutes=30))}\r\n"
+        f"DTEND:{f(now + dt.timedelta(minutes=30))}\r\nSUMMARY:Running {tag}\r\n",
+        f"off-{tag}": f"DTSTART:{f(now + dt.timedelta(hours=2))}\r\nSTATUS:CANCELLED\r\nSUMMARY:Off {tag}\r\n",
+        f"far-{tag}": f"DTSTART:{f(now + dt.timedelta(days=20))}\r\nSUMMARY:Far {tag}\r\n",
+    }
+    cal = f"{base}/remote.php/dav/calendars/{login}/personal"
+    try:
+        for uid, body in events.items():
+            r = requests.put(f"{cal}/{uid}.ics", data=_ics(uid, body), auth=alice.auth,
+                             headers={"Content-Type": "text/calendar"})
+            assert r.status_code in (201, 204), r.text
+        d = _data(alice.get(f"{base}{API}/v2/widget-items",
+                            params={"widgets[]": "calendar", "limit": "30"}))["calendar"]
+        mine = [i for i in d["items"] if tag in i["title"]]
+        assert [i["title"] for i in mine] == [f"Daily {tag}"]
+        item = mine[0]
+        assert set(item) == FIELDS
+        assert item["subtitle"] == "in 1 hour"
+        assert int(item["sinceId"]) == int((daily_first + dt.timedelta(days=3)).timestamp())
+        assert item["link"].endswith(f"/apps/calendar/?objectId=daily-{tag}")
+        assert item["iconUrl"].startswith("data:image/svg+xml,%3Csvg")
+        assert d["emptyContentMessage"] == ""
+        starts = [int(i["sinceId"]) for i in d["items"]]
+        assert starts == sorted(starts)
+        v1 = _data(alice.get(f"{base}{API}/v1/widget-items", params={"widgets[]": "calendar"}))
+        assert any(i["title"] == f"Daily {tag}" for i in v1["calendar"])
+    finally:
+        for uid in events:
+            requests.delete(f"{cal}/{uid}.ics", auth=alice.auth)
+
+
+def test_notes_widget(target):
+    """The Notes widget lists notes, favourites first, with an excerpt.
+
+    Regression it would catch: no ``notes`` widget; the title repeated in
+    the excerpt; a v2 answer Nextcloud does not give.
+    """
+    base = target["base_url"]
+    alice = _session(target, "Alice")
+    w = _data(alice.get(f"{base}{API}/v1/widgets"))["notes"]
+    assert w["title"] == "Notes" and w["order"] == 30 and w["item_api_versions"] == [1]
+    assert w["buttons"][0]["type"] == "new"
+
+    tag = uuid.uuid4().hex[:6]
+    notes = f"{base}/index.php/apps/notes/api/v1/notes"
+    plain = requests.post(notes, json={"title": f"Plain {tag}", "content": f"Plain {tag}\nbody *text*"},
+                          auth=alice.auth).json()
+    fav = requests.post(notes, json={"title": f"Fav {tag}", "content": f"Fav {tag}\nstarred", "favorite": True},
+                        auth=alice.auth).json()
+    try:
+        d = _data(alice.get(f"{base}{API}/v1/widget-items", params={"widgets[]": "notes", "limit": "30"}))
+        mine = [i for i in d["notes"] if tag in i["title"]]
+        assert [i["title"] for i in mine] == [f"Fav {tag}", f"Plain {tag}"]
+        assert mine[1]["subtitle"] == "body text"
+        assert mine[1]["link"].endswith(f"/apps/notes/note/{plain['id']}")
+        assert mine[0]["iconUrl"].endswith("/core/img/actions/starred.svg")
+        assert mine[1]["sinceId"] == str(plain["modified"])
+        v2 = _data(alice.get(f"{base}{API}/v2/widget-items", params={"widgets[]": "notes"}))
+        assert "notes" not in v2
+    finally:
+        for n in (plain, fav):
+            requests.delete(f"{notes}/{n['id']}", auth=alice.auth)
