@@ -1,6 +1,7 @@
 # Update Log
 
 ## 2026-12-22
+* **Decision** (draft): [provisioning API](decisions/nc-provisioning.md), accounts and groups over `cloud/users` and `cloud/groups`; an administrator's login password opens these routes only, without TOTP, with the sign-in lockout and audit. `test_provisioning.py` passes on both targets.
 * **Activity**: comments reach the stream of the owner and every recipient (layer step 19, "Comments" filter), as the comments app renders them; pinned in `test_activity.py` on both targets.
 * **Sharees** also offer addresses from the caller's address books; capabilities `systemtags` and `bruteforce` as on the reference.
 * **Decision** (draft): [online status](decisions/nc-user-status.md), the user_status API over layer step 18, scopeless like the notifications. `test_user_status.py` passes on both targets.

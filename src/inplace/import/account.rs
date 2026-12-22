@@ -537,7 +537,7 @@ async fn finish(dst: &Target, acc: &NcAccount, id: Uuid, rep: &Report) -> Result
 /// Nextcloud's `5 GB`, `1.5 TB`, `none`, or plain bytes → bytes, 0 =
 /// unlimited (Enoiko's convention). A quota of zero bytes becomes one byte:
 /// it must not turn into "unlimited".
-fn parse_quota(q: &str) -> Option<i64> {
+pub(crate) fn parse_quota(q: &str) -> Option<i64> {
     let q = q.trim().to_ascii_lowercase();
     if q == "none" || q == "default" || q.is_empty() {
         return Some(0);
