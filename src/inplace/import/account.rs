@@ -467,7 +467,9 @@ async fn app_passwords(
 }
 
 /// Nextcloud's one per-token restriction: `{"filesystem":false}` ("no
-/// access to files"). An unreadable scope restricts, too.
+/// access to files"). Such a token creates and sees no shares there either: a
+/// link would be a way around the restriction. An unreadable scope restricts,
+/// too.
 fn token_scopes(default: ScopeSet, scope: Option<&str>) -> ScopeSet {
     let Some(raw) = scope else {
         return default;
@@ -485,28 +487,13 @@ fn token_scopes(default: ScopeSet, scope: Option<&str>) -> ScopeSet {
     } else {
         default
             .iter()
-            .filter(|(s, _)| *s != Scope::Files)
+            .filter(|(s, _)| !matches!(s, Scope::Files | Scope::Sharing))
             .fold(ScopeSet::empty(), |set, (s, a)| set.with(s, a))
     }
 }
 
 /// Everything of the account that has no home in Enoiko yet.
 async fn left_behind(src: &Source, acc: &NcAccount, rep: &mut Report) -> Result<(), String> {
-    for (table, sql, arg, what) in [(
-        "photos_albums",
-        "SELECT COUNT(*) AS n FROM {photos_albums} WHERE \"user\" = ?",
-        acc.uid.as_str(),
-        "photo albums not imported yet",
-    )] {
-        if src.has_table(table).await? {
-            let n = src
-                .rows(sql, &[Arg::S(arg)])
-                .await?
-                .first()
-                .map_or(0, |r| r.int("n"));
-            rep.left_behind(n, what);
-        }
-    }
     let shares = src
         .rows(
             "SELECT COUNT(*) AS n FROM {share} WHERE uid_owner = ? OR uid_initiator = ?",
@@ -599,7 +586,13 @@ mod tests {
             "{\"filesystem\":\"x\"}",
             "garbage",
         ] {
-            assert!(!wire(Some(restricted)).contains(":files"), "{restricted}");
+            let got = wire(Some(restricted));
+            // Sharing would reach the files again, through a link.
+            assert!(
+                !got.contains(":files") && !got.contains(":sharing"),
+                "{restricted}: {got}"
+            );
+            assert!(got.contains(":calendar"), "{restricted}: {got}");
         }
     }
 }

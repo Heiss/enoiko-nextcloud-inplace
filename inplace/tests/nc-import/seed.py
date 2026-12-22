@@ -297,8 +297,13 @@ class Seeder:
         reminders = {p: c.reminder(tree[p]["fileid"], due) for p, due in
                      ((plan, "2099-06-01T08:30:00+00:00"), ("Photos", "2098-01-01T00:00:00+00:00"))}
 
+        c.album("Sommer & Strand", "Photos/clip.mp4", "Photos/2020/green.png", "Photos/2020/exif.jpg",
+                location="Münster")
+        c.album("Family")
+
         return {
             "reminders": reminders,
+            "albums": c.albums(),
             "subscriptions": c.subscriptions(),
             "password": u["password"],
             "app_passwords": [token, second],
@@ -473,6 +478,13 @@ class Seeder:
         # And wants to be reminded of a folder of hers.
         documents = next(f["fileid"] for p, f in bob.tree().items() if p.startswith("Documents ("))
         self.expected["shared_reminder"] = [documents, bob.reminder(documents, "2097-03-04T05:06:07+00:00")]
+        # He lets her into an album, and she adds a photo. Only so does an
+        # album hold files of others: Nextcloud refuses those shared with him.
+        self.sql("INSERT INTO oc_photos_albums_collabs (album_id, collaborator_id, collaborator_type)"
+                 " SELECT album_id, 'Alice', 0 FROM oc_photos_albums a WHERE a.name = 'Family' AND a.user = 'bob'")
+        alice.request("COPY", f"{alice.files}/Photos/2020/exif.jpg", ok=(201,), headers={
+            "Destination": f"{self.base}/remote.php/dav/photos/Alice/sharedalbums/Family%20%28bob%29/exif.jpg"})
+        self.expected["shared_album"] = bob.albums()["Family"]
         renamed = next(p for p in bob.tree() if p.startswith("Empty folder ("))
         share(f"/{renamed}", by=bob, shareType=0, shareWith="Carol.Smith", permissions=17)
         # Carol removes the group's folder from her tree.

@@ -258,6 +258,34 @@ class Client:
             return due
         return json.loads(self.request("GET", url, ok=(200,))[1])["ocs"]["data"]["dueDate"]
 
+    def album(self, name: str, *paths: str, location: str | None = None):
+        """Create an album if it is not there, and add photos to it."""
+        url = f"/remote.php/dav/photos/{q(self.uid)}/albums/{q(name)}"
+        self.request("MKCOL", url, ok=(201, 405))
+        for p in paths:
+            self.request("COPY", f"{self.files}/{q(p)}", ok=(201,), headers={
+                "Destination": f"{self.base}{url}/{q(p.rsplit('/', 1)[-1])}"})
+        if location:
+            self.request("PROPPATCH", url, ok=(207,), body=(
+                '<?xml version="1.0"?><d:propertyupdate xmlns:d="DAV:" xmlns:nc="http://nextcloud.org/ns">'
+                f"<d:set><d:prop><nc:location>{location}</nc:location></d:prop></d:set>"
+                "</d:propertyupdate>").encode())
+
+    def albums(self) -> dict[str, dict]:
+        """Album → its location, newest photo, and photos as `<fileid>-<name>`."""
+        home = f"/remote.php/dav/photos/{q(self.uid)}/albums/"
+        body = propfind_body("nc:location", "nc:last-photo")
+
+        def children(url):
+            answer = multistatus(self.request("PROPFIND", url, body=body, headers={"Depth": "1"}, ok=(207,))[1])
+            top = urllib.parse.unquote(url).rstrip("/")
+            return {h.rstrip("/").rsplit("/", 1)[-1]: p for h, p in answer.items() if h.rstrip("/") != top}
+
+        return {name: {"location": prop(props, "nc:location") or "",
+                       "last": prop(props, "nc:last-photo"),
+                       "photos": sorted(children(f"{home}{q(name)}/"))}
+                for name, props in children(home).items()}
+
     def objects(self, home: str, collections) -> dict[str, str]:
         """`<collection>/<object>` → its body, over every collection."""
         return {f"{coll}/{uri}": self.request("GET", f"{home}/{coll}/{q(uri)}", ok=(200,))[1].decode()
