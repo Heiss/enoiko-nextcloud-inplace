@@ -48,10 +48,30 @@ declaration. Whether a `POST` needs an admin depends on the body's flags,
 which a route gate cannot read. Each refusal writes a `systemtag.denied`
 audit line.
 
+# Tags on the files tree
+
+Measured on the reference:
+
+* `nc:system-tags` in a files `PROPFIND` or `REPORT` lists each node's
+  tags as `<nc:system-tag oc:can-assign oc:id oc:user-assignable
+  oc:user-visible nc:color>name</nc:system-tag>`, sorted by name. An
+  untagged node answers `<nc:system-tags/>`.
+* `REPORT oc:filter-files` with `oc:systemtag` rules answers the nodes that
+  carry every named tag (AND). A rule naming a tag that does not exist, or
+  one the caller cannot see, is `412 Cannot filter by non-existing tag`.
+
+Upstream's files writer is left untouched. `src/inplace/dav/tag_props.rs`
+adds the property to the streamed response one `<d:response>` at a time,
+keyed by `oc:fileid`, with one query per page. It does this only when the
+request names the property: upstream always writes its whole property set,
+and the extra query costs a round trip per page. The filter hands
+upstream's favorites REPORT the tagged nodes in place of the favorites, so
+the response is written by the same code.
+
+Deviations: the filter searches the caller's own tree. Nextcloud also
+finds tagged nodes inside incoming shares.
+
 # Not yet
 
-* `nc:system-tags` in the files PROPFIND and the `oc:systemtag` filter of
-  `REPORT oc:filter-files`. Both live in upstream's files writer and need
-  a seam of their own.
 * Restricted tags limited to groups (`oc:groups`). This is answered empty
   for now.

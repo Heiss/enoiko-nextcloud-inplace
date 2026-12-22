@@ -130,3 +130,77 @@ def test_system_tags(target):
         bob.request("DELETE", folder)
         for t in created:
             admin.delete(f"{tags}{t}")
+
+
+FILE_PROPS = ('<?xml version="1.0"?><d:propfind xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns" '
+              'xmlns:nc="http://nextcloud.org/ns"><d:prop><oc:fileid/><nc:system-tags/></d:prop></d:propfind>')
+
+
+def _filter(s, url, *tag_ids):
+    rules = "".join(f"<oc:systemtag>{t}</oc:systemtag>" for t in tag_ids)
+    return s.request("REPORT", url, data=(
+        '<oc:filter-files xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns" '
+        'xmlns:nc="http://nextcloud.org/ns"><d:prop><oc:fileid/><nc:system-tags/></d:prop>'
+        f"<oc:filter-rules>{rules}</oc:filter-rules></oc:filter-files>"))
+
+
+def _by_href(text):
+    out = {}
+    for r in re.findall(r"<d:response>(.*?)</d:response>", text, re.S):
+        href = re.search(r"<d:href>([^<]*)</d:href>", r).group(1).rstrip("/").rsplit("/", 1)[1]
+        out[href] = re.findall(r'oc:id="(\d+)"[^>]*>([^<]*)</nc:system-tag>', r)
+    return out
+
+
+def test_tags_in_file_listing_and_filter(target):
+    """``nc:system-tags`` in a files PROPFIND, and the ``oc:systemtag`` filter.
+
+    Regression it would catch: the Files app's tag column and its "Tags"
+    view read these two; without them a tagged file looked untagged, and
+    filtering by a tag found nothing.
+    """
+    base = target["base_url"]
+    bob, bob_login = _session(target, "bob")
+    stem = f"pin-{uuid.uuid4().hex[:8]}"
+    folder = f"{base}/remote.php/dav/files/{bob_login}/{stem}"
+    created: list[str] = []
+    try:
+        assert bob.request("MKCOL", folder).status_code == 201
+        for n in ("a.txt", "b.txt"):
+            assert bob.put(f"{folder}/{n}", data=n.encode()).status_code in (201, 204)
+        for n in ("t1", "t2"):
+            r = _create(bob, base, f"{stem}-{n}")
+            assert r.status_code == 201, r.text
+            created.append(r.headers["Content-Location"].rsplit("/", 1)[1])
+        t1, t2 = created
+
+        def fileid(url):
+            r = bob.request("PROPFIND", url, data=FILE_PROPS, headers={"Depth": "0"})
+            return re.search(r"<oc:fileid>(\d+)</oc:fileid>", r.text).group(1)
+        rel = f"{base}/remote.php/dav/systemtags-relations/files"
+        a, d = fileid(f"{folder}/a.txt"), fileid(folder)
+        for obj, tag in ((a, t1), (a, t2), (d, t1)):
+            assert bob.put(f"{rel}/{obj}/{tag}").status_code == 201
+
+        r = bob.request("PROPFIND", f"{folder}/", data=FILE_PROPS, headers={"Depth": "1"})
+        assert r.status_code == 207
+        listed = _by_href(r.text)
+        assert listed[stem] == [(t1, f"{stem}-t1")], listed
+        assert listed["a.txt"] == [(t1, f"{stem}-t1"), (t2, f"{stem}-t2")], listed
+        assert listed["b.txt"] == [], listed
+        assert "<nc:system-tags/>" in r.text
+
+        # One rule: both tagged nodes. Two rules: only the node with both.
+        r = _filter(bob, f"{base}/remote.php/dav/files/{bob_login}/", t1)
+        assert r.status_code == 207, r.text
+        assert set(_by_href(r.text)) == {stem, "a.txt"}
+        assert _by_href(r.text)["a.txt"] == [(t1, f"{stem}-t1"), (t2, f"{stem}-t2")]
+        r = _filter(bob, f"{base}/remote.php/dav/files/{bob_login}/", t1, t2)
+        assert set(_by_href(r.text)) == {"a.txt"}
+        # A tag that does not exist is a precondition failure, not an empty list.
+        assert _filter(bob, f"{base}/remote.php/dav/files/{bob_login}/", "999999").status_code == 412
+    finally:
+        bob.request("DELETE", folder)
+        admin, _ = _session(target, "admin")
+        for t in created:
+            admin.delete(f"{base}/remote.php/dav/systemtags/{t}")

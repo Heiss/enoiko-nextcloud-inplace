@@ -71,8 +71,11 @@ compatibility gap.
   performs them as a cross-storage copy.
 * Chunked uploads (`/remote.php/dav/uploads/`) whose final `MOVE` lands
   inside a mount are not routed yet (step 2).
-* Group shares are not mounted yet. They need the per-member rows the
-  importer writes.
+* Group shares are mounted for every member, nested groups included. A
+  node reached through several grants is one mount with the strongest
+  role, as Nextcloud merges a user share and a group share of the same
+  node. Placement and hiding are per member: `nc_share_targets` is keyed
+  by recipient, and the importer writes one row per member.
 
 Pinned by `inplace/tests/nc-compat/test_share_mounts.py`, which passes
 against the reference and against Enoiko.
