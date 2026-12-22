@@ -10,7 +10,9 @@
 mod account;
 // Also read by the provisioning API (`cloud/users` `quota`).
 pub(crate) use account::parse_quota;
+mod activity;
 mod albums;
+mod comments;
 mod files;
 mod icrypto;
 mod oauth;
@@ -41,7 +43,8 @@ pub enum Action {
         from: From,
     },
     /// Import accounts with their own data: sign-in, app passwords, files,
-    /// trash, favourites, calendars, tasks and contacts.
+    /// trash, favourites, comments, activities, online status, calendars,
+    /// tasks and contacts.
     ///
     /// An account is switched on only when everything arrived. After an
     /// interrupted or failed run, run the same command again.

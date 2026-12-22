@@ -22,6 +22,7 @@ import json
 import re
 import subprocess
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -444,6 +445,68 @@ class Seeder:
             raise SystemExit(f"enabling TOTP: {on}")
         self.expected["users"]["Alice"]["totp"] = {"secret": secret, "used": codes[0], "codes": codes[1:]}
 
+    def statuses(self):
+        """Alice's own words, bob's from Nextcloud's list, nothing for the rest."""
+        for uid, change in {"Alice": {"statusType": "dnd", "message": "Zurück im Januar"},
+                            "bob": {"messageId": "vacationing"}, "Carol.Smith": {}}.items():
+            u = self.expected["users"][uid]
+            u["status"] = Client(self.base, uid, u["app_passwords"][0]).status(**change)
+
+    def events(self):
+        """Entries for the activity stream, one of each kind, on items that
+        are gone afterwards: nothing else the accounts have changes."""
+        users = self.expected["users"]
+        alice, bob = (Client(self.base, u, users[u]["app_passwords"][0]) for u in ("Alice", "bob"))
+
+        def move(c, old, new):
+            c.request("MOVE", f"{c.files}/{q(old)}", ok=(201,),
+                      headers={"Destination": f"{self.base}{c.files}/{q(new)}"})
+
+        def share(c, path, **kw):
+            _, body = c.request("POST", "/ocs/v2.php/apps/files_sharing/api/v1/shares?format=json", ok=(200,),
+                                body=urllib.parse.urlencode({"path": path, **kw}).encode(),
+                                headers={"Content-Type": "application/x-www-form-urlencoded"})
+            return json.loads(body)["ocs"]["data"]
+
+        def unshare(c, *made):
+            for s in made:
+                c.request("DELETE", f"/ocs/v2.php/apps/files_sharing/api/v1/shares/{s['id']}", ok=(200,))
+
+        def purge(c, *names):
+            for t in c.trash():
+                if t["name"] in names:
+                    c.request("DELETE", f"/remote.php/dav/trashbin/{q(c.uid)}/trash/{q(t['segment'])}", ok=(204,))
+
+        alice.mkdirs("Stream é/sub")
+        alice.put_file("Stream é/a.txt", b"1", 1_700_000_000)
+        with_bob = share(alice, "/Stream é", shareType=0, shareWith="bob", permissions=31)
+        bob.put_file("Stream é/a.txt", b"22", 1_700_000_100)
+        bob.put_file("Stream é/b.txt", b"2", 1_700_000_100)
+        move(bob, "Stream é/b.txt", "Stream é/c.txt")
+        move(bob, "Stream é/c.txt", "Stream é/sub/c.txt")
+        move(bob, "Stream é/sub/c.txt", "Stream é/d.txt")
+        move(alice, "Stream é/sub", "Stream é/sub 2")
+        alice.favorite("Stream é/a.txt")
+        bob.delete_file("Stream é/d.txt")
+        d = next(t for t in alice.trash() if t["name"] == "d.txt")
+        alice.request("MOVE", f"/remote.php/dav/trashbin/Alice/trash/{q(d['segment'])}", ok=(201,),
+                      headers={"Destination": f"{self.base}/remote.php/dav/trashbin/Alice/restore/d.txt"})
+        drop = share(alice, "/Stream é", shareType=3, permissions=4)
+        urllib.request.urlopen(urllib.request.Request(
+            f"{self.base}/public.php/dav/files/{drop['token']}/visitor.txt", data=b"v", method="PUT")).read()
+        # Bob passes them on, which their owner reads about, too.
+        passed_on = [share(bob, "/Stream é/a.txt", shareType=3),
+                     share(bob, "/Stream é/a.txt", shareType=4, shareWith="friend@example.org"),
+                     share(bob, "/Stream é/sub 2", shareType=0, shareWith="Carol.Smith", permissions=1)]
+        unshare(bob, *passed_on[:2])
+        unshare(alice, drop, share(alice, "/Stream é/a.txt", shareType=4, shareWith="friend@example.org"),
+                with_bob)
+        alice.delete_file("Stream é")
+        purge(alice, "Stream é", "d.txt")
+        purge(bob, "d.txt")
+        # This one is still there: Alice reads of it only once bob is, too.
+        unshare(bob, share(bob, "/Documents/plan.md", shareType=0, shareWith="Alice", permissions=1))
+
     def shares(self):
         """Cross-account state, imported by the separate last step."""
         users = self.expected["users"]
@@ -488,6 +551,14 @@ class Seeder:
             "bob": bob.albums()["Family"], "Alice": alice.albums("sharedalbums"),
             "Carol.Smith": carol.albums("sharedalbums")}
         renamed = next(p for p in bob.tree() if p.startswith("Empty folder ("))
+        # Comments on her files, his among them; she has not read his last one.
+        plan = users["Alice"]["tree"]["Documents/plan.md"]["fileid"]
+        for who, on, text in ((bob, plan, "Passt das so?"), (alice, plan, "Ja, @bob 👍 <gut>"),
+                              (bob, plan, "Danke"), (alice, documents, "On a folder")):
+            who.comment(on, text)
+            time.sleep(1.1)  # dates have whole seconds
+        self.expected["comments"] = {on: {c.uid: c.comments(on) for c in (alice, bob)}
+                                     for on in (plan, documents)}
         share(f"/{renamed}", by=bob, shareType=0, shareWith="Carol.Smith", permissions=17)
         # Carol removes the group's folder from her tree.
         carol.delete_file(next(p for p in carol.tree() if p.startswith("Photos (")))
@@ -530,6 +601,8 @@ def main():
         for u, got in zip(active, pool.map(s.fill, active)):
             s.expected["users"][u["uid"]] = got
     s.oidc_accounts()
+    s.statuses()
+    s.events()
     s.shares()
     s.oauth()
     s.second_factors()
@@ -537,6 +610,9 @@ def main():
         if u.get("disabled"):
             s.occ("user:disable", u["uid"])
             s.expected["users"][u["uid"]]["disabled"] = True
+    for uid, u in s.expected["users"].items():
+        if u.get("app_passwords") and not u.get("disabled"):
+            u["activities"] = Client(a.base_url, uid, u["app_passwords"][0]).activities()
     Path(a.out).write_text(json.dumps(s.expected, indent=1, ensure_ascii=False))
     print(f"[nc-import seed] {len(s.expected['users'])} accounts → {a.out}")
 

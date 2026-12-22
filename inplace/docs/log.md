@@ -1,6 +1,11 @@
 # Update Log
 
 ## 2026-12-22
+* **Update**: the importer brings the [activity stream](decisions/nc-activity.md) and [comments](decisions/nc-comments.md) with their read marks and the [online status](decisions/nc-user-status.md) (`src/inplace/import/`, layer schema step 108); imported app passwords with file access may share ([decision](decisions/nc-app-password-sharing.md)).
+* **Update**: `enoiko nextcloud shares` brings whom [photo albums](decisions/nc-photo-albums.md) are shared with and who added which photo (schema step 107).
+* **Update**: Enoiko's photo page has a tab "Albums" (`/api/photos/albums`): create, fill, rename, share and leave [photo albums](decisions/nc-photo-albums.md).
+* **Update**: [photo albums](decisions/nc-photo-albums.md) can be shared with accounts, groups and by public link (`nc:collaborators`, `sharedalbums/`, schema step 202), measured on the reference and pinned by `test_photo_albums.py`. Only a file one may share goes into an album, and the policies of a drive hold in albums.
+* **Update**: The photo catalogue's default models fit a small machine and understand search sentences in German and some fifty other languages: 242 MB instead of 646 MB ([decision](decisions/photo-ml-in-rust.md), "Small machines").
 * **Decision** (draft): [provisioning API](decisions/nc-provisioning.md), accounts and groups over `cloud/users` and `cloud/groups`; an administrator's login password opens these routes only, without TOTP, with the sign-in lockout and audit. `test_provisioning.py` passes on both targets.
 * **Activity**: comments reach the stream of the owner and every recipient (layer step 19, "Comments" filter), as the comments app renders them; pinned in `test_activity.py` on both targets.
 * **Sharees** also offer addresses from the caller's address books; capabilities `systemtags` and `bruteforce` as on the reference.
@@ -13,10 +18,6 @@
 * **Decision** (draft): [shares by mail](decisions/nc-share-by-mail.md), measured on the reference; links plus `inplace.nc_mail_shares` (layer step 16), mailed through the instance's mail sender; the importer keeps type-4 shares. `test_share_by_mail.py` passes on both targets.
 * **Decision** (draft): [download limits](decisions/nc-download-limit.md), measured on the reference and implemented over upstream's per-link cap (`src/inplace/download_limit.rs`, `downloadlimit` capability). `test_download_limit.py` passes on both targets.
 * **Decision** (draft): [file locks](decisions/nc-files-lock.md), measured on the reference and implemented: layer schema step 15, `src/inplace/file_locks.rs`, `X-User-Lock` LOCK/UNLOCK, OCS lock API, `nc:lock*` in PROPFIND, the `files.locking` capability. `test_file_locks.py` passes on both targets.
-* **Update**: `enoiko nextcloud shares` brings whom [photo albums](decisions/nc-photo-albums.md) are shared with and who added which photo (schema step 107).
-* **Update**: Enoiko's photo page has a tab "Albums" (`/api/photos/albums`): create, fill, rename, share and leave [photo albums](decisions/nc-photo-albums.md).
-* **Update**: [photo albums](decisions/nc-photo-albums.md) can be shared with accounts, groups and by public link (`nc:collaborators`, `sharedalbums/`, schema step 202), measured on the reference and pinned by `test_photo_albums.py`. Only a file one may share goes into an album, and the policies of a drive hold in albums.
-* **Update**: The photo catalogue's default models fit a small machine and understand search sentences in German and some fifty other languages: 242 MB instead of 646 MB ([decision](decisions/photo-ml-in-rust.md), "Small machines").
 * **Progress**: share mounts step 3. MOVE and COPY across a mount boundary are measured on the reference and implemented (`src/inplace/mount_transfer.rs`); `test_move_and_copy_across_a_share_boundary` passes on both targets. Chunked uploads into a mount are written there too (`test_chunked_upload_into_a_share`). `shared_with_me=true` in the OCS share API lists the mounts (`test_shared_with_me_lists_mounts`), and `oc:owner-id` carries the Nextcloud uid as spelled (`Alice`), not the stored lowercase name.
 * **Update**: The importer's connections set `inplace.no_activity`, so the coming activity stream does not call every imported file one the account created.
 * **Update**: The importer brings [photo albums](decisions/nc-photo-albums.md) (schema step 106). Photos others added to a shared album come with `enoiko nextcloud shares`.

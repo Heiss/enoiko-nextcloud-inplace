@@ -130,6 +130,57 @@ impl Target {
     }
 }
 
+impl Target {
+    /// Keep the ids Enoiko hands out in `table` clear of Nextcloud's, of
+    /// which `highest` is the last one, by `gap`: rows bring theirs along,
+    /// and Nextcloud goes on while accounts move one after the other.
+    /// `moves` shift what Enoiko already has there, and what points to it,
+    /// by `$1`; they only run before the first import.
+    pub async fn reserve_ids(
+        &self,
+        table: &str,
+        column: &str,
+        highest: i64,
+        gap: i64,
+        moves: &[&str],
+    ) -> Result<(), String> {
+        let db = |e: sqlx::Error| format!("Enoiko database: {e}");
+        let mut tx = self.pool.begin().await.map_err(db)?;
+        // A running server adds rows.
+        sqlx::query(&format!("LOCK TABLE {table} IN EXCLUSIVE MODE"))
+            .execute(&mut *tx)
+            .await
+            .map_err(db)?;
+        let sequence: String = sqlx::query_scalar("SELECT pg_get_serial_sequence($1, $2)")
+            .bind(table)
+            .bind(column)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(db)?;
+        let last: i64 = sqlx::query_scalar(&format!("SELECT last_value FROM {sequence}"))
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(db)?;
+        if last <= highest {
+            let up = highest + gap;
+            for sql in moves {
+                sqlx::query(sql)
+                    .bind(up)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(db)?;
+            }
+            sqlx::query("SELECT setval($1::regclass, $2)")
+                .bind(&sequence)
+                .bind(last + up)
+                .execute(&mut *tx)
+                .await
+                .map_err(db)?;
+        }
+        tx.commit().await.map_err(db)
+    }
+}
+
 /// The database URL with `inplace.no_activity` set for every connection:
 /// bringing a file over is nothing the account did, so the activity stream
 /// must not say "you created" for each. On the connection, because upstream's
