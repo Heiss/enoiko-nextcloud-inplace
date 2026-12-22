@@ -103,6 +103,11 @@ enum Domain {
         #[command(subcommand)]
         action: crate::inplace::import::Action,
     },
+    /// The photo catalogue: models, state, a separate worker.
+    Photos {
+        #[command(subcommand)]
+        action: crate::inplace::photos::cli::Action,
+    },
 }
 
 /// Does `arg` name one of the subcommand domains?
@@ -144,6 +149,7 @@ pub fn run() -> u8 {
             Domain::Storage { action } => storage::run(action).await,
             Domain::User { action } => user::run(action).await,
             Domain::Nextcloud { action } => crate::inplace::import::run(action).await,
+            Domain::Photos { action } => crate::inplace::photos::cli::run(action).await,
         }
     })
 }
