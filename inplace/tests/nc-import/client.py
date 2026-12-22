@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import json
 import time
 import urllib.error
 import urllib.parse
@@ -14,7 +15,7 @@ import xml.etree.ElementTree as ET
 
 NS = {"d": "DAV:", "oc": "http://owncloud.org/ns", "nc": "http://nextcloud.org/ns",
       "c": "urn:ietf:params:xml:ns:caldav", "card": "urn:ietf:params:xml:ns:carddav",
-      "a": "http://apple.com/ns/ical/"}
+      "a": "http://apple.com/ns/ical/", "cs": "http://calendarserver.org/ns/"}
 
 
 def q(path: str) -> str:
@@ -189,15 +190,51 @@ class Client:
         want = {"calendar": "{%s}calendar" % NS["c"],
                 "addressbook": "{%s}addressbook" % NS["card"]}[kind]
         _, data = self.request("PROPFIND", home + "/", ok=(207,), headers={"Depth": "1"},
-                               body=propfind_body("d:resourcetype", "d:displayname",
-                                                  "a:calendar-color"))
+                               body=propfind_body("d:resourcetype", "d:displayname", "a:calendar-color",
+                                                  "c:supported-calendar-component-set"))
         out = {}
         for href, props in multistatus(data).items():
             rt = props.get("{DAV:}resourcetype")
             if rt is not None and rt.find(want) is not None:
                 out[href.rstrip("/").rsplit("/", 1)[1]] = {
-                    "name": prop(props, "d:displayname"), "color": prop(props, "a:calendar-color")}
+                    "name": prop(props, "d:displayname"), "color": prop(props, "a:calendar-color"),
+                    "for": self._components(props)}
         return out
+
+    @staticmethod
+    def _components(props) -> list[str]:
+        """Events, tasks or both. Enoiko has no journals."""
+        el = props.get("{%s}supported-calendar-component-set" % NS["c"])
+        return sorted(c.get("name") for c in (() if el is None else el) if c.get("name") != "VJOURNAL")
+
+    def subscribe(self, uri: str, properties: str):
+        self.request("MKCOL", f"/remote.php/dav/calendars/{q(self.uid)}/{uri}/", ok=(201,),
+                     headers={"Content-Type": "application/xml; charset=utf-8"}, body=(
+            '<d:mkcol xmlns:d="DAV:" xmlns:cs="http://calendarserver.org/ns/" '
+            'xmlns:a="http://apple.com/ns/ical/"><d:set><d:prop><d:resourcetype><d:collection/>'
+            f"<cs:subscribed/></d:resourcetype>{properties}</d:prop></d:set></d:mkcol>").encode())
+
+    def subscriptions(self) -> dict[str, dict]:
+        """Subscribed web calendars as a client sees them that fetches them itself."""
+        names = ("d:displayname", "a:calendar-color", "a:calendar-order", "a:refreshrate", "cs:subscribed-strip-todos",
+                 "cs:subscribed-strip-alarms", "cs:subscribed-strip-attachments")
+        _, data = self.request("PROPFIND", f"/remote.php/dav/calendars/{q(self.uid)}/", ok=(207,),
+                               headers={"Depth": "1"}, body=propfind_body("d:resourcetype", "cs:source", *names))
+        out = {}
+        for href, props in multistatus(data).items():
+            source = props.get("{%s}source" % NS["cs"])
+            if source is not None and (url := source.find("d:href", NS)) is not None:
+                out[href.rstrip("/").rsplit("/", 1)[1]] = {"source": url.text} | {n: prop(props, n) for n in names}
+        return out
+
+    def reminder(self, fileid: str, due: str | None = None) -> str | None:
+        """Set a file's reminder, or say when it is due."""
+        url = f"/ocs/v2.php/apps/files_reminders/api/v1/{fileid}?format=json"
+        if due:
+            self.request("PUT", url, body=json.dumps({"dueDate": due}).encode(), ok=(201,),
+                         headers={"Content-Type": "application/json"})
+            return due
+        return json.loads(self.request("GET", url, ok=(200,))[1])["ocs"]["data"]["dueDate"]
 
     def objects(self, home: str, collections) -> dict[str, str]:
         """`<collection>/<object>` → its body, over every collection."""

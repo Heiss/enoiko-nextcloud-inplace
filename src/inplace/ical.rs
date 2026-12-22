@@ -29,7 +29,7 @@ pub fn end_without_dtend(
 }
 
 /// `P2W`, `P1DT2H`, `PT1H30M`, `-PT15M` (RFC 5545 §3.3.6).
-fn parse_duration(value: &str) -> Option<Duration> {
+pub(super) fn parse_duration(value: &str) -> Option<Duration> {
     let value = value.trim();
     let (negative, value) = match value.strip_prefix('-') {
         Some(rest) => (true, rest),

@@ -264,6 +264,13 @@ class Seeder:
             "DTSTART:20260310T090000Z", "SUMMARY:Cancelled", "END:VEVENT"),
             headers={"Content-Type": "text/calendar; charset=utf-8"})
         c.request("DELETE", f"{cals}/work/deleted.ics", ok=(204,))
+        # Nobody answers at a reserved name; the settings are what matters.
+        c.subscribe("holidays", "<cs:source><d:href>webcal://feeds.invalid/h.ics?a=1&amp;b=2</d:href></cs:source>"
+                                "<d:displayname>Holidays &amp; more</d:displayname>"
+                                "<a:calendar-color>#0082C9</a:calendar-color><a:refreshrate>PT4H</a:refreshrate>"
+                                "<a:calendar-order>3</a:calendar-order><cs:subscribed-strip-alarms/>")
+        c.subscribe("bare", "<cs:source><d:href>https://feeds.invalid/b.ics</d:href></cs:source>"
+                            "<d:displayname>Bare</d:displayname>")
         books = f"/remote.php/dav/addressbooks/users/{q(uid)}"
         for name, body in cards(uid).items():
             c.request("PUT", f"{books}/contacts/{q(name)}", body=body, ok=(201,),
@@ -284,7 +291,12 @@ class Seeder:
             self.sql("INSERT INTO oc_systemtag_object_mapping (objectid, objecttype, systemtagid)"
                      f" SELECT '{tree[plan]['fileid']}', 'files', id FROM oc_systemtag WHERE {where}")
 
+        reminders = {p: c.reminder(tree[p]["fileid"], due) for p, due in
+                     ((plan, "2099-06-01T08:30:00+00:00"), ("Photos", "2098-01-01T00:00:00+00:00"))}
+
         return {
+            "reminders": reminders,
+            "subscriptions": c.subscriptions(),
             "password": u["password"],
             "app_passwords": [token, second],
             "display_name": u["display_name"],
@@ -378,6 +390,9 @@ class Seeder:
         # Editable for bob, who passes it on to Carol.
         share("/Empty folder", shareType=0, shareWith="bob", permissions=31)
         # He has a folder of that name; Nextcloud renames the shared one.
+        # And wants to be reminded of a folder of hers.
+        documents = next(f["fileid"] for p, f in bob.tree().items() if p.startswith("Documents ("))
+        self.expected["shared_reminder"] = [documents, bob.reminder(documents, "2097-03-04T05:06:07+00:00")]
         renamed = next(p for p in bob.tree() if p.startswith("Empty folder ("))
         share(f"/{renamed}", by=bob, shareType=0, shareWith="Carol.Smith", permissions=17)
         # Carol removes the group's folder from her tree.

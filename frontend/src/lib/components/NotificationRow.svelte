@@ -62,6 +62,8 @@
 		switch (kind) {
 			case NOTIFICATION_KIND.SHARE_GRANTED:
 				return 'user-plus';
+			case NOTIFICATION_KIND.FILE_REMINDER:
+				return 'clock';
 			case NOTIFICATION_KIND.NEW_LOGIN_FROM_NEW_DEVICE:
 				return 'shield-alt';
 			case NOTIFICATION_KIND.JOB_COMPLETED_FOR_YOU:
@@ -110,7 +112,14 @@
 		const id = p.resource_id;
 		if (typeof id !== 'string' || id.length === 0) return null;
 		if (type === 'folder') return `/files/${id}`;
-		if (type === 'file') return `/shared-with-me?file=${encodeURIComponent(id)}`;
+		if (type === 'file') {
+			// inplace seam: a reminder names the folder when the file is the
+			// account's own; shared files keep the guaranteed page below.
+			const folder = p.navigate_folder_id;
+			if (row.kind === NOTIFICATION_KIND.FILE_REMINDER && typeof folder === 'string')
+				return `/files/${folder}?file=${encodeURIComponent(id)}`;
+			return `/shared-with-me?file=${encodeURIComponent(id)}`;
+		}
 		if (type === 'drive') {
 			const navId = p.navigate_folder_id;
 			if (typeof navId === 'string' && navId.length > 0) {
@@ -204,6 +213,17 @@
 				{/if}
 				<!-- eslint-disable-next-line svelte/no-useless-mustaches -->
 				{' '}({p.role})
+			{:else if row.kind === NOTIFICATION_KIND.FILE_REMINDER}
+				<!-- inplace seam: payload from `src/inplace/reminders.rs`. -->
+				{@const href = resourceHref(row.payload)}
+				{@const name = String(row.payload.resource_name ?? '')}
+				{t('notifications.file_reminder.label', 'Reminder:')}
+				{#if href}
+					<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -->
+					<a href={runtimeResolve(href)} onclick={onAnchorClick}>{name}</a>
+				{:else}
+					<strong>{name}</strong>
+				{/if}
 			{:else}
 				<!-- Generic fallback for kinds without their own template
 				     yet (new_login_from_new_device, job_completed_for_you,

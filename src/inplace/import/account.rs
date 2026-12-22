@@ -467,25 +467,12 @@ fn token_scopes(default: ScopeSet, scope: Option<&str>) -> ScopeSet {
 
 /// Everything of the account that has no home in Enoiko yet.
 async fn left_behind(src: &Source, acc: &NcAccount, rep: &mut Report) -> Result<(), String> {
-    let principal = format!("principals/users/{}", acc.uid);
     for (table, sql, arg, what) in [
         (
             "twofactor_totp_secrets",
             "SELECT COUNT(*) AS n FROM {twofactor_totp_secrets} WHERE user_id = ?",
             acc.uid.as_str(),
             "two-factor (TOTP) registration not imported yet; the web login works without it",
-        ),
-        (
-            "calendarsubscriptions",
-            "SELECT COUNT(*) AS n FROM {calendarsubscriptions} WHERE principaluri = ?",
-            &principal,
-            "subscribed web calendars not imported yet",
-        ),
-        (
-            "files_reminders",
-            "SELECT COUNT(*) AS n FROM {files_reminders} WHERE user_id = ?",
-            acc.uid.as_str(),
-            "file reminders not imported yet",
         ),
         (
             "photos_albums",

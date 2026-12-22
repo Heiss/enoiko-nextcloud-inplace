@@ -1,6 +1,9 @@
 # Update Log
 
 ## 2026-12-22
+* **Creation**: Decision [file reminders](decisions/nc-file-reminders.md): the `files_reminders` API, reminders sent as Enoiko notifications, and a Nextcloud notification list with real entries. Pinned by `test_reminders.py`.
+* **Creation**: Decision [calendar subscriptions](decisions/nc-calendar-subscriptions.md): clients create calendars, task lists and webcal subscriptions; the server fetches feeds. Pinned by `test_calendar_create.py`.
+* **Update**: The importer brings file reminders and calendar subscriptions. Reminders on files shared with an account come with `enoiko nextcloud shares`.
 * **Update**: [system tags](decisions/nc-system-tags.md) on the files tree. `nc:system-tags` appears in files PROPFIND and REPORT answers, and `REPORT oc:filter-files` accepts `oc:systemtag` rules. Both were measured on the reference and are pinned by `test_tags_in_file_listing_and_filter`.
 * **Update**: [share mounts](decisions/nc-share-mounts.md) for group shares. Every member of a group, nested groups included, gets the share mounted in their own tree. A member who hides it hides it only for themselves. Pinned by `test_group_share_is_mounted_for_each_member`.
 * **Update**: Photo catalogue implemented ([decision](decisions/photo-ml-in-rust.md), [playbook](playbooks/photo-catalogue.md)): `src/inplace/photos/` queues every photo in Files, finds faces, sets system tags and answers a `photos` provider in unified search; models run in the binary (`tract`) or in `enoiko photos worker`. Layer schema step 200. The roadmap no longer has an Immich import.

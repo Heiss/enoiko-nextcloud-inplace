@@ -82,6 +82,8 @@ up() {
     # The suite fires requests faster than a person; brute-force throttling
     # would turn that into 429s that no real client sees.
     occ config:system:set auth.bruteforce.protection.enabled --type=boolean --value=false >/dev/null
+    # Same for its limit of ten new calendars per hour.
+    occ config:app:set dav rateLimitCalendarCreation --type=integer --value=100000 >/dev/null
 
     mkdir -p "$WORK/apps"
     for entry in "${APPS[@]}"; do

@@ -263,6 +263,37 @@ pub fn proppatch(body: &[u8]) -> Option<Vec<PropUpdate>> {
     Some(out)
 }
 
+/// Whether an XML body has an element of that name anywhere.
+pub fn mentions(body: &[u8], ns: &str, name: &str) -> bool {
+    !elements(body, ns, name).is_empty()
+}
+
+/// The `name` attribute of every element `ns`:`name` in an XML body, up to
+/// where the body stops being well-formed.
+pub fn elements(body: &[u8], ns: &str, name: &str) -> Vec<Option<String>> {
+    use quick_xml::events::Event;
+    use quick_xml::name::{Namespace, ResolveResult};
+    let mut reader = quick_xml::NsReader::from_reader(body);
+    let mut buf = Vec::new();
+    let mut out = Vec::new();
+    loop {
+        match reader.read_event_into(&mut buf) {
+            Ok(Event::Start(e) | Event::Empty(e)) => {
+                let (found, local) = reader.resolver().resolve_element(e.name());
+                if found == ResolveResult::Bound(Namespace(ns.as_bytes()))
+                    && local.as_ref() == name.as_bytes()
+                {
+                    let name = e.try_get_attribute("name").ok().flatten();
+                    out.push(name.map(|a| String::from_utf8_lossy(&a.value).into_owned()));
+                }
+            }
+            Ok(Event::Eof) | Err(_) => return out,
+            Ok(_) => {}
+        }
+        buf.clear();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

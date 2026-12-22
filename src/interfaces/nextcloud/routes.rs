@@ -147,7 +147,8 @@ pub fn nextcloud_routes_with_state(state: Arc<AppState>) -> Router<Arc<AppState>
         )
         .route(
             "/ocs/v2.php/apps/notifications/api/v2/notifications",
-            get(ocs_handler::handle_notifications_list),
+            // inplace seam: the caller's notifications instead of an empty list.
+            get(crate::inplace::notifications::list),
         )
         .route(
             "/ocs/v2.php/apps/notifications/api/v2/push",
