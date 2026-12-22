@@ -21,6 +21,7 @@ mod calendars;
 mod collection;
 pub(crate) mod delegate;
 pub(in crate::inplace) mod photos;
+mod places;
 mod principal;
 pub mod systemtags;
 pub mod tag_props;

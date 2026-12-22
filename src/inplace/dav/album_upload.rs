@@ -40,7 +40,9 @@ impl Reserved {
         // The file system of a client may not tell cases apart.
         let key = name.to_lowercase();
         let mut all = RESERVED.lock().unwrap_or_else(PoisonError::into_inner);
-        all.insert((user, key.clone())).then_some(Self(user, key))
+        // Not `then_some`: it would make the guard, and drop it, for a name
+        // that is taken too, and dropping it frees the name.
+        all.insert((user, key.clone())).then(|| Self(user, key))
     }
 }
 
@@ -110,8 +112,8 @@ pub(super) async fn put(
     Ok(r)
 }
 
-/// New content for a photo of the album.
-async fn replace(
+/// New content for a photo that a collection shows.
+pub(super) async fn replace(
     state: &Arc<AppState>,
     session: &SharedNcSession,
     photo: &Photo,

@@ -14,6 +14,7 @@
 
 pub mod albums_api;
 pub mod analyzer;
+pub mod cities;
 pub mod cli;
 mod config;
 mod index;

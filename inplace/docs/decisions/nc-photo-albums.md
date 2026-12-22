@@ -65,6 +65,17 @@ because the files of other people are closed to the viewer anywhere else.
 Two differences to DAV: a rename never replaces an album that has the name
 (409), and changing whom an album is shared with needs the `sharing` scope.
 
+**`places/<town>/` lists photos by where they were taken.** The town is the
+nearest one in GeoNames' `cities1000`, whose names Nextcloud uses too. The
+table is part of the binary (1.8 MB, `inplace/tools/cities.py`, licence
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), data from
+[GeoNames](https://www.geonames.org)): nothing is downloaded, and no
+position leaves the server. Towns are looked up when a client asks, from
+the positions Enoiko already reads from photos, so nothing has to be
+indexed. The photos are those of the caller's photo timeline. A place only
+shows them: adding, removing and renaming are a 403. Pinned by
+`test_photo_places.py`.
+
 A photo's content comes from the files handler, with ranges and
 conditional requests.
 
@@ -88,6 +99,11 @@ against the 35.0.4 reference and against Enoiko.
   and dropped.
 * The page of a public link that does not exist is a 404. Nextcloud answers
   200 and leaves it to its web app.
+* A deleted photo leaves its place at once. The reference keeps listing it.
+* Near the date line and the poles, `places/` finds the town that is really
+  nearest. Nextcloud compares degrees.
+* A favourite set through a place counts. The reference confirms it and drops
+  it.
 * External accounts cannot create albums.
 * An unknown collaborator is a 400 and changes nothing. The reference
   answers 500, and changes nothing either.
@@ -95,11 +111,12 @@ against the 35.0.4 reference and against Enoiko.
 
 # Not yet
 
+* **The DAV tree of the app `recognize`** (`/remote.php/dav/recognize/`). It is an
+  app of its own and not measured. Faces are found by the
+  [photo catalogue](photo-ml-in-rust.md).
 * **The `sharing` scope over DAV.** An app password that may write files may
   share an album. It should need `sharing` too, once app passwords from the login
   flow carry it.
-* **Places**. The collection is empty. Nextcloud derives place names from
-  a GeoNames file it downloads.
 
 # Import
 
