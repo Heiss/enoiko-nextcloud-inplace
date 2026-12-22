@@ -827,6 +827,14 @@ const STEPS: &[(i32, &str)] = &[
             ADD CONSTRAINT nc_import_shared_kind_check
                 CHECK (kind IN ('member', 'share', 'dav', 'reminder', 'photo', 'album'));",
     ),
+    (
+        108,
+        // Entries carried over from Nextcloud name accounts and groups that
+        // are not here (yet, or any more), and mail addresses.
+        "ALTER TABLE inplace.nc_activity
+            ADD COLUMN actor_name TEXT,
+            ADD COLUMN subject_name TEXT;",
+    ),
     // 200-299: the photo catalogue (src/inplace/photos/).
     (
         200,

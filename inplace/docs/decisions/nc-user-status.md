@@ -42,5 +42,5 @@ Measured on the reference (35.0.4):
 # Consequences
 
 Pinned by `test_user_status.py` on both targets and unit tests in
-`src/inplace/user_status.rs`. The importer can carry `oc_user_status`
-over into the table.
+`src/inplace/user_status.rs`. The importer carries `oc_user_status`
+over into the table (`src/inplace/import/account.rs`).

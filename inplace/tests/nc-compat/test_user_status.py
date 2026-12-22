@@ -63,6 +63,10 @@ def test_status_and_messages(target):
     code, _, d = _ocs(bob.put(f"{base}{API}/user_status/message/predefined",
                               data={"messageId": "meeting", "clearAt": later}))
     assert (d["messageId"], d["messageIsPredefined"], d["message"]) == ("meeting", True, None)
+    # Reading it back spells it out: the clients show what this answers.
+    # Regression it would catch: the message was empty there, too.
+    code, _, d = _ocs(bob.get(f"{base}{API}/user_status"))
+    assert (d["messageId"], d["message"], d["icon"]) == ("meeting", "In a meeting", "📅")
     code, msg, _ = _ocs(bob.put(f"{base}{API}/user_status/message/predefined", data={"messageId": "nope"}))
     assert (code, msg) == (400, 'Message-Id "nope" is not supported')
 

@@ -232,6 +232,8 @@ def compare(base: str, uid: str, want: dict):
     for path, due in want.get("reminders", {}).items():
         same(c.reminder(want["tree"][path]["fileid"]), due, f"{uid}: reminder on {path}")
     same(c.subscriptions(), want.get("subscriptions", {}), f"{uid}: calendar subscriptions")
+    if "status" in want:
+        same(c.status(), want["status"], f"{uid}: online status")
     same(c.albums(), want.get("albums", {}), f"{uid}: photo albums")
 
     # ── calendars and contacts ───────────────────────────────────────────
@@ -354,6 +356,21 @@ def shares(base: str, want: dict):
          "Music|||For the band||2099-12-31 23:59:59".replace("|||", "||0|")
          + "\narchive.zip||0|||\nplan.md|3|1||Please read|", "links in detail")
 
+    print("  comments, and who has read them")
+    for fileid, seen in want["comments"].items():
+        for uid, w in seen.items():
+            same(Client(base, uid, users[uid]["app_passwords"][0]).comments(fileid), w,
+                 f"{uid}: comments on {fileid}")
+
+    # As in Nextcloud: a client's share dialog uses its app password.
+    alice = Client(base, "Alice", users["Alice"]["app_passwords"][0])
+    api = "/ocs/v2.php/apps/files_sharing/api/v1/shares"
+    s, body = alice.request("POST", f"{api}?format=json", body=b"path=/archive.zip&shareType=3",
+                            headers={"Content-Type": "application/x-www-form-urlencoded"})
+    same(s, 200, "an imported app password may share")
+    if s == 200:
+        alice.request("DELETE", f"{api}/{json.loads(body)['ocs']['data']['id']}", ok=(200,))
+
     print("  a second run changes nothing, also not what was changed in Enoiko")
     sql(f"DELETE FROM storage.role_grants WHERE resource_id = '{folder['/Documents']}'")
     before = sql(GRANTS)
@@ -391,8 +408,15 @@ def scenario(server: Server, want: dict):
     compare(base, "Alice", users["Alice"])
     same(sql("SELECT COUNT(*) FROM auth.users WHERE username IN ('bob','carol.smith','dave','frank')"),
          "0", "nobody else was imported")
+    c0 = Client(base, "Alice", users["Alice"]["app_passwords"][0])
     s, _ = Client(base, "bob", users["bob"]["app_passwords"][0]).request("GET", "/ocs/v2.php/cloud/user")
     same(s, 401, "bob cannot sign in yet")
+
+    # Entries on files of bob's wait for him; who he is, too.
+    got, stream = ([e["activity_id"] for e in s] for s in (c0.activities(), users["Alice"]["activities"]))
+    late = [i for i in stream if i not in got]
+    same(got, [i for i in stream if i in got], "Alice's activities, in Nextcloud's order")
+    check(len(late) >= 2, "activities on bob's files wait for bob", repr(late))
 
     print("shares wait for the accounts they are for")
     code, out = cli("shares", *FROM)
@@ -409,6 +433,12 @@ def scenario(server: Server, want: dict):
         s, _ = c.request("PUT", f"{c.files}/.hidden", body=body, headers={"If-Match": old})
         same(s, status, "an upload over the old ETag")
     check(c.tree()[".hidden"]["etag"] != old, "a changed file has another ETag")
+    for _ in range(40):  # the worker that fills the stream runs every few seconds
+        new = [e["activity_id"] for e in c.activities() if e["object_name"] == "/only in Enoiko.txt"]
+        if new:
+            break
+        time.sleep(0.5)
+    check(bool(new) and min(new) > stream[0] + 1000, "new activities come after Nextcloud's", repr(new))
     highest = max(int(v["fileid"]) for u in users.values() for v in u["tree"].values())
     check(int(new_id) > highest + 1000, "ids of new files stay clear of Nextcloud's", new_id)
     code, out = imports("--user", "Alice")
@@ -467,6 +497,14 @@ def scenario(server: Server, want: dict):
              " WHERE f.is_trashed AND u.username = 'alice'"), "1", "a deleted file keeps its versions")
     print("shares, the last step")
     shares(base, want)
+    for uid, w in users.items():
+        if "activities" in w:
+            got = {e["activity_id"]: e for e in Client(base, uid, w["app_passwords"][0]).activities()}
+            stream = {e["activity_id"]: e for e in w["activities"]}
+            same([i for i in got if i <= max(stream, default=0)], list(stream), f"{uid}: activities")
+            for i, e in stream.items():
+                if i in got:
+                    same(got[i], e, f"{uid}: activity {i}, {e['subject']}")
     code, out = cli("status")
     check(all(f"{u}: imported" in out for u in users), "status lists every account", out)
 

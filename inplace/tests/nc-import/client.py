@@ -7,6 +7,7 @@ import base64
 import hashlib
 import hmac
 import json
+import re
 import struct
 import time
 import urllib.error
@@ -206,6 +207,65 @@ class Client:
                             "location": prop(props, "nc:trashbin-original-location"),
                             "deleted": prop(props, "nc:trashbin-deletion-time")})
         return sorted(out, key=lambda t: t["segment"])
+
+    def comment(self, fileid: str, message: str):
+        self.request("POST", f"/remote.php/dav/comments/files/{fileid}", ok=(201,),
+                     headers={"Content-Type": "application/json"},
+                     body=json.dumps({"actorType": "users", "verb": "comment", "message": message}).encode())
+
+    def comments(self, fileid: str) -> list[list]:
+        """The comments on a file, newest first, as the account sees them; and
+        how far it has read."""
+        keys = ("oc:actorType", "oc:actorId", "oc:actorDisplayName", "oc:verb", "oc:message",
+                "oc:creationDateTime", "oc:isUnread", "oc:readMarker")
+        _, data = self.request("PROPFIND", f"/remote.php/dav/comments/files/{fileid}", ok=(207,),
+                               headers={"Depth": "1"}, body=propfind_body(*keys))
+        return [[prop(p, k) or "" for k in keys] for p in multistatus(data).values()]
+
+    def status(self, **change) -> dict | None:
+        """The account's online status; `status=…` or a message sets it first."""
+        url = "/ocs/v2.php/apps/user_status/api/v1/user_status"
+        kind = {"statusType": "/status", "message": "/message/custom", "messageId": "/message/predefined"}
+        for key, value in change.items():
+            self.request("PUT", url + kind[key], ok=(200,), headers={"Content-Type": "application/json"},
+                         body=json.dumps({key: value, "statusIcon": "🎄", "clearAt": 2_100_000_000}
+                                         if key == "message" else {key: value}).encode())
+        status, data = self.request("GET", f"{url}?format=json", ok=(200, 404))
+        return json.loads(data)["ocs"]["data"] if status == 200 else None
+
+    def activities(self) -> list[dict]:
+        """The stream on files and shares, newest first. One entry a page:
+        Nextcloud folds neighbours into one."""
+        url = "/ocs/v2.php/apps/activity/api/v2/activity?format=json"
+        status, data = self.request("GET", f"{url}&limit=50", ok=(200, 304))
+        if status == 304:
+            return []
+        # Nextcloud also answers 304 for a page of entries it cannot show, so
+        # that is the end only when it goes on for a while.
+        out, empty = [], 0
+        since = json.loads(data)["ocs"]["data"][0]["activity_id"] + 1
+        while since > 0 and empty < 40:
+            status, data = self.request("GET", f"{url}&limit=1&since={since}", ok=(200, 304))
+            if status == 304:
+                since, empty = since - 1, empty + 1
+                continue
+            (e,), empty = json.loads(data)["ocs"]["data"], 0
+            since = e["activity_id"]
+            if e["app"] not in ("files", "files_sharing", "sharebymail", "comments"):
+                continue
+            rich, params = e["subject_rich"]
+            shown = {k: [p["type"], str(p["id"]), p["name"], p.get("path")] for k, p in params.items()
+                     if k != "remote-address-hash"}
+            entry = {k: e[k] for k in ("activity_id", "app", "type", "user", "subject", "object_id",
+                                       "object_name", "message", "link", "icon", "datetime")}
+            text = json.dumps({**entry, "rich": rich, "params": shown}, ensure_ascii=False)
+            # Nextcloud leaks its storage path into favourites, and doubles
+            # the slash of the top folder.
+            text = text.replace(f'"object_name": "files/{self.uid}/', '"object_name": "/')
+            text = text.replace(f"files/{self.uid}/", "")
+            text = re.sub(r"https?://[^/\"]+", "", text).replace("//", "/")
+            out.append(json.loads(text))
+        return out
 
     # ── calendars, address books ─────────────────────────────────────────
     def collections(self, home: str, kind: str) -> dict[str, dict]:
