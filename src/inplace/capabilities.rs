@@ -31,6 +31,9 @@ pub fn extend(payload: &mut Value) {
     caps.insert("notes".into(), notes());
     caps.insert("files_sharing".into(), files_sharing());
     caps.insert("activity".into(), super::activity::capability());
+    if let Some(files) = caps.get_mut("files").and_then(Value::as_object_mut) {
+        super::file_locks::extend_files_capability(files);
+    }
 }
 
 fn notes() -> Value {

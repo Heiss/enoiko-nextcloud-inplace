@@ -39,9 +39,12 @@ use crate::interfaces::nextcloud::session::NcSession;
 /// Upstream's limit for a PROPFIND or REPORT body.
 const BODY_LIMIT: usize = 64 * 1024;
 
-/// A request that asked for `nc:system-tags`.
+/// A request that asked for `nc:system-tags` or the `nc:lock*`
+/// properties (`super::super::file_locks`).
 pub struct TagProps {
-    admin: bool,
+    /// `Some(admin)` when the tags were asked for.
+    tags: Option<bool>,
+    locks: bool,
 }
 
 /// Seam: read the body of a PROPFIND or REPORT on the files tree and put it
@@ -57,13 +60,12 @@ pub async fn requested(
     let bytes = body::to_bytes(b, BODY_LIMIT)
         .await
         .map_err(|e| AppError::bad_request(format!("Failed to read body: {e}")))?;
-    let asked = names_element(&bytes, "system-tags");
+    let tags = names_element(&bytes, "system-tags").then(|| is_admin(caller));
+    let locks = names_element(&bytes, "lock");
     let req = Request::from_parts(parts, Body::from(bytes));
     Ok((
         req,
-        asked.then(|| TagProps {
-            admin: is_admin(caller),
-        }),
+        (tags.is_some() || locks).then_some(TagProps { tags, locks }),
     ))
 }
 
@@ -99,13 +101,20 @@ impl TagProps {
     /// Add `nc:system-tags` to every response of a 207 that has an
     /// `oc:fileid`.
     pub fn apply(self, state: &AppState, r: Response<Body>) -> Response<Body> {
+        let r = if self.locks {
+            crate::inplace::file_locks::decorate(state, r)
+        } else {
+            r
+        };
+        let Some(admin) = self.tags else {
+            return r;
+        };
         let Some(pool) = state.db_pool.clone() else {
             return r;
         };
         if r.status() != StatusCode::MULTI_STATUS {
             return r;
         }
-        let admin = self.admin;
         map_response_batches(r, move |blocks| {
             let pool = pool.clone();
             async move { decorate(&pool, admin, blocks).await }
@@ -151,7 +160,7 @@ async fn decorate(pool: &PgPool, admin: bool, blocks: Vec<Vec<u8>>) -> Vec<Vec<u
         .collect()
 }
 
-fn file_id(block: &[u8]) -> Option<i64> {
+pub(crate) fn file_id(block: &[u8]) -> Option<i64> {
     const OPEN: &[u8] = b"<oc:fileid>";
     let start = find_bytes(block, OPEN)? + OPEN.len();
     let len = find_bytes(&block[start..], b"<")?;

@@ -10,6 +10,7 @@ pub mod capabilities;
 #[cfg(all(test, feature = "integration_tests"))]
 mod chunk_order_tests;
 pub mod dav;
+pub mod file_locks;
 pub mod files;
 pub mod ical;
 pub mod import;
@@ -49,6 +50,7 @@ pub fn routes(
     axum::Router::new()
         .merge(activity::routes(state.clone()))
         .merge(dav::routes(state.clone()))
+        .merge(file_locks::routes(state.clone()))
         .merge(notes::routes(state.clone()))
         .merge(notifications::routes(state.clone()))
         .merge(reminders::routes(state.clone()))
@@ -62,6 +64,7 @@ pub fn routes(
 pub fn declare_policies(reg: &mut crate::application::services::scope_table::PolicyRegistry) {
     activity::declare_policies(reg);
     dav::declare_policies(reg);
+    file_locks::declare_policies(reg);
     notes::declare_policies(reg);
     notifications::declare_policies(reg);
     reminders::declare_policies(reg);
@@ -72,6 +75,7 @@ pub fn declare_policies(reg: &mut crate::application::services::scope_table::Pol
 pub fn non_spec_ops() -> Vec<crate::application::ports::scope_ports::Op> {
     let mut ops = dav::non_spec_ops();
     ops.extend(activity::non_spec_ops());
+    ops.extend(file_locks::non_spec_ops());
     ops.extend(notes::non_spec_ops());
     ops.extend(notifications::non_spec_ops());
     ops.extend(reminders::non_spec_ops());

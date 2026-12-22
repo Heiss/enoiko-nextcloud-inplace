@@ -555,6 +555,17 @@ const STEPS: &[(i32, &str)] = &[
              REFERENCING OLD TABLE AS changed_rows
              FOR EACH STATEMENT EXECUTE FUNCTION inplace.nc_activity_grants();",
     ),
+    (
+        15,
+        // Nextcloud user locks (files_lock, decision nc-files-lock.md):
+        // one per file, gone with the file or the person.
+        "CREATE TABLE inplace.nc_file_locks (
+            file_id    UUID PRIMARY KEY REFERENCES storage.files (id) ON DELETE CASCADE,
+            owner      UUID NOT NULL REFERENCES auth.users (id) ON DELETE CASCADE,
+            token      TEXT NOT NULL UNIQUE,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+         );",
+    ),
     // 100-199: the Nextcloud importer (src/inplace/import/).
     (
         100,

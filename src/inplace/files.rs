@@ -35,7 +35,45 @@ pub const NC_ALLOW: &str = "OPTIONS, GET, HEAD, PUT, PATCH, DELETE, MKCOL, COPY,
 /// does not present the token, 412 when the `If` header is false. PUT and
 /// PATCH are checked by upstream already, COPY by the native surface it is
 /// forwarded to.
+///
+/// A Nextcloud user lock (`files_lock`) held by someone else refuses with
+/// 423 first, for PUT, PATCH, DELETE, MOVE, COPY and user LOCK/UNLOCK.
 pub fn lock_refusal(
+    state: &AppState,
+    req: &Request<Body>,
+    session: &NcSession,
+    subpath: &str,
+) -> Result<LockCheck, AppError> {
+    let user_lock = super::file_locks::intent(req, session, subpath);
+    Ok(LockCheck {
+        user_lock,
+        native: native_lock_refusal(state, req, session, subpath)?,
+    })
+}
+
+/// The two lock checks: the native one is decided already, the user lock
+/// needs the database.
+pub struct LockCheck {
+    user_lock: Option<super::file_locks::Intent>,
+    native: Option<Response<Body>>,
+}
+
+impl LockCheck {
+    pub async fn check(
+        self,
+        state: &Arc<AppState>,
+        session: &NcSession,
+    ) -> Result<Option<Response<Body>>, AppError> {
+        if let Some(intent) = self.user_lock
+            && let Some(refused) = super::file_locks::refusal(state, session, intent).await?
+        {
+            return Ok(Some(refused));
+        }
+        Ok(self.native)
+    }
+}
+
+fn native_lock_refusal(
     state: &AppState,
     req: &Request<Body>,
     session: &NcSession,
@@ -72,6 +110,10 @@ pub async fn forward_lock(
     session: &NcSession,
     subpath: &str,
 ) -> Result<Response<Body>, AppError> {
+    if super::file_locks::is_user_lock(&req) {
+        let lock = req.method().as_str() == "LOCK";
+        return super::file_locks::user_lock(&state, lock, session, subpath).await;
+    }
     let chroot = session.require_chroot()?;
     let internal = nc_to_internal_path(chroot, subpath)?;
     let (parts, body) = req.into_parts();
