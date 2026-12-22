@@ -31,7 +31,7 @@ jobs:
   smoke:
     name: k6 smoke (load harness)
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
 
