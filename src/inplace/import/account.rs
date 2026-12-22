@@ -124,8 +124,13 @@ pub async fn load(src: &Source, uid: &str) -> Result<NcAccount, String> {
         sso_name = row.opt("display_name");
         let identity = src
             .rows(
-                "SELECT iss, sub FROM {user_oidc_sessions} WHERE user_id = ? \
-                 ORDER BY created_at DESC, id DESC LIMIT 1",
+                // Nextcloud goes by a name in the token, so one subject can
+                // have been in several accounts: the last one keeps it.
+                "SELECT s.iss, s.sub FROM {user_oidc_sessions} s WHERE s.user_id = ? \
+                 AND NOT EXISTS (SELECT 1 FROM {user_oidc_sessions} o \
+                     WHERE o.iss = s.iss AND o.sub = s.sub AND o.user_id <> s.user_id \
+                       AND o.id > s.id) \
+                 ORDER BY s.created_at DESC, s.id DESC LIMIT 1",
                 &[Arg::S(uid)],
             )
             .await?
@@ -378,7 +383,10 @@ async fn create_user(dst: &Target, acc: &NcAccount, rep: &mut Report) -> Result<
     // provisioned in advance.
     let pending = acc.sso.is_some() && identity.is_none();
     if pending && acc.admin {
-        rep.note("single sign-on has to be linked by hand: Enoiko never matches administrators by e-mail");
+        rep.note(
+            "if Enoiko uses another sign-in provider than Nextcloud did, single sign-on has to be \
+             linked by hand: Enoiko never matches administrators by e-mail",
+        );
     }
     if dst.config.auth.require_verified_email {
         rep.note(

@@ -36,7 +36,8 @@ means starting it again.
 
 Accounts can also move one after the other, over weeks. Then a person must
 stop using Nextcloud when their last import starts, and something in front of
-both servers has to send them to the right one.
+both servers has to send them to the right one
+([proposal](../decisions/nc-routing-during-the-move.md)).
 
 # Before
 
@@ -131,6 +132,21 @@ must not change later: then no authenticator code would match any more
 
 A second factor Enoiko does not have, such as a security key, is named in the
 report. That account signs in without it.
+
+# Single sign-on (`user_oidc`)
+
+People land in the account they had. The first import also takes the identity
+provider's settings over, unless Enoiko has some; restart the server after it.
+Enoiko then uses Nextcloud's callback address `/apps/user_oidc/code`, so under
+Nextcloud's host name nothing changes at the provider. Two cases need a hand:
+
+* While Enoiko is tried out under another address, the provider must allow
+  that address's callback too.
+* If Nextcloud runs without pretty URLs, set `OXICLOUD_OIDC_REDIRECT_URI` to
+  `https://<host>/index.php/apps/user_oidc/code`.
+
+Who has not been imported yet is told so at the sign-in and gets no account
+([why](../decisions/nc-oidc-sign-in.md)).
 
 # Test it
 

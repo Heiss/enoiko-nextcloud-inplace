@@ -863,6 +863,7 @@
     "login_error_auto_link_email_not_verified": "Ihr SSO-Anbieter hat Ihre E-Mail-Adresse nicht bestätigt. Überprüfen Sie Ihre E-Mail-Adresse bei Ihrem Identitätsanbieter und versuchen Sie es dann erneut.",
     "login_error_already_linked_elsewhere": "Ein lokales Konto mit dieser E-Mail-Adresse ist bereits vorhanden und mit einer anderen SSO-Identität verknüpft. Kontaktieren Sie Ihren Administrator.",
     "login_error_callback_denied": "Ihr Anmeldelink ist abgelaufen oder wurde bereits verwendet. Bitte versuchen Sie erneut, sich anzumelden.",
+    "login_error_nextcloud_account_not_moved": "Ihr Konto ist noch nicht auf diesen Server umgezogen. Ihr Administrator sagt Ihnen Bescheid, sobald es bereit ist.",
     "login_error_callback_failed": "Die SSO-Anmeldung konnte nicht abgeschlossen werden. Bitte versuchen Sie es erneut.",
     "login_error_generic": "Die SSO-Anmeldung wurde abgelehnt. Bitte versuchen Sie es erneut.",
     "login_error_email_ambiguous": "Mehrere lokale Konten stimmen mit dieser E-Mail-Adresse überein. Wenden Sie sich zur Lösung an Ihren Administrator.",
