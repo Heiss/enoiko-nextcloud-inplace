@@ -490,7 +490,8 @@ impl Run<'_> {
                     (recipient_id, resource_type, resource_id, target)
              VALUES ($1, $2, $3, $4)
              ON CONFLICT (recipient_id, resource_type, resource_id)
-             DO UPDATE SET target = EXCLUDED.target WHERE t.target IS NULL",
+             DO UPDATE SET target = EXCLUDED.target, updated_at = now()
+              WHERE t.target IS NULL",
         )
         .bind(user)
         .bind(resource.type_str())

@@ -224,6 +224,37 @@ const STEPS: &[(i32, &str)] = &[
              ADD CONSTRAINT files_content_modified_at_floor
              CHECK (content_modified_at > '1970-01-02Z') NOT VALID;",
     ),
+    (
+        9,
+        // Nextcloud's system tags (src/inplace/dav/systemtags.rs). Names
+        // are unique case-insensitively, as there. `revision` moves the
+        // tag's ETag whenever an assignment changes. An assignment names a
+        // file OR a folder and goes with it (`ON DELETE CASCADE`), so a
+        // purged file leaves nothing behind.
+        "CREATE TABLE inplace.nc_systemtags (
+             id              BIGSERIAL PRIMARY KEY,
+             name            TEXT NOT NULL,
+             user_visible    BOOLEAN NOT NULL DEFAULT TRUE,
+             user_assignable BOOLEAN NOT NULL DEFAULT TRUE,
+             color           TEXT NOT NULL DEFAULT '',
+             revision        BIGINT NOT NULL DEFAULT 0,
+             created_at      TIMESTAMPTZ NOT NULL DEFAULT now()
+         );
+         CREATE UNIQUE INDEX nc_systemtags_lower_name ON inplace.nc_systemtags (LOWER(name));
+
+         CREATE TABLE inplace.nc_systemtag_objects (
+             tag_id     BIGINT NOT NULL REFERENCES inplace.nc_systemtags (id) ON DELETE CASCADE,
+             file_id    UUID REFERENCES storage.files (id) ON DELETE CASCADE,
+             folder_id  UUID REFERENCES storage.folders (id) ON DELETE CASCADE,
+             created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+             CHECK ((file_id IS NULL) <> (folder_id IS NULL))
+         );
+         CREATE UNIQUE INDEX nc_systemtag_objects_file
+             ON inplace.nc_systemtag_objects (file_id, tag_id) WHERE file_id IS NOT NULL;
+         CREATE UNIQUE INDEX nc_systemtag_objects_folder
+             ON inplace.nc_systemtag_objects (folder_id, tag_id) WHERE folder_id IS NOT NULL;
+         CREATE INDEX nc_systemtag_objects_tag ON inplace.nc_systemtag_objects (tag_id);",
+    ),
     // 100-199: the Nextcloud importer (src/inplace/import/).
     (
         100,
@@ -267,7 +298,8 @@ const STEPS: &[(i32, &str)] = &[
         // nc_share_targets: where a recipient has a shared item in their own
         // Nextcloud tree (`/Documents (2)`); NULL when they removed it from
         // there. No row: nothing is known, the item goes where a new share
-        // would.
+        // would. The step that resolves these places in the tree creates the
+        // same table; whichever runs first does.
         "CREATE TABLE inplace.nc_import_groups (
             gid      TEXT PRIMARY KEY,
             group_id UUID REFERENCES auth.subject_groups (id) ON DELETE SET NULL
@@ -279,11 +311,12 @@ const STEPS: &[(i32, &str)] = &[
             recipient_id UUID REFERENCES auth.users (id) ON DELETE CASCADE,
             PRIMARY KEY (kind, nc_id)
          );
-         CREATE TABLE inplace.nc_share_targets (
+         CREATE TABLE IF NOT EXISTS inplace.nc_share_targets (
             recipient_id  UUID NOT NULL REFERENCES auth.users (id) ON DELETE CASCADE,
             resource_type TEXT NOT NULL CHECK (resource_type IN ('file', 'folder')),
             resource_id   UUID NOT NULL,
             target        TEXT,
+            updated_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
             PRIMARY KEY (recipient_id, resource_type, resource_id)
          );
          CREATE INDEX nc_import_shared_owner ON inplace.nc_import_shared (owner_id);

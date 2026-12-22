@@ -18,6 +18,7 @@ mod calendars;
 mod collection;
 pub(crate) mod delegate;
 mod principal;
+pub mod systemtags;
 pub(in crate::inplace) mod uris;
 pub(in crate::inplace) mod vcal_header;
 pub(crate) mod vcard;
@@ -84,6 +85,16 @@ pub fn routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
         .route(
             "/remote.php/dav/versions/{user}/{*rest}",
             any(versions::handle),
+        )
+        .route("/remote.php/dav/systemtags", any(systemtags::handle_tags))
+        .route("/remote.php/dav/systemtags/", any(systemtags::handle_tags))
+        .route(
+            "/remote.php/dav/systemtags/{*rest}",
+            any(systemtags::handle_tags),
+        )
+        .route(
+            "/remote.php/dav/systemtags-relations/{*rest}",
+            any(systemtags::handle_relations),
         )
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
