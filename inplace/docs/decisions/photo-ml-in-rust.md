@@ -39,9 +39,85 @@ Chosen by the person who owns this fork (2026-12-21); recorded here as
 * Models are files, not part of the binary: loaded from a configured
   directory (or a volume), so updating a model does not need a rebuild.
 
-This is a decision only; nothing is implemented yet. The crate choice
-(`tract`, `candle`, …) is made with the implementation, measured on the
-target model set.
+Implemented in `src/inplace/photos/` (2026-12-22); how to run it is in the
+[playbook](../playbooks/photo-catalogue.md).
+
+# How it works
+
+* **Queue.** A trigger on `storage.files` queues every new or changed
+  photo (layer schema step 200), whichever way it arrives, the importer
+  included. New photos come before the existing library. The queue only
+  fills while the catalogue is on.
+* **Per content.** An analysis is stored by content hash, so a copy costs
+  no second look.
+* **Faces** go into upstream's `faces.faces` and are grouped by upstream's
+  `PeopleService`, so the People view works unchanged. They need
+  `OXICLOUD_ENABLE_FACES`, which stays off by default: it is biometric
+  data. After a change of models a face at the same place keeps its person.
+* **Tags** are ordinary [system tags](nc-system-tags.md). A tag that
+  someone takes off is not set again until the photo itself changes.
+* **Search** finds photos by word (tags, names of people, file names) and
+  by meaning, and merges both lists. It is one more provider in
+  Nextcloud's unified search. The scope is the photo timeline's, checked
+  by the last query of every search.
+
+# Engine: `tract`
+
+`tract` 0.23 runs every model below without changes and gives ONNX
+Runtime's numbers to four or five digits. One core of the test machine
+(x86-64-v2 build) needs, against ONNX Runtime on one thread:
+
+| Model | tract | ONNX Runtime |
+|---|---|---|
+| CLIP ViT-B/32 image | 160 ms | 120 ms |
+| CLIP ViT-B/32 text | 125 ms | 75 ms |
+| YuNet 640 × 640 | 66 ms | 16 ms |
+| SFace | 44 ms | 33 ms |
+| SCRFD 500M | 64 ms | 24 ms |
+| ArcFace MobileFaceNet | 40 ms | 18 ms |
+
+`candle` was not tried: it needs each architecture written in Rust, and
+upstream's own research found an operator missing for SCRFD.
+
+The image encoder takes about 700 MB of memory while it is loaded. Models
+are loaded at first use and dropped after five idle minutes. The first
+compile of `tract` takes several minutes; later builds have it cached.
+
+# Models
+
+Chosen with `enoiko photos fetch-models` and pinned by SHA-256
+(`src/inplace/photos/ml/catalog.rs`).
+
+* **Faces: YuNet + SFace** by default, free for any use. InsightFace's
+  `buffalo_s` can be chosen; its weights are for non-commercial use only.
+  Both separated all 300 pairs of a small public test set (38 same, 262
+  different people) at the threshold upstream uses, but for one missed
+  pair with `buffalo_s`. That set is easy: adults, frontal, good light.
+* **Search and tags: CLIP ViT-B/32**.
+
+# Tags
+
+145 labels with a German and an English name
+(`src/inplace/photos/ml/vocabulary.rs`). A label is given when it takes at
+least 20 % of the photo's likeness over all labels and the similarity is
+at least 0.22. On 437 photos of COCO val2017, for the labels that have a
+COCO category:
+
+| least share | right | tags per photo | photos without a tag |
+|---|---|---|---|
+| 10 % | 86 % | 1.6 | 1 % |
+| **20 %** | **91 %** | **1.2** | **4 %** |
+| 30 % | 94 % | 1.0 | 10 % |
+
+# Not covered
+
+* **HEIC and AVIF**: there is no decoder for them (upstream's decision on
+  HEIC, `docs/plan/Photos-People-Places.md` § 0.6). Such photos are
+  counted as refused. Nextcloud's iOS app can upload as JPEG.
+* **Videos.**
+* **Whole-library numbers.** The 10 000-user target is not measured. A
+  search compares the caller's photos one by one, from a cache of half a
+  kilobyte per photo.
 
 # Consequences
 
@@ -50,7 +126,7 @@ target model set.
   starve request handling on a small server.
 * Both adapters produce the same embeddings for the same model, so
   switching between them does not invalidate stored vectors; a model
-  change does, and is handled as a re-index job.
+  change does, and queues the whole library again.
 * Upstream's `faces-onnx` stays as upstream wrote it; this layer adds its
   own adapter rather than changing upstream's.
 

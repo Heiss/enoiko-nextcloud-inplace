@@ -21,6 +21,7 @@ pub mod nc_uid;
 pub mod notes;
 pub mod notifications;
 pub mod ocs_user;
+pub mod photos;
 pub mod props;
 pub mod reminders;
 pub mod schema;

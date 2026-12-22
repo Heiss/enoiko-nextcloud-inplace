@@ -420,6 +420,77 @@ const STEPS: &[(i32, &str)] = &[
             PRIMARY KEY (calendar_id, uid)
          );",
     ),
+    // 200-299: the photo catalogue (src/inplace/photos/).
+    (
+        200,
+        // photo_index: one row, which models the index is for and how far
+        // the existing library is queued (NULL: all of it).
+        // photo_queue: files to look at. Filled by the trigger, so every way
+        // a photo can arrive counts, and only while the catalogue is on.
+        // photo_content: what is known per content. No embedding: it cannot
+        // be analysed. Rows without a file are swept daily.
+        // photo_auto_tags: which tag was set for which content, so one that
+        // someone took off is not set again.
+        "CREATE TABLE inplace.photo_index (
+            only_row       BOOLEAN PRIMARY KEY DEFAULT true CHECK (only_row),
+            enabled        BOOLEAN NOT NULL,
+            clip_model     TEXT NOT NULL,
+            face_model     TEXT,
+            backfill_after UUID
+         );
+         CREATE TABLE inplace.photo_queue (
+            file_id    UUID PRIMARY KEY REFERENCES storage.files (id) ON DELETE CASCADE,
+            backfill   BOOLEAN NOT NULL DEFAULT false,
+            attempts   INT NOT NULL DEFAULT 0,
+            not_before TIMESTAMPTZ NOT NULL DEFAULT now()
+         );
+         CREATE INDEX photo_queue_due ON inplace.photo_queue (backfill, not_before);
+         CREATE TABLE inplace.photo_content (
+            blob_hash   VARCHAR(64) PRIMARY KEY,
+            clip_model  TEXT NOT NULL,
+            face_model  TEXT,
+            embedding   BYTEA,
+            face_count  INT NOT NULL DEFAULT 0,
+            error       TEXT,
+            analyzed_at TIMESTAMPTZ NOT NULL DEFAULT now()
+         );
+         CREATE TABLE inplace.photo_sentences (
+            text_model TEXT NOT NULL,
+            sentence   TEXT NOT NULL,
+            embedding  REAL[] NOT NULL,
+            PRIMARY KEY (text_model, sentence)
+         );
+         CREATE TABLE inplace.photo_auto_tags (
+            file_id   UUID NOT NULL REFERENCES storage.files (id) ON DELETE CASCADE,
+            tag_id    BIGINT NOT NULL REFERENCES inplace.nc_systemtags (id) ON DELETE CASCADE,
+            blob_hash VARCHAR(64) NOT NULL,
+            PRIMARY KEY (file_id, tag_id)
+         );
+         CREATE INDEX photo_auto_tags_tag ON inplace.photo_auto_tags (tag_id);
+         CREATE TABLE inplace.photo_people_due (
+            user_id UUID PRIMARY KEY REFERENCES auth.users (id) ON DELETE CASCADE
+         );
+
+         CREATE FUNCTION inplace.photo_enqueue() RETURNS trigger AS $$
+         BEGIN
+             IF EXISTS (SELECT 1 FROM inplace.photo_index WHERE enabled) THEN
+                 INSERT INTO inplace.photo_queue (file_id) VALUES (NEW.id)
+                 ON CONFLICT (file_id) DO UPDATE
+                     SET backfill = false, attempts = 0, not_before = now();
+             END IF;
+             RETURN NULL;
+         END;
+         $$ LANGUAGE plpgsql;
+
+         -- The all-zeros hash is upstream's placeholder for content that
+         -- has not landed yet; the update that brings it fires again.
+         CREATE TRIGGER inplace_photo_enqueue
+             AFTER INSERT OR UPDATE OF blob_hash ON storage.files
+             FOR EACH ROW
+             WHEN (NEW.mime_type LIKE 'image/%'
+                   AND NEW.blob_hash <> '0000000000000000000000000000000000000000000000000000000000000000')
+             EXECUTE FUNCTION inplace.photo_enqueue();",
+    ),
 ];
 
 /// Arbitrary, fixed: the advisory-lock key of the layer's migrator.
@@ -433,7 +504,7 @@ pub async fn ensure(pool: &PgPool) -> Result<(), sqlx::Error> {
     READY.get_or_try_init(|| apply(pool)).await.map(|_| ())
 }
 
-async fn apply(pool: &PgPool) -> Result<(), sqlx::Error> {
+pub(in crate::inplace) async fn apply(pool: &PgPool) -> Result<(), sqlx::Error> {
     let mut tx = pool.begin().await?;
     sqlx::query("SELECT pg_advisory_xact_lock($1)")
         .bind(LOCK_KEY)
