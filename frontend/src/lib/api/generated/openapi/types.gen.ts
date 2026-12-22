@@ -2680,6 +2680,11 @@ export type FeaturesDto = {
      */
     nextcloud: boolean;
     /**
+     * inplace seam: `GET /api/photos/search`, on while the photo catalogue
+     * runs (`src/inplace/photos/`).
+     */
+    photo_search: boolean;
+    /**
      * Photo library (`/api/photos`, `/photos` SPA route). The SPA hides
      * the top-nav "Photos" entry when this is false; sub-flags
      * `places` + `faces` are then moot. See
@@ -15340,6 +15345,44 @@ export type ListPhotosResourcesResponses = {
 };
 
 export type ListPhotosResourcesResponse = ListPhotosResourcesResponses[keyof ListPhotosResourcesResponses];
+
+export type SearchPhotosData = {
+    body?: never;
+    path?: never;
+    query: {
+        /**
+         * Words or a sentence
+         */
+        q: string;
+    };
+    url: '/api/photos/search';
+};
+
+export type SearchPhotosErrors = {
+    /**
+     * Unauthorized
+     */
+    401: ApiErrorBody;
+    /**
+     * The photo catalogue is off
+     */
+    404: ApiErrorBody;
+    /**
+     * Internal server error
+     */
+    500: ApiErrorBody;
+};
+
+export type SearchPhotosError = SearchPhotosErrors[keyof SearchPhotosErrors];
+
+export type SearchPhotosResponses = {
+    /**
+     * File ids, best match first, at most 200
+     */
+    200: Array<string>;
+};
+
+export type SearchPhotosResponse = SearchPhotosResponses[keyof SearchPhotosResponses];
 
 export type ListPlaylistsData = {
     body?: never;

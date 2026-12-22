@@ -123,6 +123,16 @@ export async function fetchPhotosGeo(bbox: string, zoom: number): Promise<GeoClu
 	return (await res.json()) as GeoCluster[];
 }
 
+/** Ids of the photos that match words or a sentence, best match first. */
+export async function searchPhotos(query: string, signal?: AbortSignal): Promise<string[]> {
+	const res = await apiFetch(`/api/photos/search?q=${encodeURIComponent(query)}`, {
+		credentials: 'same-origin',
+		signal
+	});
+	if (!res.ok) throw await apiErrorFromResponse(res);
+	return (await res.json()) as string[];
+}
+
 /** Backend `MAX_BATCH_SIZE` — chunk larger selections into separate requests. */
 const BATCH_CHUNK_SIZE = 1000;
 

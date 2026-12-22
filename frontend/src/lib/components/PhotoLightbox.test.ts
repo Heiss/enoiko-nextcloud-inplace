@@ -86,7 +86,9 @@ it('formats the caption size with formatBytes, and omits it when size is 0', asy
 });
 
 it('omits the caption size for a lazily-opened stub (size 0)', async () => {
-	render(PhotoLightbox, { props: { items: [item('b', 0)], index: 0 } });
+	// A known date, so that only the size is missing.
+	const dated = { ...(item('b', 0) as object), sort_date: '2024-07-15T12:00:00Z' } as never;
+	render(PhotoLightbox, { props: { items: [dated], index: 0 } });
 
 	const meta = await screen.findByTestId('photo-lightbox-meta');
 	// Assert on the " · " separator rather than on the absence of a unit
@@ -137,4 +139,20 @@ it('deletes only on the second click, once armed', async () => {
 	await waitFor(() => expect(screen.getByText('Really?')).toBeTruthy());
 	await fireEvent.click(btn);
 	await waitFor(() => expect(df).toHaveBeenCalledWith('a'));
+});
+
+// Regression pin: People, Places and the photo search open the lightbox by id
+// with a stub that has no date. The caption then read "Jan 1, 1970".
+it('takes the date of a stub from the metadata and never shows 1970', async () => {
+	render(PhotoLightbox, { props: { items: [item('a', 0)], index: 0 } });
+	const box = await screen.findByTestId('photo-lightbox');
+	await waitFor(() => expect(fm).toHaveBeenCalled());
+	expect(box.textContent).not.toMatch(/19(69|70)/);
+});
+
+it('shows the capture date of a stub once the metadata is there', async () => {
+	fm.mockResolvedValue({ created_at: '2024-07-15T12:00:00Z', width: 640, height: 480 });
+	render(PhotoLightbox, { props: { items: [item('a', 0)], index: 0 } });
+	const box = await screen.findByTestId('photo-lightbox');
+	await waitFor(() => expect(box.textContent).toMatch(/2024.*640×480/));
 });

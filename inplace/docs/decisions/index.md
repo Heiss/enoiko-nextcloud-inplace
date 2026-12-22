@@ -14,6 +14,7 @@
 * [Nextcloud app passwords keep working](nc-app-passwords-keep-working.md) - Imported app passwords hold Nextcloud's token digest and are checked with its secret.
 * [Contacts are read back as they were written](nc-vcards-as-written.md) - The Nextcloud DAV front answers with the stored vCard, 4.0 converted to 3.0 on demand.
 * [Photo ML runs as pure-Rust inference in the binary](photo-ml-in-rust.md) - Face recognition and semantic search run inside the static binary by default; an external ML worker is optional by config.
+* [Photo albums are lists of files in the layer's own tables](nc-photo-albums.md) - Albums under /remote.php/dav/photos, authorized on every read; what differs from Nextcloud and what is missing.
 * [Nextcloud uids keep their case in a layer table](case-preserving-nc-uid.md) - Mixed-case uids are stored per migrated account in inplace.nc_uids and echoed on the Nextcloud surface.
 * [Nextcloud's DAV tree is a front over upstream's CalDAV/CardDAV](nc-dav-front.md) - Discovery and collection listings rendered by the layer; object requests forwarded to upstream with hrefs mapped.
 * [Nextcloud file properties and text previews come from the layer](nc-file-props-and-text-previews.md) - Missing file props answered with the reference values; text/Markdown previews drawn with a bitmap font; OC-ETag on GET.

@@ -292,6 +292,9 @@ pub struct FeaturesDto {
     /// Face detection + identity clustering ("People"). Biometric —
     /// OFF by default. See `FeaturesConfig::enable_faces`.
     pub faces: bool,
+    /// inplace seam: `GET /api/photos/search`, on while the photo catalogue
+    /// runs (`src/inplace/photos/`).
+    pub photo_search: bool,
     /// Server-side video-thumbnail generation via ffmpeg. See
     /// `FeaturesConfig::enable_video_thumbnails`.
     pub video_thumbnails: bool,
@@ -454,6 +457,7 @@ pub async fn get_config(State(state): State<Arc<AppState>>) -> Json<ServerConfig
             recent_changes: f.enable_recent_changes,
             places: f.enable_places,
             faces: f.enable_faces,
+            photo_search: crate::inplace::photos::catalogue().is_some(),
             video_thumbnails: f.enable_video_thumbnails,
             external_mounts: f.enable_external_mounts,
             webdav: f.enable_webdav,

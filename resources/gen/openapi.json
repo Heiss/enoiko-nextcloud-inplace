@@ -6,7 +6,7 @@
     "license": {
       "name": "MIT"
     },
-    "version": "0.11.0"
+    "version": "0.10.2-test1"
   },
   "paths": {
     "/api/address-books": {
@@ -15607,6 +15607,83 @@
         }
       }
     },
+    "/api/photos/search": {
+      "get": {
+        "tags": [
+          "photos"
+        ],
+        "summary": "Photos that match words (tags, people, file names) or the meaning of a\nsentence. 404 while the photo catalogue is off (`features.photo_search`\nof `/api/config`).",
+        "operationId": "search_photos",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Words or a sentence",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "File ids, best match first, at most 200",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The photo catalogue is off",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-enoiko-policy": {
+          "principal": "user",
+          "role": null,
+          "scope": [
+            "files:ro"
+          ]
+        }
+      }
+    },
     "/api/playlists": {
       "get": {
         "tags": [
@@ -22199,6 +22276,7 @@
           "recent_changes",
           "places",
           "faces",
+          "photo_search",
           "video_thumbnails",
           "external_mounts",
           "webdav",
@@ -22257,6 +22335,10 @@
           "nextcloud": {
             "type": "boolean",
             "description": "NextCloud compatibility surface (`/index.php`, `/remote.php`,\n`/ocs/`, `/status.php`, NC login flow v2, NC trashbin). OFF by\ndefault — opt-in per deployment. See\n`FeaturesConfig::enable_nextcloud`."
+          },
+          "photo_search": {
+            "type": "boolean",
+            "description": "inplace seam: `GET /api/photos/search`, on while the photo catalogue\nruns (`src/inplace/photos/`)."
           },
           "photos": {
             "type": "boolean",

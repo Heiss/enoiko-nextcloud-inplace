@@ -65,6 +65,8 @@ pub const DAV_AREAS: [(Scope, &[&str]); 3] = [
             // inplace seam: Nextcloud system tags (src/inplace/dav/systemtags.rs).
             "/remote.php/dav/systemtags",
             "/remote.php/dav/systemtags-relations",
+            // inplace seam: Nextcloud Photos albums (src/inplace/dav/photos.rs).
+            "/remote.php/dav/photos",
         ],
     ),
     // inplace seam: Nextcloud's paths to the same areas (src/inplace/dav/).

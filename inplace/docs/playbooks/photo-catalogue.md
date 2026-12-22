@@ -29,14 +29,19 @@ faces, tags and search ([decision](../decisions/photo-ml-in-rust.md)).
 
 The first scan runs in the background, new uploads first. One core does
 about two photos a second with faces. `enoiko photos status` shows how far
-it is. Memory: about 1.7 GB while three photos are analysed at once, given back
-when idle. When the queue is empty, faces are grouped; a person needs at least
+it is. Memory: about 1.7 GB for the server while three photos are analysed at
+once. The models are dropped after five idle minutes; the memory goes back with
+`MIMALLOC_PURGE_DELAY=0`, which the images set. When the queue is empty, faces
+are grouped; a person needs at least
 three photos.
 
 # Use it
 
 * **Search** in a Nextcloud app or the unified search: "Strand", the name
-  of a person, or a sentence. Results are under "Photos".
+  of a person, or a sentence. Results are under "Photos". In Enoiko's photo
+  view there is a tab "Search" for the same. A photo has to match more than
+  half of the words that say something; a sentence is also compared with what
+  is in the picture.
 * **Tags** are ordinary Nextcloud tags. Take a wrong one off and it stays
   off.
 * **People** are in Enoiko's photo view, where they get their names.
