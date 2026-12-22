@@ -21,7 +21,9 @@ pub const NOTES_API_VERSION: &str = "1.3";
 /// is the oldest app release with API 1.3.
 const NOTES_APP_VERSION: &str = "4.5.0";
 
-pub fn extend(payload: &mut Value) {
+/// `base_url` and `min_password_length` are the instance's, for the
+/// password_policy block.
+pub fn extend(payload: &mut Value, base_url: &str, min_password_length: u8) {
     let Some(caps) = payload
         .pointer_mut("/ocs/data/capabilities")
         .and_then(Value::as_object_mut)
@@ -33,6 +35,10 @@ pub fn extend(payload: &mut Value) {
     caps.insert("activity".into(), super::activity::capability());
     caps.insert("downloadlimit".into(), super::download_limit::capability());
     caps.insert("user_status".into(), super::user_status::capability());
+    caps.insert(
+        "password_policy".into(),
+        super::password_policy::capability(base_url, min_password_length),
+    );
     // System tags are served (`super::dav::systemtags`).
     caps.insert("systemtags".into(), json!({ "enabled": true }));
     // Nextcloud's answer when the caller is not being slowed down; the
@@ -159,7 +165,7 @@ mod tests {
             "core": { "webdav-root": "remote.php/dav" },
             "theming": { "name": "Enoiko" }
         } } } });
-        extend(&mut p);
+        extend(&mut p, "https://cloud.example", 8);
         let caps = &p["ocs"]["data"]["capabilities"];
         assert_eq!(caps["files_sharing"]["api_enabled"], true);
         assert_eq!(caps["notes"]["api_version"][0], NOTES_API_VERSION);

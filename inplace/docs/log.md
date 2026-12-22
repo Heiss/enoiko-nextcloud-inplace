@@ -1,6 +1,7 @@
 # Update Log
 
 ## 2026-12-22
+* **Decision** (draft): [password policy](decisions/nc-password-policy.md), the `password_policy` capability with Enoiko's minimum length and the `generate` / `validate` calls the share sheets use. `test_password_policy.py` passes on both targets.
 * **Decision** (draft): [push notifications](decisions/nc-push.md) for the Android and iOS apps: registration, delivery to the push proxy encrypted with OAEP and signed with the account key, withdrawal when read (layer step 20). The proxy is posted to only on public addresses (`src/inplace/outbound.rs`, shared with calendar subscriptions). `test_push.py`.
 * **Decision** (draft): [provisioning API](decisions/nc-provisioning.md), accounts and groups over `cloud/users` and `cloud/groups`; an administrator's login password opens these routes only, without TOTP, with the sign-in lockout and audit. `test_provisioning.py` passes on both targets.
 * **Activity**: comments reach the stream of the owner and every recipient (layer step 19, "Comments" filter), as the comments app renders them; pinned in `test_activity.py` on both targets.

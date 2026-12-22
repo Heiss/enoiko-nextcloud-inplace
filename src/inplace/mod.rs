@@ -30,6 +30,7 @@ pub mod oauth2;
 pub mod oauth2_api;
 pub mod ocs_user;
 mod outbound;
+mod password_policy;
 pub mod photos;
 pub mod props;
 mod provisioning;
@@ -64,6 +65,7 @@ pub fn routes(
         .merge(notifications::routes(state.clone()))
         .merge(reminders::routes(state.clone()))
         .merge(user_status::routes(state.clone()))
+        .merge(password_policy::routes(state.clone()))
         .merge(provisioning::routes(state.clone()))
         .merge(shares::routes(state))
         .merge(links::routes())
@@ -82,6 +84,7 @@ pub fn declare_policies(reg: &mut crate::application::services::scope_table::Pol
     reminders::declare_policies(reg);
     shares::declare_policies(reg);
     user_status::declare_policies(reg);
+    password_policy::declare_policies(reg);
     provisioning::declare_policies(reg);
     push::declare_policies(reg);
 }
@@ -97,6 +100,7 @@ pub fn non_spec_ops() -> Vec<crate::application::ports::scope_ports::Op> {
     ops.extend(reminders::non_spec_ops());
     ops.extend(shares::non_spec_ops());
     ops.extend(user_status::non_spec_ops());
+    ops.extend(password_policy::non_spec_ops());
     ops.extend(provisioning::non_spec_ops());
     ops.extend(push::non_spec_ops());
     ops
