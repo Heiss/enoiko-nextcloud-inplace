@@ -91,10 +91,15 @@ The fork gets native TOTP for **password accounts**, in the layer:
 
 1. Server: tables, login doors, enrolment API (pinned by
    `inplace/tests/nc-compat/test_totp.py`).
-2. SPA: code field on the login page, enrolment on the account page.
+2. SPA: code field on the login page, enrolment on the account page
+   (`frontend/src/lib/inplace/`, pinned by `totpLogin.test.ts`).
 3. Importer: secrets and backup codes from Nextcloud.
 
 # Open points
 
+* The SPA's new strings carry English fallbacks only; the 16 locale files
+  are upstream's and get the keys with the next locale pass.
+* No QR code yet: the account page shows the key and an `otpauth:` link.
+  A QR renderer would be a vendored, lazily loaded script.
 * Whether an admin may force TOTP for all accounts (Nextcloud's
   "enforce two-factor"). Not needed for the move, so later.

@@ -10,7 +10,8 @@ generated: { by: claude-code/claude-opus-5-5, at: "2026-12-20T14:00:00Z" }
 `inplace/tools/upstream.sh seams` diffs the branch against its merge base
 with upstream and fails on any changed file outside `inplace/` that is not
 listed below. The [overlay decision](../decisions/overlay-on-upstream.md)
-explains why seams are kept this small.
+explains why seams are kept this small. Layer code of the SPA lives in
+`frontend/src/lib/inplace/` and, like `src/inplace/`, needs no row.
 
 | File | Change | On conflict |
 |---|---|---|
@@ -46,7 +47,11 @@ explains why seams are kept this small.
 | `src/interfaces/api/handlers/opaque_auth_handler.rs` | `OpaqueLoginKe3Dto.totp_code`; `login_ke3` calls `inplace::totp::second_factor` before `admit(.., "opaque")` | keep upstream's side, re-add the field and the call |
 | `src/interfaces/api/routes.rs` | `ApiSubRouters::new` merges `inplace::totp_api::routes()` into `app_passwords` (same auth, CSRF and policy stack) | keep upstream's side, re-add the `.merge(..)` |
 | `src/interfaces/api/mod.rs` | `ApiDoc` lists the five `inplace::totp_api` paths and its four DTOs | keep upstream's side, re-add the paths and schemas |
-| `resources/gen/openapi.json`, `frontend/src/lib/api/generated/openapi/*` | regenerated artefacts carrying the TOTP paths and fields | never resolve by hand: take upstream's, then regenerate (`cargo run --features dev --bin generate-openapi`, `cd frontend && npm run gen:openapi`) |
+| `resources/gen/openapi.json`, `frontend/src/lib/api/generated/openapi/index.ts`, `frontend/src/lib/api/generated/openapi/sdk.gen.ts`, `frontend/src/lib/api/generated/openapi/types.gen.ts` | regenerated artefacts carrying the TOTP paths and fields | never resolve by hand: take upstream's, then regenerate (`cargo run --features dev --bin generate-openapi`, `cd frontend && npm run gen:openapi`) |
+| `frontend/src/lib/api/endpoints/auth.ts` | `login()` takes an optional `totpCode` and sends it as `totp_code` (legacy) or passes it to `opaqueLogin` | keep upstream's side, re-add the parameter and the two uses |
+| `frontend/src/lib/api/endpoints/opaque.ts` | `opaqueLogin()` takes an optional `totpCode`, sent as `totpCode` in the KE3 body | keep upstream's side, re-add the parameter and the spread |
+| `frontend/src/routes/login/+page.svelte` | `totpNeeded` / `totpCode` state; `TotpRequired` and `TotpInvalid` branches at the top of `onLogin`'s catch; the code field after the password field | keep upstream's side, re-add the state, the two branches and the `{#if totpNeeded}` block |
+| `frontend/src/routes/profile/authentication/+page.svelte` | imports `$lib/inplace/TotpCard.svelte` and renders it after the change-password card | keep upstream's side, re-add the import and the `<TotpCard />` |
 | `src/common/di.rs` | the blob handler is built `.with_reference_registry(inplace::dav::versions::reference_registry(..))`, so the collector and the consistency jobs count file versions ([decision](../decisions/nc-file-versions.md)); after `blob_handler.initialize()`, `inplace::totp::set_key_material(&config.auth.jwt_secret)` (key for TOTP secrets at rest) | keep upstream's side, re-add the call after `.with_blob_lifecycle(..)`. **Never drop it**: without it a consistency repair releases every version's reference and the collector deletes their content | Re-add the `set_key_material` call.
 | database: `storage.files` | trigger `inplace_nc_keep_version` (layer schema step 7) on `UPDATE OF blob_hash` | no file conflict. If an upstream migration renames `blob_hash`, `size`, `mime_type`, `content_modified_at` or `content_modified_by`, or adds a second statement that changes a file's hash, revisit the trigger |
 | `src/interfaces/nextcloud/mod.rs` | `X-OC-Mtime` is parsed by `inplace::files::parse_nc_mtime` and checked by `inplace::files::validate_nc_mtime` ([decision](../decisions/nc-client-mtime.md)) | keep upstream's side, swap the two calls again |

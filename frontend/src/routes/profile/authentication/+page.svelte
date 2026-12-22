@@ -19,6 +19,8 @@
 	import { fetchMe, startOidcLink, unlinkOidc } from '$lib/api/endpoints/auth';
 	import { t } from '$lib/i18n/index.svelte';
 	import Icon from '$lib/icons/Icon.svelte';
+	// inplace seam: TOTP card (frontend/src/lib/inplace/).
+	import TotpCard from '$lib/inplace/TotpCard.svelte';
 	import { confirmDialog } from '$lib/stores/dialogs.svelte';
 	import { serverConfig } from '$lib/stores/serverConfig.svelte';
 	import { session } from '$lib/stores/session.svelte';
@@ -398,6 +400,8 @@
 					</button>
 				</div>
 			</form>
+			<!-- inplace seam: TOTP second factor for password accounts. -->
+			<TotpCard />
 		{/if}
 
 		<!--
