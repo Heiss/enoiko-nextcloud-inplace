@@ -63,7 +63,7 @@ fn cbc_decrypt(key: &[u8; BLOCK], iv: &[u8], ct: &[u8]) -> Option<Vec<u8>> {
     let aes = Aes128::new(GenericArray::from_slice(key));
     let mut out = Vec::with_capacity(ct.len());
     let mut previous = iv;
-    for block in ct.chunks_exact(BLOCK) {
+    for block in ct.as_chunks::<BLOCK>().0 {
         let mut b = GenericArray::clone_from_slice(block);
         aes.decrypt_block(&mut b);
         out.extend(b.iter().zip(previous).map(|(x, p)| x ^ p));
