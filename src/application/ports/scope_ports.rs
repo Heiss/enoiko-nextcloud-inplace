@@ -425,7 +425,14 @@ impl CredentialKind {
             // scope axis stops it administering the instance. No
             // `account` — avatars are scopeless, so nothing needs it.
             // `sharing` IS granted, at `:ro`; see `default_scopes`.
-            Self::AppPassword => Self::AppPassword.default_scopes(),
+            //
+            // inplace seam: up to `sharing:rw` here, as on Nextcloud, whose
+            // app passwords create shares and public links
+            // (inplace/docs/decisions/nc-app-password-sharing.md). The
+            // default stays `:ro`; a Nextcloud pairing asks for `:rw`.
+            Self::AppPassword => Self::AppPassword
+                .default_scopes()
+                .with(Scope::Sharing, Access::ReadWrite),
             // Same, plus `account`: a device-flow client is interactive
             // enough to consent to profile access on the verify screen.
             Self::DeviceFlow => Self::DeviceFlow

@@ -19,6 +19,7 @@ def test_notes_and_sharing_are_advertised(target):
     assert caps["notes"]["notes_path"] == "Notes"
     assert caps["files_sharing"]["api_enabled"] is True
     assert caps["files_sharing"]["public"]["enabled"] is True
+    # Shares with groups are made over the share API (test_share_mounts.py).
+    assert caps["files_sharing"]["group"]["enabled"] is True
     # Not implemented, so explicitly off rather than left to a default.
-    assert caps["files_sharing"]["group"]["enabled"] is False
     assert caps["files_sharing"]["federation"]["outgoing"] is False

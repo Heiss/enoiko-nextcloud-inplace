@@ -30,7 +30,32 @@ pub fn extend(payload: &mut Value) {
     };
     caps.insert("notes".into(), notes());
     caps.insert("files_sharing".into(), files_sharing());
+    caps.insert("activity".into(), super::activity::capability());
+    caps.insert("downloadlimit".into(), super::download_limit::capability());
+    if let Some(files) = caps.get_mut("files").and_then(Value::as_object_mut) {
+        super::file_locks::extend_files_capability(files);
+        // Versions are listed, restored, labelled and deleted
+        // (`super::dav::versions`); the apps show their version tab only
+        // when this says so.
+        files.insert("versioning".into(), true.into());
+        files.insert("version_labeling".into(), true.into());
+        files.insert("version_deletion".into(), true.into());
+    }
+    if let Some(core) = caps.get_mut("core").and_then(Value::as_object_mut) {
+        // Served by `super::legacy_webdav`, as Nextcloud reports it.
+        core.insert("webdav-root".into(), "remote.php/webdav".into());
+        // `GET /ocs/v2.php/core/getapppassword` exists.
+        core.insert("can-create-app-token".into(), true.into());
+    }
+    if let Some(theming) = caps.get_mut("theming").and_then(Value::as_object_mut) {
+        // The product name the clients show; decision nc-productname.md.
+        theming.insert("name".into(), PRODUCT_NAME.into());
+        theming.insert("productName".into(), PRODUCT_NAME.into());
+    }
 }
+
+/// What the clients call this server, as `status.php` does.
+const PRODUCT_NAME: &str = "Nextcloud";
 
 fn notes() -> Value {
     json!({
@@ -54,7 +79,8 @@ fn files_sharing() -> Value {
         "default_permissions": 31,
         "exclude_reshare_from_edit": false,
         "resharing": false,
-        "group_sharing": false,
+        // Shares with groups are role grants (`super::shares`).
+        "group_sharing": true,
         "public": {
             "enabled": true,
             "multiple_links": true,
@@ -67,8 +93,9 @@ fn files_sharing() -> Value {
             "upload_files_drop": false,
             "custom_tokens": false,
         },
-        "user": { "send_mail": false, "expire_date": off() },
-        "group": { "enabled": false, "expire_date": off() },
+        // User and group shares take an expiry date.
+        "user": { "send_mail": false, "expire_date": { "enabled": true } },
+        "group": { "enabled": true, "expire_date": { "enabled": true } },
         "federation": {
             "outgoing": false,
             "incoming": false,
@@ -80,12 +107,14 @@ fn files_sharing() -> Value {
             "always_show_unique": true,
             "minSearchStringLength": 0,
         },
+        // Shares by mail (src/inplace/share_mail.rs). Links take no
+        // uploads here, so neither do they.
         "sharebymail": {
-            "enabled": false,
-            "send_password_by_mail": false,
+            "enabled": true,
+            "send_password_by_mail": true,
             "upload_files_drop": off(),
-            "password": { "enabled": false, "enforced": false },
-            "expire_date": { "enabled": false, "enforced": false },
+            "password": { "enabled": true, "enforced": false },
+            "expire_date": { "enabled": true, "enforced": false },
         },
     })
 }
@@ -97,11 +126,23 @@ mod tests {
     #[test]
     fn extends_the_capabilities_tree() {
         let mut p = json!({ "ocs": { "data": { "capabilities": {
-            "files_sharing": { "api_enabled": false }
+            "files_sharing": { "api_enabled": false },
+            "files": { "versioning": false },
+            "core": { "webdav-root": "remote.php/dav" },
+            "theming": { "name": "Enoiko" }
         } } } });
         extend(&mut p);
         let caps = &p["ocs"]["data"]["capabilities"];
         assert_eq!(caps["files_sharing"]["api_enabled"], true);
         assert_eq!(caps["notes"]["api_version"][0], NOTES_API_VERSION);
+        // The activity stream answers (decision nc-activity.md), so the
+        // desktop client shows its activity tab.
+        assert_eq!(caps["activity"]["apiv2"][0], "filters");
+        // Upstream said "no versions" although the layer serves them, so
+        // the apps hid their version tab.
+        assert_eq!(caps["files"]["versioning"], true);
+        assert_eq!(caps["files"]["version_labeling"], true);
+        assert_eq!(caps["core"]["webdav-root"], "remote.php/webdav");
+        assert_eq!(caps["theming"]["name"], "Nextcloud");
     }
 }
