@@ -152,7 +152,8 @@ pub fn nextcloud_routes_with_state(state: Arc<AppState>) -> Router<Arc<AppState>
         )
         .route(
             "/ocs/v2.php/apps/notifications/api/v2/push",
-            post(ocs_handler::handle_notifications_push),
+            // inplace seam: push registration and delivery (src/inplace/push.rs).
+            post(crate::inplace::push::register).delete(crate::inplace::push::unregister),
         )
         .route(
             "/ocs/v2.php/apps/recommendations/api/v1/recommendations",

@@ -1093,13 +1093,13 @@ impl AppPasswordService {
         Ok((saved.id, password))
     }
 
-    /// Revoke an app password by matching the raw password value.
-    /// Scoped to the authenticated user (fixes I3 — no global prefix search).
-    pub async fn delete_by_password(
+    /// The credential `password` is among `user_id`'s, in any state, and
+    /// the prefix it was looked up by (`None` for a secret of no known form).
+    async fn matching(
         &self,
         user_id: Uuid,
         password: &str,
-    ) -> Result<bool, DomainError> {
+    ) -> Result<(Option<AppPassword>, Option<String>), DomainError> {
         // Both formats. This path handled ONLY the NextCloud one, so an
         // `oxicloud-`-prefixed secret normalised to prefix `OXICLOUD`,
         // matched no row, and the caller reported success having deleted
@@ -1110,7 +1110,7 @@ impl AppPasswordService {
             crate::inplace::nc_tokens::resolve(self.user_repo.pool(), user_id, password).await;
         let Some((verify_password, prefix)) = migrated.or_else(|| resolve_secret_form(password))
         else {
-            return Ok(false);
+            return Ok((None, None));
         };
 
         // `_any`, not the authentication lookup: a user logging a client
@@ -1128,32 +1128,59 @@ impl AppPasswordService {
                     .await
                     .unwrap_or(false)
             {
-                // A DELETE, not a revoke: a client discarding its own
-                // credential on logout has nothing to reuse it for, since
-                // `create_nc` mints afresh on every login flow. Keeping the
-                // row would also accumulate forever — a
-                // disabled-and-previously-used credential matches neither
-                // janitor rule.
-                if !self.repo.delete_by_user_and_id(ap.id, user_id).await? {
-                    // Lost a race with another logout or a delete; the
-                    // credential is gone either way, which is what the
-                    // caller asked for.
-                    return Ok(true);
-                }
-                self.invalidate_auth_cache_for_user(user_id);
+                return Ok((Some(ap), Some(prefix)));
+            }
+        }
+        Ok((None, Some(prefix)))
+    }
 
-                tracing::info!(
-                    target: "audit",
-                    event = "app_password.deleted",
-                    reason = "client_logout",
-                    caller_id = %user_id,
-                    target_id = %ap.id,
-                    prefix = %ap.prefix,
-                    origin = %ap.origin.as_str(),
-                    "👮🏻‍♂️ App password deleted by its own client on logout",
-                );
+    /// inplace seam: the id of the app password a client authenticated
+    /// with (Nextcloud binds a push registration to it).
+    pub async fn id_by_password(
+        &self,
+        user_id: Uuid,
+        password: &str,
+    ) -> Result<Option<Uuid>, DomainError> {
+        Ok(self.matching(user_id, password).await?.0.map(|ap| ap.id))
+    }
+
+    /// Revoke an app password by matching the raw password value.
+    /// Scoped to the authenticated user (fixes I3 — no global prefix search).
+    pub async fn delete_by_password(
+        &self,
+        user_id: Uuid,
+        password: &str,
+    ) -> Result<bool, DomainError> {
+        let (found, prefix) = self.matching(user_id, password).await?;
+        let Some(prefix) = prefix else {
+            return Ok(false);
+        };
+        if let Some(ap) = found {
+            // A DELETE, not a revoke: a client discarding its own
+            // credential on logout has nothing to reuse it for, since
+            // `create_nc` mints afresh on every login flow. Keeping the
+            // row would also accumulate forever — a
+            // disabled-and-previously-used credential matches neither
+            // janitor rule.
+            if !self.repo.delete_by_user_and_id(ap.id, user_id).await? {
+                // Lost a race with another logout or a delete; the
+                // credential is gone either way, which is what the
+                // caller asked for.
                 return Ok(true);
             }
+            self.invalidate_auth_cache_for_user(user_id);
+
+            tracing::info!(
+                target: "audit",
+                event = "app_password.deleted",
+                reason = "client_logout",
+                caller_id = %user_id,
+                target_id = %ap.id,
+                prefix = %ap.prefix,
+                origin = %ap.origin.as_str(),
+                "👮🏻‍♂️ App password deleted by its own client on logout",
+            );
+            return Ok(true);
         }
 
         // **Returns false rather than Ok(()).** This path used to answer

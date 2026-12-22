@@ -41,11 +41,11 @@ for bin in docker python3 curl; do
 done
 mkdir -p "$WORK"
 
-# ── Python venv (pytest + requests only) ─────────────────────────────────────
+# ── Python venv (pytest, requests; cryptography for the push keys) ─────────
 VENV="$HERE/.venv"
 [[ -d "$VENV" ]] || python3 -m venv "$VENV"
-if ! "$VENV/bin/python" -c "import pytest, requests" 2>/dev/null; then
-    "$VENV/bin/pip" install --quiet 'pytest>=8,<9' 'requests>=2.31,<3'
+if ! "$VENV/bin/python" -c "import pytest, requests, cryptography" 2>/dev/null; then
+    "$VENV/bin/pip" install --quiet 'pytest>=8,<9' 'requests>=2.31,<3' 'cryptography>=42,<47'
 fi
 
 run_pytest() {

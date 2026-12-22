@@ -29,9 +29,11 @@ pub mod notifications;
 pub mod oauth2;
 pub mod oauth2_api;
 pub mod ocs_user;
+mod outbound;
 pub mod photos;
 pub mod props;
 mod provisioning;
+pub mod push;
 pub mod reminders;
 pub mod schema;
 mod share_mail;
@@ -81,6 +83,7 @@ pub fn declare_policies(reg: &mut crate::application::services::scope_table::Pol
     shares::declare_policies(reg);
     user_status::declare_policies(reg);
     provisioning::declare_policies(reg);
+    push::declare_policies(reg);
 }
 
 /// The operations of [`declare_policies`], which appear in no spec.
@@ -95,6 +98,7 @@ pub fn non_spec_ops() -> Vec<crate::application::ports::scope_ports::Op> {
     ops.extend(shares::non_spec_ops());
     ops.extend(user_status::non_spec_ops());
     ops.extend(provisioning::non_spec_ops());
+    ops.extend(push::non_spec_ops());
     ops
 }
 
@@ -104,6 +108,8 @@ const TICK: std::time::Duration = std::time::Duration::from_secs(30);
 /// How often queued activity is fanned out to the streams, and how often
 /// old activity is swept.
 const ACTIVITY_TICK: std::time::Duration = std::time::Duration::from_secs(3);
+/// How often queued push notifications go to the proxies.
+const PUSH_TICK: std::time::Duration = std::time::Duration::from_secs(2);
 const ACTIVITY_EXPIRY: std::time::Duration = std::time::Duration::from_secs(24 * 3600);
 
 /// Start the layer's background work (one seam in `main.rs`): sending due
@@ -142,6 +148,19 @@ pub fn start_background(state: Arc<crate::common::di::AppState>) {
                 }
             }
             tokio::time::sleep(ACTIVITY_TICK).await;
+        }
+    });
+    let (s, p) = (state.clone(), pool.clone());
+    tokio::spawn(async move {
+        loop {
+            match push::drain(&s, &p).await {
+                // Something was queued: look again at once until empty.
+                Ok(n) if n > 0 => continue,
+                Ok(_) => {}
+                Err(e) => tracing::warn!(target: "oxicloud::inplace", error = %e,
+                    "push notifications not sent"),
+            }
+            tokio::time::sleep(PUSH_TICK).await;
         }
     });
     tokio::spawn(async move {
