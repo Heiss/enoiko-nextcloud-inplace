@@ -1,7 +1,7 @@
 # Update Log
 
 ## 2026-12-22
-* **Decision** (draft): [activity](decisions/nc-activity.md), measured on the reference. Step 1 implemented: layer schema step 14 queues file and folder changes from triggers, a worker fans them out, `/ocs/v2.php/apps/activity/api/v2/activity` answers with paging and filters, and the capability is advertised. `test_activity.py` passes on the reference and on Enoiko.
+* **Decision** (draft): [activity](decisions/nc-activity.md), measured on the reference. Steps 1 and 2 implemented: layer schema step 14 queues file, folder and share changes from triggers, a worker fans them out to the owner and everyone the item is shared with, `/ocs/v2.php/apps/activity/api/v2/activity` answers with paging and filters, and the capability is advertised. `test_activity.py` passes on the reference and on Enoiko.
 * **Decision** (draft): [OAuth2 clients](decisions/nc-oauth2.md). The reference's authorize, token and Bearer behaviour is measured, and every grant is proposed to be backed by an app password.
 * **Progress**: OAuth2 clients implemented (layer schema step 12, `src/inplace/oauth2.rs`, consent page `/oauth2/authorize`, Bearer seam in the Nextcloud auth middleware); `test_oauth2.py` passes on the reference and on Enoiko.
 * **Update**: [TOTP](decisions/nc-totp.md) step 2, the SPA. The login page asks for the code after `TotpRequired`, and the account page enrols and disables TOTP and shows the backup codes. Layer code of the SPA lives in `frontend/src/lib/inplace/`, which the seam check treats like `src/inplace/`.

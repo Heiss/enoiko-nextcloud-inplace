@@ -354,6 +354,9 @@ const STEPS: &[(i32, &str)] = &[
             old_name    TEXT,
             old_dir     TEXT,
             dest_folder UUID,
+            parent      UUID,
+            subject_type TEXT,
+            subject_id  UUID,
             at          TIMESTAMPTZ NOT NULL DEFAULT now()
          );
          CREATE TABLE inplace.nc_activity (
@@ -367,6 +370,8 @@ const STEPS: &[(i32, &str)] = &[
             old_path      TEXT,
             dest_folder   UUID,
             dest_path     TEXT,
+            subject_type  TEXT,
+            subject_id    UUID,
             at            TIMESTAMPTZ NOT NULL
          );
          CREATE INDEX nc_activity_stream ON inplace.nc_activity (affected_user, activity_id);
@@ -385,13 +390,23 @@ const STEPS: &[(i32, &str)] = &[
               WHERE f.id = folder AND r.id = root
          $$ LANGUAGE sql STABLE;
 
+         -- A path in the owner's tree as a recipient sees it: below the
+         -- shared item `rp`, which they have mounted as `name`; NULL when
+         -- the path is not below it.
+         CREATE FUNCTION inplace.nc_mounted(p TEXT, rp TEXT, name TEXT) RETURNS TEXT AS $$
+             SELECT CASE WHEN p = rp THEN name
+                         WHEN left(p, length(rp) + 1) = rp || '/'
+                              THEN name || substr(p, length(rp) + 1)
+                    END
+         $$ LANGUAGE sql IMMUTABLE;
+
          CREATE FUNCTION inplace.nc_activity_files_ins() RETURNS trigger AS $$
          BEGIN
              IF inplace.nc_activity_off() THEN RETURN NULL; END IF;
              INSERT INTO inplace.nc_activity_queue
-                 (object_kind, object_id, kind, actor, drive_id, name, dir)
+                 (object_kind, object_id, kind, actor, drive_id, name, dir, parent)
              SELECT 'file', n.id, 'created', n.created_by, d.id, n.name,
-                    inplace.nc_folder_rel(n.folder_id, d.root_folder_id)
+                    inplace.nc_folder_rel(n.folder_id, d.root_folder_id), n.folder_id
                FROM new_rows n JOIN storage.drives d ON d.id = n.drive_id
               WHERE NOT n.is_trashed AND n.folder_id IS NOT NULL
                 AND d.default_for_user IS NOT NULL;
@@ -404,12 +419,12 @@ const STEPS: &[(i32, &str)] = &[
              IF inplace.nc_activity_off() THEN RETURN NULL; END IF;
              INSERT INTO inplace.nc_activity_queue
                  (object_kind, object_id, kind, actor, drive_id, name, dir,
-                  old_name, old_dir, dest_folder)
+                  old_name, old_dir, dest_folder, parent)
              SELECT 'file', c.id, c.kind,
                     CASE WHEN c.kind = 'changed' THEN c.content_modified_by ELSE c.updated_by END,
                     d.id, c.name, inplace.nc_folder_rel(c.folder_id, d.root_folder_id),
                     c.old_name, inplace.nc_folder_rel(c.old_folder, d.root_folder_id),
-                    CASE WHEN c.kind = 'moved' THEN c.folder_id END
+                    CASE WHEN c.kind = 'moved' THEN c.folder_id END, c.folder_id
                FROM (
                  SELECT n.id, n.updated_by, n.content_modified_by, n.drive_id,
                         n.name, n.folder_id, o.name AS old_name, o.folder_id AS old_folder,
@@ -438,9 +453,9 @@ const STEPS: &[(i32, &str)] = &[
          BEGIN
              IF inplace.nc_activity_off() THEN RETURN NULL; END IF;
              INSERT INTO inplace.nc_activity_queue
-                 (object_kind, object_id, kind, actor, drive_id, name, dir)
+                 (object_kind, object_id, kind, actor, drive_id, name, dir, parent)
              SELECT 'folder', n.id, 'created', n.created_by, d.id, n.name,
-                    inplace.nc_folder_rel(n.parent_id, d.root_folder_id)
+                    inplace.nc_folder_rel(n.parent_id, d.root_folder_id), n.parent_id
                FROM new_rows n JOIN storage.drives d ON d.id = n.drive_id
               WHERE NOT n.is_trashed AND n.parent_id IS NOT NULL
                 AND d.default_for_user IS NOT NULL;
@@ -453,11 +468,11 @@ const STEPS: &[(i32, &str)] = &[
              IF inplace.nc_activity_off() THEN RETURN NULL; END IF;
              INSERT INTO inplace.nc_activity_queue
                  (object_kind, object_id, kind, actor, drive_id, name, dir,
-                  old_name, old_dir, dest_folder)
+                  old_name, old_dir, dest_folder, parent)
              SELECT 'folder', c.id, c.kind, c.updated_by,
                     d.id, c.name, inplace.nc_folder_rel(c.parent_id, d.root_folder_id),
                     c.old_name, inplace.nc_folder_rel(c.old_parent, d.root_folder_id),
-                    CASE WHEN c.kind = 'moved' THEN c.parent_id END
+                    CASE WHEN c.kind = 'moved' THEN c.parent_id END, c.parent_id
                FROM (
                  SELECT n.id, n.updated_by, n.drive_id, n.name, n.parent_id,
                         o.name AS old_name, o.parent_id AS old_parent,
@@ -491,7 +506,39 @@ const STEPS: &[(i32, &str)] = &[
              FOR EACH STATEMENT EXECUTE FUNCTION inplace.nc_activity_folders_ins();
          CREATE TRIGGER inplace_nc_activity_upd AFTER UPDATE ON storage.folders
              REFERENCING OLD TABLE AS old_rows NEW TABLE AS new_rows
-             FOR EACH STATEMENT EXECUTE FUNCTION inplace.nc_activity_folders_upd();",
+             FOR EACH STATEMENT EXECUTE FUNCTION inplace.nc_activity_folders_upd();
+
+         -- Shares: a grant made or taken back. A removal names no actor,
+         -- so it is the owner's, the only one who manages shares here. The
+         -- owner's own grant and cleanups from a delete (depth 2) do not
+         -- count.
+         CREATE FUNCTION inplace.nc_activity_grants() RETURNS trigger AS $$
+         BEGIN
+             IF inplace.nc_activity_off() THEN RETURN NULL; END IF;
+             INSERT INTO inplace.nc_activity_queue
+                 (object_kind, object_id, kind, actor, drive_id, name, dir, parent,
+                  subject_type, subject_id)
+             SELECT g.resource_type::text, g.resource_id,
+                    CASE WHEN TG_OP = 'INSERT' THEN 'shared' ELSE 'unshared' END,
+                    CASE WHEN TG_OP = 'INSERT' THEN g.granted_by ELSE d.default_for_user END,
+                    d.id, coalesce(fo.name, fi.name),
+                    inplace.nc_folder_rel(coalesce(fo.parent_id, fi.folder_id), d.root_folder_id),
+                    coalesce(fo.parent_id, fi.folder_id), g.subject_type::text, g.subject_id
+               FROM changed_rows g
+               LEFT JOIN storage.folders fo ON g.resource_type::text = 'folder' AND fo.id = g.resource_id
+               LEFT JOIN storage.files fi ON g.resource_type::text = 'file' AND fi.id = g.resource_id
+               JOIN storage.drives d ON d.id = coalesce(fo.drive_id, fi.drive_id)
+              WHERE d.default_for_user IS NOT NULL AND g.role::text <> 'owner'
+                AND NOT (g.subject_type::text = 'user' AND g.subject_id = d.default_for_user);
+             RETURN NULL;
+         END;
+         $$ LANGUAGE plpgsql;
+         CREATE TRIGGER inplace_nc_activity_ins AFTER INSERT ON storage.role_grants
+             REFERENCING NEW TABLE AS changed_rows
+             FOR EACH STATEMENT EXECUTE FUNCTION inplace.nc_activity_grants();
+         CREATE TRIGGER inplace_nc_activity_del AFTER DELETE ON storage.role_grants
+             REFERENCING OLD TABLE AS changed_rows
+             FOR EACH STATEMENT EXECUTE FUNCTION inplace.nc_activity_grants();",
     ),
     // 100-199: the Nextcloud importer (src/inplace/import/).
     (

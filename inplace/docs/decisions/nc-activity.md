@@ -82,8 +82,12 @@ Measured on the reference (35.0.4, activity 8.0.0):
 * **Steps.** 1: own files (created, changed, renamed, moved, deleted,
   restored), the stream with paging, the object view and the `all`,
   `self`, `by`, `files` filters, and the capability block (done;
-  layer schema step 14, `src/inplace/activity.rs`, `test_activity.py`). 2: shared items for every
-  affected user and share events (`files_sharing`). 3: favourites,
+  layer schema step 14, `src/inplace/activity.rs`, `test_activity.py`).
+  2: shared items for every affected user and share events
+  (`files_sharing`) (done, same step: a trigger on `storage.role_grants`;
+  the worker counts only grants that existed when the change happened,
+  picks the deepest share per recipient and writes the path as mounted
+  there). 3: favourites,
   calendar, contacts and security filters, and the importer carrying
   `oc_activity` over.
 

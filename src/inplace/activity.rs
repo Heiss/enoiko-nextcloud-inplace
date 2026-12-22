@@ -7,9 +7,10 @@
 //! item, with the path in that user's tree; the handlers render the rows
 //! the way Nextcloud 35.0.4 does, measured.
 //!
-//! Step 1: the owner's own stream (created, changed, renamed, moved,
-//! deleted, restored). Shared items for their other users, and share
-//! events, are step 2.
+//! Changes to files and folders (created, changed, renamed, moved,
+//! deleted, restored) reach the owner and everyone the item is shared
+//! with, each with the path in their own tree; shares made and taken back
+//! reach the sharer and the user they were for.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -89,27 +90,123 @@ pub fn capability() -> Value {
 pub async fn drain(pool: &PgPool) -> Result<u64, sqlx::Error> {
     let mut tx = pool.begin().await?;
     let taken: i64 = sqlx::query_scalar(
-        "WITH q AS (
+        "WITH RECURSIVE q AS (
              DELETE FROM inplace.nc_activity_queue
               WHERE id IN (SELECT id FROM inplace.nc_activity_queue
                             ORDER BY id LIMIT $1 FOR UPDATE SKIP LOCKED)
              RETURNING *
-         ), ins AS (
+         ), placed AS (
+             SELECT q.*, d.default_for_user AS owner,
+                    concat_ws('/', nullif(q.dir, ''), q.name) AS p
+               FROM q JOIN storage.drives d ON d.id = q.drive_id
+              WHERE d.default_for_user IS NOT NULL AND q.dir IS NOT NULL AND q.name IS NOT NULL
+         ),
+         -- Every grant on the item or a folder above it that existed when
+         -- the change happened: the worker runs later.
+         anc AS (
+             SELECT pl.id AS qid, replace(l, '_', '-')::uuid AS folder_id
+               FROM placed pl
+               JOIN storage.folders pf ON pf.id = pl.parent,
+                    LATERAL unnest(string_to_array(ltree2text(pf.lpath), '.')) l
+              WHERE pl.kind NOT IN ('shared', 'unshared')
+         ), hit AS (
+             SELECT a.qid, g.resource_type::text AS resource_type, g.resource_id,
+                    g.subject_type::text AS subject_type, g.subject_id
+               FROM anc a JOIN storage.role_grants g
+                 ON g.resource_type::text = 'folder' AND g.resource_id = a.folder_id
+              WHERE g.role::text <> 'owner' AND (g.expires_at IS NULL OR g.expires_at > now())
+                AND g.granted_at <= (SELECT at FROM placed WHERE id = a.qid)
+             UNION ALL
+             SELECT pl.id, g.resource_type::text, g.resource_id, g.subject_type::text, g.subject_id
+               FROM placed pl JOIN storage.role_grants g
+                 ON g.resource_type::text = pl.object_kind AND g.resource_id = pl.object_id
+              WHERE pl.kind NOT IN ('shared', 'unshared') AND g.granted_at <= pl.at
+                AND g.role::text <> 'owner' AND (g.expires_at IS NULL OR g.expires_at > now())
+         ), grp(qid, resource_type, resource_id, group_id) AS (
+             SELECT qid, resource_type, resource_id, subject_id FROM hit
+              WHERE subject_type = 'group'
+             UNION
+             SELECT grp.qid, grp.resource_type, grp.resource_id, sgm.member_group_id
+               FROM grp JOIN auth.subject_group_members sgm
+                 ON sgm.group_id = grp.group_id AND sgm.member_group_id IS NOT NULL
+         ), reach AS (
+             SELECT qid, resource_type, resource_id, subject_id AS user_id FROM hit
+              WHERE subject_type = 'user'
+             UNION
+             SELECT g.qid, g.resource_type, g.resource_id, sgm.member_user_id
+               FROM grp g JOIN auth.subject_group_members sgm
+                 ON sgm.group_id = g.group_id AND sgm.member_user_id IS NOT NULL
+         ),
+         -- One mount per recipient and item: the deepest share wins.
+         mount AS (
+             SELECT DISTINCT ON (r.qid, r.user_id)
+                    r.qid, r.user_id, r.resource_id,
+                    coalesce(ltrim(t.target, '/'), coalesce(rfo.name, rfi.name)) AS name,
+                    concat_ws('/',
+                        nullif(inplace.nc_folder_rel(coalesce(rfo.parent_id, rfi.folder_id),
+                                                     d.root_folder_id), ''),
+                        coalesce(rfo.name, rfi.name)) AS rp
+               FROM reach r
+               JOIN placed pl ON pl.id = r.qid
+               JOIN storage.drives d ON d.id = pl.drive_id
+               LEFT JOIN storage.folders rfo ON r.resource_type = 'folder' AND rfo.id = r.resource_id
+               LEFT JOIN storage.files rfi ON r.resource_type = 'file' AND rfi.id = r.resource_id
+               LEFT JOIN inplace.nc_share_targets t
+                      ON t.recipient_id = r.user_id AND t.resource_type = r.resource_type
+                     AND t.resource_id = r.resource_id
+              WHERE r.user_id <> pl.owner
+                AND NOT (t.recipient_id IS NOT NULL AND t.target IS NULL)
+              ORDER BY r.qid, r.user_id, r.resource_type = 'file' DESC,
+                       nlevel(rfo.lpath) DESC NULLS LAST
+         ), owners AS (
+             INSERT INTO inplace.nc_activity
+                 (affected_user, actor, kind, object_kind, object_id, path, old_path,
+                  dest_folder, dest_path, subject_type, subject_id, at)
+             SELECT owner, actor, kind, object_kind, object_id, p,
+                    CASE kind
+                      WHEN 'renamed' THEN concat_ws('/', nullif(dir, ''), old_name)
+                      WHEN 'moved' THEN concat_ws('/', nullif(old_dir, ''), name)
+                    END,
+                    dest_folder,
+                    CASE WHEN kind = 'moved' THEN dir END,
+                    subject_type, subject_id, at
+               FROM placed
+              ORDER BY id
+             RETURNING 1
+         ), recipients AS (
              INSERT INTO inplace.nc_activity
                  (affected_user, actor, kind, object_kind, object_id, path, old_path,
                   dest_folder, dest_path, at)
-             SELECT d.default_for_user, q.actor, q.kind, q.object_kind, q.object_id,
-                    concat_ws('/', nullif(q.dir, ''), q.name),
-                    CASE q.kind
-                      WHEN 'renamed' THEN concat_ws('/', nullif(q.dir, ''), q.old_name)
-                      WHEN 'moved' THEN concat_ws('/', nullif(q.old_dir, ''), q.name)
+             SELECT m.user_id, pl.actor, pl.kind, pl.object_kind, pl.object_id,
+                    inplace.nc_mounted(pl.p, m.rp, m.name),
+                    CASE pl.kind
+                      WHEN 'renamed' THEN inplace.nc_mounted(
+                          concat_ws('/', nullif(pl.dir, ''), pl.old_name), m.rp, m.name)
+                      WHEN 'moved' THEN inplace.nc_mounted(
+                          concat_ws('/', nullif(pl.old_dir, ''), pl.name), m.rp, m.name)
                     END,
-                    q.dest_folder,
-                    CASE WHEN q.kind = 'moved' THEN q.dir END,
-                    q.at
-               FROM q JOIN storage.drives d ON d.id = q.drive_id
-              WHERE d.default_for_user IS NOT NULL AND q.dir IS NOT NULL AND q.name IS NOT NULL
-              ORDER BY q.id
+                    pl.dest_folder,
+                    CASE WHEN pl.kind = 'moved' THEN inplace.nc_mounted(pl.dir, m.rp, m.name) END,
+                    pl.at
+               FROM mount m JOIN placed pl ON pl.id = m.qid
+              WHERE inplace.nc_mounted(pl.p, m.rp, m.name) IS NOT NULL
+              ORDER BY pl.id
+             RETURNING 1
+         ), shared_with AS (
+             -- A share also lands in the stream of the user it was made for
+             -- (not of a group's members: measured).
+             INSERT INTO inplace.nc_activity
+                 (affected_user, actor, kind, object_kind, object_id, path,
+                  subject_type, subject_id, at)
+             SELECT pl.subject_id, pl.actor, pl.kind, pl.object_kind, pl.object_id,
+                    coalesce(ltrim(t.target, '/'), pl.name), pl.subject_type, pl.subject_id, pl.at
+               FROM placed pl
+               JOIN auth.users u ON u.id = pl.subject_id
+               LEFT JOIN inplace.nc_share_targets t
+                      ON t.recipient_id = pl.subject_id AND t.resource_type = pl.object_kind
+                     AND t.resource_id = pl.object_id
+              WHERE pl.kind IN ('shared', 'unshared') AND pl.subject_type = 'user'
+              ORDER BY pl.id
              RETURNING 1
          )
          SELECT count(*) FROM q",
@@ -150,6 +247,7 @@ enum Filter {
     SelfOnly,
     ByOthers,
     Files,
+    FilesSharing,
     Nothing,
 }
 
@@ -191,6 +289,7 @@ fn filter_of(name: &str) -> Option<Filter> {
         "self" => Filter::SelfOnly,
         "by" => Filter::ByOthers,
         "files" => Filter::Files,
+        "files_sharing" => Filter::FilesSharing,
         _ if FILTER_LIST.iter().any(|(id, ..)| *id == name) => Filter::Nothing,
         _ => return None,
     })
@@ -241,6 +340,9 @@ struct Row {
     old_path: Option<String>,
     dest_folder: Option<Uuid>,
     dest_path: Option<String>,
+    subject_type: Option<String>,
+    subject_id: Option<Uuid>,
+    subject_name: Option<String>,
     at: chrono::DateTime<chrono::Utc>,
 }
 
@@ -356,7 +458,9 @@ async fn object_filter(state: &AppState, q: &StreamQuery) -> Result<Option<Uuid>
 
 /// Whose stream, which filter, which object.
 const SCOPE: &str = "a.affected_user = $1
-     AND ($2 = 'all' OR $2 = 'files'
+     AND ($2 = 'all'
+          OR ($2 = 'files' AND a.kind NOT IN ('shared', 'unshared'))
+          OR ($2 = 'files_sharing' AND a.kind IN ('shared', 'unshared'))
           OR ($2 = 'self' AND a.actor = $1)
           OR ($2 = 'by' AND a.actor IS DISTINCT FROM $1))
      AND ($3::uuid IS NULL OR a.object_id = $3 OR a.dest_folder = $3)";
@@ -367,6 +471,7 @@ fn filter_key(f: Filter) -> &'static str {
         Filter::SelfOnly => "self",
         Filter::ByOthers => "by",
         Filter::Files => "files",
+        Filter::FilesSharing => "files_sharing",
     }
 }
 
@@ -384,10 +489,16 @@ async fn fetch(
         format!("AND a.activity_id {cmp} $4")
     };
     let sql = format!(
-        "SELECT a.activity_id, a.actor, u.username AS actor_name, a.kind, a.object_kind,
-                a.object_id, a.path, a.old_path, a.dest_folder, a.dest_path, a.at
+        "SELECT a.activity_id, a.actor, coalesce(nu.nc_uid, u.username) AS actor_name, a.kind, a.object_kind,
+                a.object_id, a.path, a.old_path, a.dest_folder, a.dest_path,
+                a.subject_type, a.subject_id,
+                coalesce(ns.nc_uid, su.username, sg.name::text) AS subject_name, a.at
            FROM inplace.nc_activity a
            LEFT JOIN auth.users u ON u.id = a.actor
+           LEFT JOIN inplace.nc_uids nu ON nu.user_id = a.actor
+           LEFT JOIN inplace.nc_uids ns ON a.subject_type = 'user' AND ns.user_id = a.subject_id
+           LEFT JOIN auth.users su ON a.subject_type = 'user' AND su.id = a.subject_id
+           LEFT JOIN auth.subject_groups sg ON a.subject_type = 'group' AND sg.id = a.subject_id
           WHERE {SCOPE} {since}
           ORDER BY a.activity_id {order}
           LIMIT $5"
@@ -445,6 +556,9 @@ fn parent_dir(path: &str) -> &str {
 
 /// One entry, as Nextcloud renders it for the user reading the stream.
 fn render(base: &str, me: &str, my_id: Uuid, r: &Row, ids: &HashMap<Uuid, i64>) -> Value {
+    if matches!(r.kind.as_str(), "shared" | "unshared") {
+        return render_share(base, me, my_id, r, ids);
+    }
     let mine = r.actor == Some(my_id);
     let object = ids.get(&r.object_id).copied();
     let file = file_param(base, object, &r.path);
@@ -480,11 +594,7 @@ fn render(base: &str, me: &str, my_id: Uuid, r: &Row, ids: &HashMap<Uuid, i64>) 
         "You".to_owned()
     } else {
         let uid = r.actor_name.clone().unwrap_or_default();
-        let shown = super::nc_profile::display_name_for(&uid).to_string();
-        params.insert(
-            "user".into(),
-            json!({ "type": "user", "id": uid, "name": shown }),
-        );
+        params.insert("user".into(), user_param(&uid));
         "{user}".to_owned()
     };
     let rich = format!("{who} {verb} {tail}");
@@ -519,6 +629,77 @@ fn render(base: &str, me: &str, my_id: Uuid, r: &Row, ids: &HashMap<Uuid, i64>) 
     })
 }
 
+fn user_param(uid: &str) -> Value {
+    let shown = super::nc_profile::display_name_for(uid).to_string();
+    json!({ "type": "user", "id": uid, "name": shown })
+}
+
+/// A share made or taken back, for the sharer or for the user it was for.
+fn render_share(base: &str, me: &str, my_id: Uuid, r: &Row, ids: &HashMap<Uuid, i64>) -> Value {
+    let object = ids.get(&r.object_id).copied();
+    let mut params = serde_json::Map::new();
+    params.insert("file".into(), file_param(base, object, &r.path));
+    let subject = r.subject_name.clone().unwrap_or_default();
+    let shared = r.kind == "shared";
+    let for_me = r.subject_type.as_deref() == Some("user") && r.subject_id == Some(my_id);
+    let actor = r.actor_name.clone().unwrap_or_default();
+    let rich = if for_me {
+        params.insert("actor".into(), user_param(&actor));
+        if shared {
+            "{actor} shared {file} with you"
+        } else {
+            "{actor} removed you from the share named {file}"
+        }
+    } else {
+        match (r.subject_type.as_deref(), shared) {
+            (Some("user"), true) => {
+                params.insert("user".into(), user_param(&subject));
+                "You shared {file} with {user}"
+            }
+            (Some("user"), false) => {
+                params.insert("user".into(), user_param(&subject));
+                "You removed {user} from {file}"
+            }
+            (Some("group"), s) => {
+                params.insert(
+                    "group".into(),
+                    json!({ "type": "user-group", "id": subject, "name": subject }),
+                );
+                if s {
+                    "You shared {file} with group {group}"
+                } else {
+                    "You removed group {group} from {file}"
+                }
+            }
+            (_, true) => "You shared {file} as public link",
+            (_, false) => "You removed public link for {file}",
+        }
+    };
+    let dir = if r.object_kind == "folder" {
+        r.path.as_str()
+    } else {
+        parent_dir(&r.path)
+    };
+    let object_id = object.unwrap_or_default();
+    json!({
+        "activity_id": r.activity_id,
+        "app": "files_sharing",
+        "type": "shared",
+        "user": if for_me { actor } else { me.to_owned() },
+        "subject": plain_subject(rich, &params),
+        "subject_rich": [rich, Value::Object(params)],
+        "message": "",
+        "message_rich": ["", []],
+        "object_type": "files",
+        "object_id": object_id,
+        "object_name": format!("/{}", r.path),
+        "objects": { object_id.to_string(): format!("/{}", r.path) },
+        "link": format!("{base}/apps/files/?dir=/{dir}"),
+        "icon": format!("{base}/core/img/actions/share.svg"),
+        "datetime": r.at.to_rfc3339_opts(chrono::SecondsFormat::Secs, false),
+    })
+}
+
 /// The rich subject with each parameter written out: a user as
 /// `@display name`, a file by its path.
 fn plain_subject(rich: &str, params: &serde_json::Map<String, Value>) -> String {
@@ -526,6 +707,11 @@ fn plain_subject(rich: &str, params: &serde_json::Map<String, Value>) -> String 
     for (key, p) in params {
         let text = match p.get("type").and_then(Value::as_str) {
             Some("user") => format!("@{}", p.get("name").and_then(Value::as_str).unwrap_or("")),
+            Some("user-group") => p
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_owned(),
             _ => p
                 .get("path")
                 .and_then(Value::as_str)
@@ -553,6 +739,9 @@ mod tests {
             old_path: Some("a.txt".into()),
             dest_folder: Some(Uuid::max()),
             dest_path: Some("docs".into()),
+            subject_type: None,
+            subject_id: None,
+            subject_name: None,
             at: chrono::DateTime::from_timestamp(1_800_000_000, 0).unwrap(),
         }
     }
@@ -588,6 +777,43 @@ mod tests {
         assert_eq!(v["datetime"], "2027-01-15T08:00:00+00:00");
     }
 
+    // Measured: the sharer reads "You shared {file} with {user}", the user
+    // it was for reads "{actor} shared {file} with you" with `user` set to
+    // the sharer, and a group share names the group without an "@".
+    #[test]
+    fn renders_shares_like_nextcloud() {
+        let (bob, alice) = (Uuid::from_u128(1), Uuid::from_u128(2));
+        let mut r = row("shared", Some(bob));
+        r.actor_name = Some("bob".into());
+        r.object_kind = "folder".into();
+        r.path = "shm".into();
+        r.subject_type = Some("user".into());
+        r.subject_id = Some(alice);
+        r.subject_name = Some("Alice".into());
+        let ids = HashMap::from([(Uuid::nil(), 98)]);
+
+        let v = render("https://x", "bob", bob, &r, &ids);
+        assert_eq!(v["app"], "files_sharing");
+        assert_eq!(v["type"], "shared");
+        assert_eq!(v["subject_rich"][0], "You shared {file} with {user}");
+        assert_eq!(v["subject"], "You shared shm with @Alice");
+        assert_eq!(v["link"], "https://x/apps/files/?dir=/shm");
+
+        let v = render("https://x", "Alice", alice, &r, &ids);
+        assert_eq!(v["subject_rich"][0], "{actor} shared {file} with you");
+        assert_eq!(v["subject"], "@bob shared shm with you");
+        assert_eq!(v["user"], "bob");
+
+        r.kind = "unshared".into();
+        r.subject_type = Some("group".into());
+        r.subject_name = Some("compatg".into());
+        let v = render("https://x", "bob", bob, &r, &ids);
+        assert_eq!(v["subject"], "You removed group compatg from shm");
+        r.subject_type = Some("token".into());
+        let v = render("https://x", "bob", bob, &r, &ids);
+        assert_eq!(v["subject"], "You removed public link for shm");
+    }
+
     // `since` counts down in the default order and up with sort=asc; a
     // limit outside Nextcloud's range is clamped, not refused.
     #[test]
@@ -621,7 +847,8 @@ mod tests {
     #[test]
     fn filters_known_and_unknown() {
         assert_eq!(filter_of("files"), Some(Filter::Files));
-        assert_eq!(filter_of("files_sharing"), Some(Filter::Nothing));
+        assert_eq!(filter_of("files_sharing"), Some(Filter::FilesSharing));
+        assert_eq!(filter_of("calendar"), Some(Filter::Nothing));
         assert_eq!(filter_of("bogus"), None);
     }
 }

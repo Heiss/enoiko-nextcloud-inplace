@@ -171,3 +171,55 @@ def test_object_filter_and_filters(target):
     ids = [f["id"] for f in r.json()["ocs"]["data"]]
     assert ids[:4] == ["all", "focused", "self", "by"] and "files" in ids
     s.request("DELETE", f"{files}/{name}")
+
+
+def test_shared_folder_reaches_both_sides(target):
+    """A share and the changes inside it reach the sharer and the recipient.
+
+    Regression it would catch: activity reached the owner only, so a
+    recipient never saw that a file appeared in a folder shared with them,
+    and the owner never saw who added it. Each side sees its own path.
+    """
+    from test_share_mounts import _share
+
+    base = target["base_url"]
+    bob, alice = _session(target, "bob"), _session(target, "Alice")
+    alice_uid = target["users"]["Alice"]["login"]
+    d = f"actshare-{uuid.uuid4().hex[:8]}"
+    bob_since, alice_since = _newest(bob, base), _newest(alice, base)
+    assert bob.request("MKCOL", f"{base}/remote.php/dav/files/bob/{d}").status_code == 201
+    _share(target, "bob", "Alice", d)
+
+    _wait_for(bob, base, bob_since, 2)
+    r = _stream(bob, base, since=bob_since, sort="asc", limit=50)
+    got = r.json()["ocs"]["data"][::-1]
+    found = [e for e in got if e["type"] == "shared"]
+    assert len(found) == 1, [e["subject"] for e in got]
+    shared = found[0]
+    assert shared["app"] == "files_sharing"
+    assert shared["subject_rich"][0] == "You shared {file} with {user}"
+    assert shared["subject_rich"][1]["user"]["id"] == alice_uid
+    assert re.fullmatch(rf"You shared {d} with @.+", shared["subject"])
+    assert shared["icon"].endswith("/core/img/actions/share.svg")
+    assert shared["link"].endswith(f"/apps/files/?dir=/{d}")
+
+    (incoming,) = _wait_for(alice, base, alice_since, 1)
+    assert incoming["subject_rich"][0] == "{actor} shared {file} with you"
+    assert incoming["subject"] == f"@bob shared {d} with you"
+    assert incoming["user"] == "bob"
+    assert incoming["subject_rich"][1]["file"]["path"] == d
+
+    # Alice adds a file through her mount; both streams name it.
+    alice_since = incoming["activity_id"]
+    bob_since = shared["activity_id"]
+    url = f"{base}/remote.php/dav/files/{alice_uid}/{d}/from-alice.txt"
+    assert alice.put(url, data=b"x").status_code == 201
+    (mine,) = _wait_for(alice, base, alice_since, 1)
+    assert mine["subject"] == f"You created {d}/from-alice.txt"
+    (theirs,) = _wait_for(bob, base, bob_since, 1)
+    assert theirs["subject_rich"][0] == "{user} created {file}"
+    assert theirs["user"] == alice_uid
+    assert theirs["subject_rich"][1]["file"]["path"] == f"{d}/from-alice.txt"
+    bob.request("DELETE", f"{base}/remote.php/dav/files/bob/{d}")
+    # The share also notified Alice; later tests compare her notifications.
+    alice.delete(f"{base}/ocs/v2.php/apps/notifications/api/v2/notifications", headers=OCS)
