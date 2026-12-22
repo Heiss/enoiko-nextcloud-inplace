@@ -49,7 +49,28 @@ const MAX_LIMIT: i64 = 500;
 const BATCH: i64 = 500;
 
 /// Nextcloud's default `activity_expire_days`.
-const KEEP_DAYS: i32 = 365;
+pub const KEEP_DAYS: i32 = 365;
+
+/// `inplace.nc_activity.kind`. The triggers of layer schema step 14 write the
+/// first eight; the others so far only come with an import from Nextcloud.
+pub mod kind {
+    pub const CREATED: &str = "created";
+    pub const CHANGED: &str = "changed";
+    pub const RENAMED: &str = "renamed";
+    pub const MOVED: &str = "moved";
+    pub const DELETED: &str = "deleted";
+    pub const RESTORED: &str = "restored";
+    pub const SHARED: &str = "shared";
+    pub const UNSHARED: &str = "unshared";
+    /// A recipient removed the share from their own files.
+    pub const LEFT: &str = "left";
+    /// Uploaded by a visitor of a public link.
+    pub const PUBLIC_CREATED: &str = "public_created";
+    /// Downloaded over a public link.
+    pub const DOWNLOADED: &str = "downloaded";
+    pub const FAVORITED: &str = "favorited";
+    pub const UNFAVORITED: &str = "unfavorited";
+}
 
 pub fn routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
     Router::new()
@@ -165,10 +186,11 @@ pub async fn drain(pool: &PgPool) -> Result<u64, sqlx::Error> {
              SELECT owner, actor, kind, object_kind, object_id, p,
                     CASE kind
                       WHEN 'renamed' THEN concat_ws('/', nullif(dir, ''), old_name)
-                      WHEN 'moved' THEN concat_ws('/', nullif(old_dir, ''), name)
+                      WHEN 'moved' THEN concat_ws('/', nullif(old_dir, ''), old_name)
                     END,
-                    dest_folder,
-                    CASE WHEN kind = 'moved' THEN dir END,
+                    -- Renamed on the way: Nextcloud names the item itself.
+                    CASE WHEN old_name = name THEN dest_folder END,
+                    CASE WHEN kind = 'moved' AND old_name = name THEN dir END,
                     subject_type, subject_id, at
                FROM placed
               ORDER BY id
@@ -183,10 +205,10 @@ pub async fn drain(pool: &PgPool) -> Result<u64, sqlx::Error> {
                       WHEN 'renamed' THEN inplace.nc_mounted(
                           concat_ws('/', nullif(pl.dir, ''), pl.old_name), m.rp, m.name)
                       WHEN 'moved' THEN inplace.nc_mounted(
-                          concat_ws('/', nullif(pl.old_dir, ''), pl.name), m.rp, m.name)
+                          concat_ws('/', nullif(pl.old_dir, ''), pl.old_name), m.rp, m.name)
                     END,
-                    pl.dest_folder,
-                    CASE WHEN pl.kind = 'moved' THEN inplace.nc_mounted(pl.dir, m.rp, m.name) END,
+                    CASE WHEN pl.old_name = pl.name THEN pl.dest_folder END,
+                    CASE WHEN pl.kind = 'moved' AND pl.old_name = pl.name THEN inplace.nc_mounted(pl.dir, m.rp, m.name) END,
                     pl.at
                FROM mount m JOIN placed pl ON pl.id = m.qid
               WHERE inplace.nc_mounted(pl.p, m.rp, m.name) IS NOT NULL
@@ -403,6 +425,22 @@ async fn page(
     let base = state.core.config.base_url();
     let me = super::nc_uid::resolve(Some(pool), user.id, &user.username).await;
     let ids = nc_ids(&state, &rows).await;
+    // The renderer reads display names from the cache, which otherwise only
+    // knows the accounts that signed in lately.
+    let people: HashMap<Uuid, &str> = rows
+        .iter()
+        .flat_map(|r| {
+            let with = r.subject_type.as_deref() == Some("user");
+            [
+                r.actor.zip(r.actor_name.as_deref()),
+                r.subject_id.filter(|_| with).zip(r.subject_name.as_deref()),
+            ]
+        })
+        .flatten()
+        .collect();
+    for (id, uid) in people {
+        super::nc_profile::warm(Some(pool), id, uid).await;
+    }
     let data: Vec<Value> = rows
         .iter()
         .map(|r| render(&base, &me, user.id, r, &ids))
@@ -459,8 +497,10 @@ async fn object_filter(state: &AppState, q: &StreamQuery) -> Result<Option<Uuid>
 /// Whose stream, which filter, which object.
 const SCOPE: &str = "a.affected_user = $1
      AND ($2 = 'all'
-          OR ($2 = 'files' AND a.kind NOT IN ('shared', 'unshared'))
-          OR ($2 = 'files_sharing' AND a.kind IN ('shared', 'unshared'))
+          OR ($2 = 'files' AND a.kind IN
+              ('created', 'changed', 'renamed', 'moved', 'deleted', 'restored'))
+          OR ($2 = 'files_sharing' AND a.kind IN ('shared', 'unshared', 'left')
+              AND a.subject_type IS DISTINCT FROM 'mail')
           OR ($2 = 'self' AND a.actor = $1)
           OR ($2 = 'by' AND a.actor IS DISTINCT FROM $1))
      AND ($3::uuid IS NULL OR a.object_id = $3 OR a.dest_folder = $3)";
@@ -489,10 +529,10 @@ async fn fetch(
         format!("AND a.activity_id {cmp} $4")
     };
     let sql = format!(
-        "SELECT a.activity_id, a.actor, coalesce(nu.nc_uid, u.username) AS actor_name, a.kind, a.object_kind,
+        "SELECT a.activity_id, a.actor, coalesce(nu.nc_uid, u.username, a.actor_name) AS actor_name, a.kind, a.object_kind,
                 a.object_id, a.path, a.old_path, a.dest_folder, a.dest_path,
                 a.subject_type, a.subject_id,
-                coalesce(ns.nc_uid, su.username, sg.name::text) AS subject_name, a.at
+                coalesce(ns.nc_uid, su.username, sg.name::text, a.subject_name) AS subject_name, a.at
            FROM inplace.nc_activity a
            LEFT JOIN auth.users u ON u.id = a.actor
            LEFT JOIN inplace.nc_uids nu ON nu.user_id = a.actor
@@ -554,9 +594,15 @@ fn parent_dir(path: &str) -> &str {
     path.rsplit_once('/').map(|(d, _)| d).unwrap_or("")
 }
 
+/// Where an entry leads: the files page at `dir`, encoded like Nextcloud's.
+fn folder_link(base: &str, dir: &str) -> String {
+    let dir: Vec<_> = dir.split('/').map(urlencoding::encode).collect();
+    format!("{base}/apps/files/?dir=/{}", dir.join("/"))
+}
+
 /// One entry, as Nextcloud renders it for the user reading the stream.
 fn render(base: &str, me: &str, my_id: Uuid, r: &Row, ids: &HashMap<Uuid, i64>) -> Value {
-    if matches!(r.kind.as_str(), "shared" | "unshared") {
+    if matches!(r.kind.as_str(), kind::SHARED | kind::UNSHARED | kind::LEFT) {
         return render_share(base, me, my_id, r, ids);
     }
     let mine = r.actor == Some(my_id);
@@ -568,6 +614,10 @@ fn render(base: &str, me: &str, my_id: Uuid, r: &Row, ids: &HashMap<Uuid, i64>) 
         "restored" => ("file_restored", "core/img/actions/history.svg", "restored"),
         "renamed" => ("file_changed", "apps/files/img/change.svg", "renamed"),
         "moved" => ("file_changed", "apps/files/img/change.svg", "moved"),
+        kind::PUBLIC_CREATED => ("public_links_upload", "apps/files/img/add-color.svg", ""),
+        kind::DOWNLOADED => ("public_links", "core/img/actions/download.svg", ""),
+        kind::FAVORITED => ("favorite", "core/img/actions/starred.svg", ""),
+        kind::UNFAVORITED => ("unfavorite", "core/img/actions/star.svg", ""),
         _ => ("file_changed", "apps/files/img/change.svg", "changed"),
     };
     let mut params = serde_json::Map::new();
@@ -575,8 +625,9 @@ fn render(base: &str, me: &str, my_id: Uuid, r: &Row, ids: &HashMap<Uuid, i64>) 
         "renamed" | "moved" => {
             let old = r.old_path.as_deref().unwrap_or(&r.path);
             params.insert("oldfile".into(), file_param(base, object, old));
-            let new = if r.kind == "moved" {
-                let dest = r.dest_path.as_deref().unwrap_or_default();
+            // Without a folder it was renamed on the way: measured, Nextcloud
+            // then names the item itself.
+            let new = if let (kind::MOVED, Some(dest)) = (r.kind.as_str(), &r.dest_path) {
                 let dest_id = r.dest_folder.and_then(|d| ids.get(&d).copied());
                 file_param(base, dest_id, dest)
             } else {
@@ -592,27 +643,38 @@ fn render(base: &str, me: &str, my_id: Uuid, r: &Row, ids: &HashMap<Uuid, i64>) 
     };
     let who = if mine {
         "You".to_owned()
+    } else if verb.is_empty() {
+        String::new()
     } else {
         let uid = r.actor_name.clone().unwrap_or_default();
         params.insert("user".into(), user_param(&uid));
         "{user}".to_owned()
     };
-    let rich = format!("{who} {verb} {tail}");
+    let rich = match r.kind.as_str() {
+        kind::PUBLIC_CREATED => "{file} was created in a public folder".to_owned(),
+        kind::DOWNLOADED => "{file} downloaded via public link".to_owned(),
+        kind::FAVORITED => "You added {file} to your favorites".to_owned(),
+        kind::UNFAVORITED => "You removed {file} from your favorites".to_owned(),
+        _ => format!("{who} {verb} {tail}"),
+    };
     let plain = plain_subject(&rich, &params);
     let actor_uid = if mine {
         me.to_owned()
     } else {
         r.actor_name.clone().unwrap_or_default()
     };
-    let dir = if r.kind == "moved" {
-        r.dest_path.clone().unwrap_or_default()
-    } else {
-        parent_dir(&r.path).to_owned()
+    let dir = match (r.kind.as_str(), &r.dest_path) {
+        (kind::MOVED, Some(dest)) => dest,
+        _ => parent_dir(&r.path),
+    };
+    let link = match r.kind.as_str() {
+        kind::DOWNLOADED | kind::FAVORITED | kind::UNFAVORITED => String::new(),
+        _ => folder_link(base, dir),
     };
     let object_id = object.unwrap_or_default();
     json!({
         "activity_id": r.activity_id,
-        "app": "files",
+        "app": if r.kind == kind::DOWNLOADED { "files_sharing" } else { "files" },
         "type": ty,
         "user": actor_uid,
         "subject": plain,
@@ -623,7 +685,7 @@ fn render(base: &str, me: &str, my_id: Uuid, r: &Row, ids: &HashMap<Uuid, i64>) 
         "object_id": object_id,
         "object_name": format!("/{}", r.path),
         "objects": { object_id.to_string(): format!("/{}", r.path) },
-        "link": format!("{base}/apps/files/?dir=/{dir}"),
+        "link": link,
         "icon": format!("{base}/{icon}"),
         "datetime": r.at.to_rfc3339_opts(chrono::SecondsFormat::Secs, false),
     })
@@ -643,22 +705,27 @@ fn render_share(base: &str, me: &str, my_id: Uuid, r: &Row, ids: &HashMap<Uuid, 
     let shared = r.kind == "shared";
     let for_me = r.subject_type.as_deref() == Some("user") && r.subject_id == Some(my_id);
     let actor = r.actor_name.clone().unwrap_or_default();
-    let rich = if for_me {
-        params.insert("actor".into(), user_param(&actor));
+    let mine = !for_me && r.actor == Some(my_id);
+    let mail = r.subject_type.as_deref() == Some("mail");
+    let rich = if r.kind == kind::LEFT {
+        "You removed yourself from {file}".to_owned()
+    } else if for_me {
         if shared {
-            "{actor} shared {file} with you"
+            "{actor} shared {file} with you".to_owned()
         } else {
-            "{actor} removed you from the share named {file}"
+            "{actor} removed you from the share named {file}".to_owned()
         }
     } else {
-        match (r.subject_type.as_deref(), shared) {
-            (Some("user"), true) => {
+        // Someone passing a share on also shows in its owner's stream.
+        let who = if mine { "You" } else { "{actor}" };
+        let what = match (r.subject_type.as_deref(), shared) {
+            (Some("user"), s) => {
                 params.insert("user".into(), user_param(&subject));
-                "You shared {file} with {user}"
-            }
-            (Some("user"), false) => {
-                params.insert("user".into(), user_param(&subject));
-                "You removed {user} from {file}"
+                if s {
+                    "shared {file} with {user}"
+                } else {
+                    "removed {user} from {file}"
+                }
             }
             (Some("group"), s) => {
                 params.insert(
@@ -666,15 +733,30 @@ fn render_share(base: &str, me: &str, my_id: Uuid, r: &Row, ids: &HashMap<Uuid, 
                     json!({ "type": "user-group", "id": subject, "name": subject }),
                 );
                 if s {
-                    "You shared {file} with group {group}"
+                    "shared {file} with group {group}"
                 } else {
-                    "You removed group {group} from {file}"
+                    "removed group {group} from {file}"
                 }
             }
-            (_, true) => "You shared {file} as public link",
-            (_, false) => "You removed public link for {file}",
-        }
+            (Some("mail"), s) => {
+                params.insert(
+                    "email".into(),
+                    json!({ "type": "email", "id": subject, "name": subject }),
+                );
+                if s {
+                    "shared {file} with {email} by mail"
+                } else {
+                    "unshared {file} from {email} by mail"
+                }
+            }
+            (_, true) => "shared {file} as public link",
+            (_, false) => "removed public link for {file}",
+        };
+        format!("{who} {what}")
     };
+    if !mine {
+        params.insert("actor".into(), user_param(&actor));
+    }
     let dir = if r.object_kind == "folder" {
         r.path.as_str()
     } else {
@@ -683,10 +765,10 @@ fn render_share(base: &str, me: &str, my_id: Uuid, r: &Row, ids: &HashMap<Uuid, 
     let object_id = object.unwrap_or_default();
     json!({
         "activity_id": r.activity_id,
-        "app": "files_sharing",
+        "app": if mail { "sharebymail" } else { "files_sharing" },
         "type": "shared",
-        "user": if for_me { actor } else { me.to_owned() },
-        "subject": plain_subject(rich, &params),
+        "user": if mine { me.to_owned() } else { actor },
+        "subject": plain_subject(&rich, &params),
         "subject_rich": [rich, Value::Object(params)],
         "message": "",
         "message_rich": ["", []],
@@ -694,7 +776,7 @@ fn render_share(base: &str, me: &str, my_id: Uuid, r: &Row, ids: &HashMap<Uuid, 
         "object_id": object_id,
         "object_name": format!("/{}", r.path),
         "objects": { object_id.to_string(): format!("/{}", r.path) },
-        "link": format!("{base}/apps/files/?dir=/{dir}"),
+        "link": if mail { String::new() } else { folder_link(base, dir) },
         "icon": format!("{base}/core/img/actions/share.svg"),
         "datetime": r.at.to_rfc3339_opts(chrono::SecondsFormat::Secs, false),
     })
@@ -707,7 +789,7 @@ fn plain_subject(rich: &str, params: &serde_json::Map<String, Value>) -> String 
     for (key, p) in params {
         let text = match p.get("type").and_then(Value::as_str) {
             Some("user") => format!("@{}", p.get("name").and_then(Value::as_str).unwrap_or("")),
-            Some("user-group") => p
+            Some("user-group" | "email") => p
                 .get("name")
                 .and_then(Value::as_str)
                 .unwrap_or("")
@@ -812,6 +894,56 @@ mod tests {
         r.subject_type = Some("token".into());
         let v = render("https://x", "bob", bob, &r, &ids);
         assert_eq!(v["subject"], "You removed public link for shm");
+    }
+
+    // Measured: a move that also renames names the item, not the folder; and
+    // the owner reads who passed their share on, or to which address.
+    #[test]
+    fn renders_carried_entries_like_nextcloud() {
+        let (alice, bob) = (Uuid::from_u128(1), Uuid::from_u128(2));
+        let ids = HashMap::from([(Uuid::nil(), 98)]);
+        let show = |r: &Row| render("https://x", "Alice", alice, r, &ids);
+
+        let mut r = row("moved", Some(alice));
+        (r.dest_folder, r.dest_path) = (None, None);
+        let v = show(&r);
+        assert_eq!(v["subject"], "You moved a.txt to docs/b.txt");
+        assert_eq!(v["subject_rich"][1]["newfile"]["id"], "98");
+        assert_eq!(v["link"], "https://x/apps/files/?dir=/docs");
+        assert_eq!(
+            folder_link("https://x", "a b/c (2)"),
+            "https://x/apps/files/?dir=/a%20b/c%20%282%29"
+        );
+
+        let v = show(&row(kind::FAVORITED, Some(alice)));
+        assert_eq!(v["subject"], "You added docs/b.txt to your favorites");
+        assert_eq!((&v["type"], &v["link"]), (&json!("favorite"), &json!("")));
+
+        let mut r = row(kind::PUBLIC_CREATED, None);
+        r.actor_name = None;
+        let v = show(&r);
+        assert_eq!(v["subject"], "docs/b.txt was created in a public folder");
+        assert_eq!(v["user"], "");
+        assert!(v["subject_rich"][1].get("user").is_none());
+
+        let mut r = row(kind::SHARED, Some(bob));
+        r.actor_name = Some("bob".into());
+        r.subject_type = Some("mail".into());
+        r.subject_name = Some("x@example.org".into());
+        let v = show(&r);
+        assert_eq!(
+            v["subject"],
+            "@bob shared docs/b.txt with x@example.org by mail"
+        );
+        assert_eq!(
+            (&v["app"], &v["user"]),
+            (&json!("sharebymail"), &json!("bob"))
+        );
+        r.subject_type = Some("token".into());
+        assert_eq!(show(&r)["subject"], "@bob shared docs/b.txt as public link");
+
+        let v = show(&row(kind::LEFT, Some(alice)));
+        assert_eq!(v["subject"], "You removed yourself from docs/b.txt");
     }
 
     // `since` counts down in the default order and up with sort=asc; a

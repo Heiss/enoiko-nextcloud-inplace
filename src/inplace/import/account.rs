@@ -1,6 +1,6 @@
 //! One account: identity, credentials, and the order everything runs in.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use chrono::{DateTime, Utc};
 use sqlx::PgPool;
@@ -10,13 +10,14 @@ use uuid::Uuid;
 use super::report::Report;
 use super::source::{Arg, Source};
 use super::target::Target;
-use super::{files, oauth, pim, two_factor};
+use super::{activity, files, oauth, pim, two_factor};
 use crate::application::ports::auth_ports::AppPasswordStoragePort;
-use crate::application::ports::scope_ports::{CredentialKind, Scope, ScopeSet};
+use crate::application::ports::scope_ports::{Scope, ScopeSet};
 use crate::domain::entities::app_password::{AppPassword, AppPasswordOrigin};
 use crate::domain::entities::user::{FederationKind, User, UserRole};
 use crate::domain::repositories::drive_repository::DriveRepository;
 use crate::infrastructure::repositories::pg::transaction_utils::retry_on_deadlock;
+use crate::inplace::shares::nextcloud_app_password_scopes;
 
 /// An account as Nextcloud describes it.
 pub struct NcAccount {
@@ -177,6 +178,7 @@ pub async fn import(
     two_factor::import(src, dst, &acc.uid, id, &mut rep).await?;
     files::import(src, dst, &acc.uid, id, &drive.drive, &mut rep).await?;
     pim::import(src, dst, &acc.uid, id, &mut rep).await?;
+    activities(src, dst, &acc.uid, id, &mut rep).await?;
     left_behind(src, &acc, &mut rep).await?;
 
     dst.usage
@@ -417,7 +419,7 @@ async fn app_passwords(
             ));
             continue;
         }
-        let scopes = CredentialKind::AppPassword.default_scopes();
+        let scopes = nextcloud_app_password_scopes();
         let scopes = token_scopes(scopes, r.opt("scope").as_deref());
         let (hash, prefix) = crate::inplace::nc_tokens::row_for_digest(&if expired {
             // Holds the grant's place until the client refreshes; no token
@@ -490,6 +492,36 @@ fn token_scopes(default: ScopeSet, scope: Option<&str>) -> ScopeSet {
             .filter(|(s, _)| !matches!(s, Scope::Files | Scope::Sharing))
             .fold(ScopeSet::empty(), |set, (s, a)| set.with(s, a))
     }
+}
+
+async fn activities(
+    src: &Source,
+    dst: &Target,
+    uid: &str,
+    user: Uuid,
+    rep: &mut Report,
+) -> Result<(), String> {
+    let mut here: HashMap<String, Uuid> = sqlx::query_as::<_, (String, Uuid)>(
+        "SELECT nc_uid, user_id FROM inplace.nc_imports WHERE state = 'done'",
+    )
+    .fetch_all(dst.pool.as_ref())
+    .await
+    .map_err(|e| format!("Enoiko database: {e}"))?
+    .into_iter()
+    .collect();
+    here.insert(uid.to_owned(), user);
+    let out = activity::carry(src, dst, uid, &here, uids(src).await?).await?;
+    rep.activities = out.added;
+    rep.left_behind(
+        out.waiting.values().sum::<u64>() as i64,
+        "activities on files of other accounts: they come over with the shares",
+    );
+    rep.left_behind(
+        out.left,
+        "activities on calendars, contacts, tags, security and the like: Enoiko only has \
+         those on files and shares",
+    );
+    Ok(())
 }
 
 /// Everything of the account that has no home in Enoiko yet.
@@ -576,7 +608,7 @@ mod tests {
 
     #[test]
     fn a_token_without_file_access_does_not_gain_it() {
-        let all = CredentialKind::AppPassword.default_scopes();
+        let all = nextcloud_app_password_scopes();
         let wire = |s: Option<&str>| token_scopes(all, s).to_wire();
         assert_eq!(wire(None), all.to_wire());
         assert_eq!(wire(Some("null")), all.to_wire());

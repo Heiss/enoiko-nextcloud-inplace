@@ -20,6 +20,8 @@ pub struct Report {
     pub reminders: u64,
     /// Photo albums.
     pub albums: u64,
+    /// Entries of the activity stream.
+    pub activities: u64,
     pub app_passwords: u64,
     /// OAuth2 clients the account gave access.
     pub oauth_grants: u64,
@@ -55,7 +57,7 @@ impl Report {
 
     pub fn print(&self) {
         println!(
-            "  {} files in {} folders ({} MiB, {} already stored), {} old versions, {} in the trash, {} favourites, {} tags, {} reminders, {} albums",
+            "  {} files in {} folders ({} MiB, {} already stored), {} old versions, {} in the trash, {} favourites, {} tags, {} reminders, {} albums, {} activities",
             self.files,
             self.folders,
             self.bytes.div_ceil(1024 * 1024),
@@ -65,7 +67,8 @@ impl Report {
             self.favorites,
             self.tagged,
             self.reminders,
-            self.albums
+            self.albums,
+            self.activities
         );
         println!(
             "  {} calendars with {} objects, {} calendar subscriptions, {} address books with {} contacts, {} app passwords, {} OAuth2 clients{}",

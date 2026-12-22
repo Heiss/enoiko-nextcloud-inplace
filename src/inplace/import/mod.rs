@@ -8,6 +8,7 @@
 //! run it: `inplace/docs/playbooks/import-from-nextcloud.md`.
 
 mod account;
+mod activity;
 mod albums;
 mod files;
 mod icrypto;

@@ -13,6 +13,7 @@ use chrono::{DateTime, Utc};
 use uuid::Uuid;
 
 use super::account;
+use super::activity;
 use super::albums::{self, Collaborator, Photo};
 use super::reminders;
 use super::report::{SHOWN, list};
@@ -59,6 +60,7 @@ struct Shared {
     reminders: u64,
     photos: u64,
     albums: u64,
+    activities: u64,
     already: u64,
     /// Nextcloud accounts something still waits for, and how much.
     waiting: BTreeMap<String, u64>,
@@ -76,7 +78,7 @@ impl Shared {
         println!(
             "{} groups with {} members, {} shares, {} public links, {} shared calendars, \
              {} shared address books, {} file reminders, \
-             {} photos in albums, {} album shares ({} imported earlier)",
+             {} photos in albums, {} album shares, {} activities ({} imported earlier)",
             self.groups,
             self.members,
             self.shares,
@@ -86,6 +88,7 @@ impl Shared {
             self.reminders,
             self.photos,
             self.albums,
+            self.activities,
             self.already
         );
         let notes: Vec<String> = self
@@ -200,6 +203,7 @@ pub async fn import(src: &Source, dst: &Target) -> Result<u8, String> {
     run.dav().await?;
     run.reminders().await?;
     run.albums().await?;
+    run.activities().await?;
     run.unsupported().await?;
     run.out.print();
     Ok(u8::from(!run.out.problems.is_empty()))
@@ -781,6 +785,19 @@ impl Run<'_> {
             .await
             .map_err(db)?;
         self.record("reminder", key, user, None).await?;
+        Ok(())
+    }
+
+    /// The rest of the accounts' activity streams: on files of others.
+    async fn activities(&mut self) -> Result<(), String> {
+        for (uid, _) in self.people.sorted() {
+            let all = self.people.all.iter().cloned();
+            let out = activity::carry(self.src, self.dst, &uid, &self.people.here, all).await?;
+            self.out.activities += out.added;
+            for (owner, n) in out.waiting {
+                *self.out.waiting.entry(owner).or_default() += n;
+            }
+        }
         Ok(())
     }
 
