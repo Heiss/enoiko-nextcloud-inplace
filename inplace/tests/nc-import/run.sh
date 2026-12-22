@@ -45,6 +45,7 @@ cleanup() {
     bash "$COMMON/stop-db.sh" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
+rm -f "$WORK/server.log"
 
 bash "$COMMON/spawn-db.sh" >"$WORK/db.log" 2>&1 || { cat "$WORK/db.log" >&2; exit 1; }
 set -a
@@ -57,7 +58,7 @@ ENOIKO_NEXTCLOUD_DB_URL="$(cat "$WORK/source/db-url")"
 # shellcheck source=/dev/null
 source "$WORK/source/s3.env"
 set +a
-rm -rf "$WORK/storage" "$WORK/server.log"
+rm -rf "$WORK/storage"
 mkdir -p "$WORK/storage"
 
 # The scenario itself — what is imported when, when the server restarts, and

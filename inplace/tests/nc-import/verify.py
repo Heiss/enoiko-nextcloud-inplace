@@ -175,6 +175,16 @@ def compare(base: str, uid: str, want: dict):
         same(s, 304, f"{uid}: the old ETag still counts")
     same(c.versions(got), want["versions"], f"{uid}: old versions, their labels and content")
     same(c.trash(), want["trash"], f"{uid}: trash")
+    # A second tag of one name gets a number in Enoiko, where names are unique.
+    numbered = {p: sorted([t[0] + (" (2)" if t[0] == "Wichtig 📌" and t[2] == "false" else ""), *t[1:]]
+                          for t in tags) for p, tags in want.get("tags", {}).items()}
+    same(c.tags(got), numbered, f"{uid}: tags")
+    if numbered:
+        plan = want["tree"]["Documents/plan.md"]["fileid"]
+        same(sql("SELECT t.name, t.user_visible FROM inplace.nc_systemtag_objects a"
+                 " JOIN inplace.nc_systemtags t ON t.id = a.tag_id"
+                 " JOIN storage.nextcloud_object_ids o ON o.object_id = a.file_id"
+                 f" WHERE o.id = {plan} AND NOT t.user_visible"), "Hidden|f", f"{uid}: the hidden tag stays hidden")
 
     # ── calendars and contacts ───────────────────────────────────────────
     cals = f"/remote.php/dav/calendars/{q(uid)}"

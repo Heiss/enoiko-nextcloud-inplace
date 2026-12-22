@@ -273,6 +273,16 @@ class Seeder:
         tree = c.tree()
         c.label_version(tree[plan]["fileid"], min(c.versions({plan: tree[plan]})[plan]), "First draft")
         versions = c.versions(tree)
+        # Before the tree is read again: a tag changes the file's ETag.
+        c.request("POST", "/remote.php/dav/systemtags/", ok=(201,), body=json.dumps(
+            {"name": f"von {uid}", "userVisible": True, "userAssignable": True}).encode(),
+            headers={"Content-Type": "application/json"})
+        for path, tag in ((plan, "Wichtig 📌"), ("Photos", "Wichtig 📌"), (plan, f"von {uid}")):
+            c.tag(tree[path]["fileid"], tag)
+        # Only an admin assigns the other two, and only admins see "Hidden".
+        for where in ("name = 'Hidden'", "name = 'Wichtig 📌' AND editable = 0"):
+            self.sql("INSERT INTO oc_systemtag_object_mapping (objectid, objecttype, systemtagid)"
+                     f" SELECT '{tree[plan]['fileid']}', 'files', id FROM oc_systemtag WHERE {where}")
 
         return {
             "password": u["password"],
@@ -282,6 +292,7 @@ class Seeder:
             "tree": c.tree(),
             "sha256": {p: hashlib.sha256(r[-1][0]).hexdigest() for p, r in files_for(uid).items()},
             "versions": versions,
+            "tags": c.tags(tree),
             "favorites": c.favorites(),
             "trash": c.trash(),
             "calendars": c.collections(cals, "calendar"),
@@ -319,7 +330,7 @@ class Seeder:
                 "calendars": c.collections(cals, "calendar"),
                 "addressbooks": c.collections(books, "addressbook"),
                 "objects": c.objects(cals, c.collections(cals, "calendar")),
-                "cards": c.objects(books, c.collections(books, "addressbook")), "versions": {}}
+                "cards": c.objects(books, c.collections(books, "addressbook")), "versions": {}, "tags": {}}
 
     def sql(self, stmt: str):
         # Through Nextcloud's own connection, so it works on every database.
@@ -327,6 +338,14 @@ class Seeder:
                         "require '/var/www/html/lib/base.php';"
                         " \\OCP\\Server::get(\\OCP\\IDBConnection::class)->executeStatement($argv[1]);",
                         stmt], check=True)
+
+    def tags(self):
+        """The instance's tags; two of one name, which Nextcloud allows when
+        their kind differs (its own API refuses it by now)."""
+        self.occ("tag:add", "Wichtig 📌", "public")
+        self.occ("tag:add", "Hidden", "invisible")
+        self.sql("UPDATE oc_systemtag SET color = 'ff7a66' WHERE name = 'Wichtig 📌'")
+        self.sql("INSERT INTO oc_systemtag (name, visibility, editable) VALUES ('Wichtig 📌', 1, 0)")
 
     def shares(self):
         """Cross-account state, imported by the separate last step."""
@@ -397,6 +416,7 @@ def main():
     s = Seeder(a.base_url, a.container)
     for u in ACCOUNTS:  # one at a time: parallel user:add calls collide in Nextcloud
         s.create(u)
+    s.tags()
     with ThreadPoolExecutor(a.workers) as pool:
         active = [u for u in ACCOUNTS if u["uid"] != "eve space"]
         for u, got in zip(active, pool.map(s.fill, active)):

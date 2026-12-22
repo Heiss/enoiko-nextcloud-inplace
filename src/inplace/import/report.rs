@@ -15,6 +15,8 @@ pub struct Report {
     pub versions: u64,
     pub trashed: u64,
     pub favorites: u64,
+    /// Tags on files and folders.
+    pub tagged: u64,
     pub app_passwords: u64,
     pub calendars: u64,
     pub calendar_objects: u64,
@@ -44,14 +46,15 @@ impl Report {
 
     pub fn print(&self) {
         println!(
-            "  {} files in {} folders ({} MiB, {} already stored), {} old versions, {} in the trash, {} favourites",
+            "  {} files in {} folders ({} MiB, {} already stored), {} old versions, {} in the trash, {} favourites, {} tags",
             self.files,
             self.folders,
             self.bytes.div_ceil(1024 * 1024),
             self.reused,
             self.versions,
             self.trashed,
-            self.favorites
+            self.favorites,
+            self.tagged
         );
         println!(
             "  {} calendars with {} objects, {} address books with {} contacts, {} app passwords",

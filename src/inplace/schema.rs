@@ -332,6 +332,15 @@ const STEPS: &[(i32, &str)] = &[
             nc_etag  TEXT NOT NULL
          );",
     ),
+    (
+        103,
+        // Which tag each of Nextcloud's became (src/inplace/import/tags.rs).
+        // NULL: deleted in Enoiko, and it does not come back.
+        "CREATE TABLE inplace.nc_import_tags (
+            nc_id  BIGINT PRIMARY KEY,
+            tag_id BIGINT REFERENCES inplace.nc_systemtags (id) ON DELETE SET NULL
+         );",
+    ),
 ];
 
 /// Arbitrary, fixed: the advisory-lock key of the layer's migrator.

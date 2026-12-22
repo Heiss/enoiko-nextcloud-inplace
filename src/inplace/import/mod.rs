@@ -15,6 +15,7 @@ mod report;
 mod shares;
 mod source;
 mod store;
+mod tags;
 mod target;
 
 use std::path::PathBuf;

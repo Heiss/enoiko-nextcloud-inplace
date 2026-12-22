@@ -482,15 +482,6 @@ async fn left_behind(src: &Source, acc: &NcAccount, rep: &mut Report) -> Result<
             "subscribed web calendars not imported yet",
         ),
         (
-            "systemtag_object_mapping",
-            "SELECT COUNT(*) AS n FROM {systemtag_object_mapping} m \
-             JOIN {filecache} f ON text(f.fileid) = m.objectid \
-             JOIN {storages} s ON s.numeric_id = f.storage \
-             WHERE m.objecttype = 'files' AND s.id = ?",
-            &src.storage_key(&acc.uid),
-            "tag assignments on files not imported yet",
-        ),
-        (
             "files_reminders",
             "SELECT COUNT(*) AS n FROM {files_reminders} WHERE user_id = ?",
             acc.uid.as_str(),

@@ -17,6 +17,7 @@ use uuid::Uuid;
 use super::report::Report;
 use super::source::{Arg, Rec, Source};
 use super::store::Store;
+use super::tags::{self, Item};
 use super::target::Target;
 use crate::application::ports::storage_ports::FileWritePort;
 use crate::common::mime_detect::refine_content_type;
@@ -247,6 +248,18 @@ pub async fn import(
         .collect();
     nc_etags::record(&dst.pool, &etags).await.map_err(db)?;
     favorites(src, dst, uid, user, &placed, rep).await?;
+    let items = placed
+        .iter()
+        .map(|p| {
+            let item = if p.is_dir {
+                Item::Folder(p.id)
+            } else {
+                Item::File(p.id)
+            };
+            (p.fileid, item)
+        })
+        .collect();
+    tags::import(src, dst, uid, &items, rep).await?;
 
     rep.bytes = run.bytes.load(Ordering::Relaxed);
     rep.reused = run.reused.load(Ordering::Relaxed);
