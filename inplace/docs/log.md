@@ -1,6 +1,7 @@
 # Update Log
 
 ## 2026-12-22
+* **Progress**: share mounts step 3. MOVE and COPY across a mount boundary are measured on the reference and implemented (`src/inplace/mount_transfer.rs`); `test_move_and_copy_across_a_share_boundary` passes on both targets. Chunked uploads into a mount are written there too (`test_chunked_upload_into_a_share`). `shared_with_me=true` in the OCS share API lists the mounts (`test_shared_with_me_lists_mounts`), and `oc:owner-id` carries the Nextcloud uid as spelled (`Alice`), not the stored lowercase name.
 * **Update**: The importer's connections set `inplace.no_activity`, so the coming activity stream does not call every imported file one the account created.
 * **Update**: The importer brings [photo albums](decisions/nc-photo-albums.md) (schema step 106). Photos others added to a shared album come with `enoiko nextcloud shares`.
 * **Update**: An imported app password without file access no longer sees shares either ([decision](decisions/nc-app-passwords-keep-working.md)), as measured on the reference.

@@ -425,7 +425,14 @@ async fn handle_assemble(
     // chroot is always populated for path-scoped handlers (see
     // `NcSession::require_chroot`); the FolderDto carries `drive_id`
     // post-D0.
-    let chroot = session.require_chroot()?;
+    // inplace seam: a destination inside a share mount is written in the
+    // shared folder (src/inplace/share_mounts.rs).
+    let mounted =
+        crate::inplace::share_mounts::upload_target(&state, session, &dest_subpath).await?;
+    let (chroot, dest_subpath) = match mounted.as_ref() {
+        Some((root, sub)) => (root, sub.clone()),
+        None => (session.require_chroot()?, dest_subpath),
+    };
     let drive_id = chroot.drive_id;
 
     // Route through `nc_to_internal_path(chroot, …)` so the write
