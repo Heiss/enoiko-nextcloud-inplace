@@ -8,6 +8,8 @@
 //!
 //! Widgets served, with Nextcloud's ids, titles, orders and buttons:
 //! `activity` (activities by others, from the layer's activity stream),
+//! `calendar` (upcoming events, `super::upcoming`), `notes` (v1 only,
+//! `super::notes::top`),
 //! `files-favorites` (v2 only, as on Nextcloud) and `user_status` (others'
 //! recently chosen statuses). A widget the layer does not have is not
 //! listed, so the apps do not offer it.
@@ -37,6 +39,7 @@ use crate::application::services::scope_table::{PolicyRegistry, Site};
 use crate::common::di::AppState;
 use crate::interfaces::middleware::auth::AuthUser;
 use crate::interfaces::nextcloud::basic_auth_middleware::basic_auth_middleware;
+use crate::interfaces::nextcloud::session::SharedNcSession;
 
 const PREFIXES: [&str; 2] = ["/ocs/v1.php", "/ocs/v2.php"];
 const WIDGETS: &str = "/apps/dashboard/api/v1/widgets";
@@ -46,7 +49,9 @@ const LAYOUT: &str = "/apps/dashboard/api/v3/layout";
 const STATUSES: &str = "/apps/dashboard/api/v3/statuses";
 
 const ACTIVITY: &str = "activity";
+const CALENDAR: &str = "calendar";
 const FAVORITES: &str = "files-favorites";
+const NOTES: &str = "notes";
 const USER_STATUS: &str = "user_status";
 
 /// Nextcloud's default layout when an account has none.
@@ -118,7 +123,14 @@ pub fn non_spec_ops() -> Vec<Op> {
     leaked().iter().map(|(m, p)| Op::Rest(m, p)).collect()
 }
 
-fn widget_list(base: &str) -> Value {
+fn widget_list(base: &str, notes: usize) -> Value {
+    let mut note_buttons = vec![json!({ "type": "new", "text": "Create new note",
+                                        "link": format!("{base}/apps/notes/new") })];
+    // Nextcloud adds "More notes" when there are more than a widget shows.
+    if notes > DEFAULT_LIMIT as usize {
+        note_buttons.push(json!({ "type": "more", "text": "More notes",
+                                  "link": format!("{base}/apps/notes/") }));
+    }
     json!({
         ACTIVITY: {
             "id": ACTIVITY,
@@ -133,6 +145,19 @@ fn widget_list(base: &str) -> Value {
             "buttons": [{ "type": "more", "text": "More activities",
                           "link": format!("{base}/apps/activity/") }],
         },
+        CALENDAR: {
+            "id": CALENDAR,
+            "title": "Upcoming events",
+            "order": 2,
+            "icon_class": "app-icon-calendar",
+            "icon_url": format!("{base}/apps/calendar/img/calendar-dark.svg"),
+            "widget_url": null,
+            "item_icons_round": true,
+            "item_api_versions": [1, 2],
+            "reload_interval": 600,
+            "buttons": [{ "type": "more", "text": "More events",
+                          "link": format!("{base}/apps/calendar/") }],
+        },
         FAVORITES: {
             "id": FAVORITES,
             "title": "Favorite files",
@@ -145,6 +170,18 @@ fn widget_list(base: &str) -> Value {
             "reload_interval": 0,
             "buttons": [{ "type": "more", "text": "More favorites",
                           "link": format!("{base}/apps/files/favorites") }],
+        },
+        NOTES: {
+            "id": NOTES,
+            "title": "Notes",
+            "order": 30,
+            "icon_class": "icon-notes",
+            "icon_url": format!("{base}/apps/notes/img/notes-dark.svg"),
+            "widget_url": format!("{base}/apps/notes/"),
+            "item_icons_round": false,
+            "item_api_versions": [1],
+            "reload_interval": 0,
+            "buttons": note_buttons,
         },
         USER_STATUS: {
             "id": USER_STATUS,
@@ -160,9 +197,15 @@ fn widget_list(base: &str) -> Value {
     })
 }
 
-async fn widgets(State(state): State<Arc<AppState>>, _user: AuthUser, uri: Uri) -> Response {
+async fn widgets(
+    State(state): State<Arc<AppState>>,
+    _user: AuthUser,
+    session: SharedNcSession,
+    uri: Uri,
+) -> Response {
     let base = base(&state);
-    ocs(&uri, StatusCode::OK, "OK", widget_list(&base))
+    let notes = super::notes::count(state.clone(), session).await;
+    ocs(&uri, StatusCode::OK, "OK", widget_list(&base, notes))
 }
 
 fn base(state: &AppState) -> String {
@@ -227,8 +270,9 @@ async fn shown(state: &AppState, user: Uuid, asked: Vec<String>) -> Vec<String> 
 /// One widget's items, as `(items, empty message)`, or `None` when the
 /// widget does not answer this version.
 async fn fill(
-    state: &AppState,
+    state: &Arc<AppState>,
     user: &AuthUser,
+    session: &SharedNcSession,
     id: &str,
     since: Option<&str>,
     limit: i64,
@@ -264,6 +308,35 @@ async fn fill(
                 })
                 .collect();
             Some((items, "No activities"))
+        }
+        CALENDAR => Some((
+            super::upcoming::items(state, user.id, &base, now, limit as usize).await,
+            "No upcoming events",
+        )),
+        NOTES if !v2 => {
+            let top = super::notes::top(state.clone(), session.clone(), limit as usize)
+                .await
+                .unwrap_or_default();
+            let items = top
+                .into_iter()
+                .map(|(n, excerpt)| {
+                    let icon = if n.favorite {
+                        format!("{base}/core/img/actions/starred.svg")
+                    } else {
+                        format!("{base}/apps/notes/img/notes-dark.svg")
+                    };
+                    let link = format!("{base}/apps/notes/note/{}", n.id);
+                    item(
+                        &n.title,
+                        &excerpt,
+                        &link,
+                        &icon,
+                        &n.modified.to_string(),
+                        "",
+                    )
+                })
+                .collect();
+            Some((items, "No notes"))
         }
         FAVORITES if v2 => Some((
             favorites(state, user.id, &base, limit).await,
@@ -356,29 +429,45 @@ async fn favorites(state: &AppState, user: Uuid, base: &str, limit: i64) -> Vec<
         .collect()
 }
 
-async fn items_v1(State(state): State<Arc<AppState>>, user: AuthUser, uri: Uri) -> Response {
+async fn items_v1(
+    State(state): State<Arc<AppState>>,
+    user: AuthUser,
+    session: SharedNcSession,
+    uri: Uri,
+) -> Response {
     let q = items_query(&uri);
     let mut out = serde_json::Map::new();
     for id in shown(&state, user.id, q.widgets).await {
         let since = q.since.get(&id).map(String::as_str);
-        if let Some((items, _)) = fill(&state, &user, &id, since, q.limit, false).await {
+        if let Some((items, _)) = fill(&state, &user, &session, &id, since, q.limit, false).await {
             out.insert(id, Value::Array(items));
         }
     }
     ocs(&uri, StatusCode::OK, "OK", items_data(out))
 }
 
-async fn items_v2(State(state): State<Arc<AppState>>, user: AuthUser, uri: Uri) -> Response {
+async fn items_v2(
+    State(state): State<Arc<AppState>>,
+    user: AuthUser,
+    session: SharedNcSession,
+    uri: Uri,
+) -> Response {
     let q = items_query(&uri);
     let mut out = serde_json::Map::new();
     for id in shown(&state, user.id, q.widgets).await {
         let since = q.since.get(&id).map(String::as_str);
-        if let Some((items, empty)) = fill(&state, &user, &id, since, q.limit, true).await {
+        if let Some((items, empty)) = fill(&state, &user, &session, &id, since, q.limit, true).await
+        {
             let empty = if items.is_empty() { empty } else { "" };
+            let half = if id == CALENDAR {
+                half_empty_calendar(&items, Utc::now())
+            } else {
+                ""
+            };
             out.insert(
                 id,
                 json!({ "items": items, "emptyContentMessage": empty,
-                        "halfEmptyContentMessage": "" }),
+                        "halfEmptyContentMessage": half }),
             );
         }
     }
@@ -394,38 +483,89 @@ fn items_data(out: serde_json::Map<String, Value>) -> Value {
     }
 }
 
+/// The calendar widget's "No more events today" when its first item
+/// starts tomorrow or later (server time, UTC).
+fn half_empty_calendar(items: &[Value], now: chrono::DateTime<Utc>) -> &'static str {
+    let tomorrow = (now.date_naive() + chrono::Days::new(1))
+        .and_hms_opt(0, 0, 0)
+        .map_or(i64::MAX, |d| d.and_utc().timestamp());
+    match items
+        .first()
+        .and_then(|i| i["sinceId"].as_str())
+        .and_then(|s| s.parse::<i64>().ok())
+    {
+        Some(start) if start >= tomorrow => "No more events today",
+        _ => "",
+    }
+}
+
+/// PHP's `DateInterval` between two instants: whole years, months, days
+/// and the seconds left over, calendar-aware.
+fn interval(a: chrono::NaiveDateTime, b: chrono::NaiveDateTime) -> (u32, u32, i64, i64) {
+    let (lo, hi) = if a <= b { (a, b) } else { (b, a) };
+    let mut months = 0u32;
+    while lo
+        .checked_add_months(chrono::Months::new(months + 1))
+        .is_some_and(|d| d <= hi)
+    {
+        months += 1;
+    }
+    let anchor = lo
+        .checked_add_months(chrono::Months::new(months))
+        .unwrap_or(lo);
+    let rest = (hi - anchor).num_seconds();
+    (months / 12, months % 12, rest / 86_400, rest % 86_400)
+}
+
+/// Nextcloud's `formatDateSpan` in English, on whole days (UTC).
+fn date_span(at: chrono::NaiveDateTime, now: chrono::NaiveDateTime) -> String {
+    let (a, n) = (
+        at.date().and_time(chrono::NaiveTime::MIN),
+        now.date().and_time(chrono::NaiveTime::MIN),
+    );
+    let future = a > n;
+    let (y, m, d, _) = interval(a, n);
+    let pick = |f: &str, p: &str| if future { f.to_owned() } else { p.to_owned() };
+    match (y, m, d) {
+        (0, 0, 0) => "today".to_owned(),
+        (0, 0, 1) => pick("tomorrow", "yesterday"),
+        (0, 0, d) => plural(d, "day", future),
+        (0, 1, _) => pick("next month", "last month"),
+        (0, m, _) => plural(i64::from(m), "month", future),
+        (1, _, _) => pick("next year", "last year"),
+        (y, _, _) => plural(i64::from(y), "year", future),
+    }
+}
+
+fn plural(n: i64, unit: &str, future: bool) -> String {
+    let s = if n == 1 { "" } else { "s" };
+    if future {
+        format!("in {n} {unit}{s}")
+    } else {
+        format!("{n} {unit}{s} ago")
+    }
+}
+
 /// Nextcloud's `formatTimeSpan` in English: "seconds ago", "3 hours ago",
-/// "yesterday", "in 7 days", ….
-fn time_span(at: i64, now: i64) -> String {
-    let diff = now - at;
-    let future = diff < 0;
-    let secs = diff.abs();
-    let (n, unit) = match secs {
-        s if s < 60 => {
-            return if future {
-                "in a few seconds"
-            } else {
-                "seconds ago"
-            }
-            .to_owned();
-        }
-        s if s < 3600 => (s / 60, "minute"),
-        s if s < 86_400 => (s / 3600, "hour"),
-        s if s < 30 * 86_400 => (s / 86_400, "day"),
-        s if s < 365 * 86_400 => (s / (30 * 86_400), "month"),
-        s => (s / (365 * 86_400), "year"),
+/// "yesterday", "in 7 days", …. Within a day it counts hours and
+/// minutes; beyond, whole calendar days (`date_span`), as PHP does.
+pub(super) fn time_span(at: i64, now: i64) -> String {
+    let to = |t: i64| {
+        chrono::DateTime::from_timestamp(t, 0)
+            .unwrap_or_default()
+            .naive_utc()
     };
-    match (n, unit, future) {
-        (1, "day", false) => "yesterday".to_owned(),
-        (1, "day", true) => "tomorrow".to_owned(),
-        (1, "month", false) => "last month".to_owned(),
-        (1, "month", true) => "next month".to_owned(),
-        (1, "year", false) => "last year".to_owned(),
-        (1, "year", true) => "next year".to_owned(),
-        (1, unit, false) => format!("1 {unit} ago"),
-        (1, unit, true) => format!("in 1 {unit}"),
-        (n, unit, false) => format!("{n} {unit}s ago"),
-        (n, unit, true) => format!("in {n} {unit}s"),
+    let (a, n) = (to(at), to(now));
+    let future = a > n;
+    let (y, m, d, rest) = interval(a, n);
+    if y > 0 || m > 0 || d > 0 {
+        return date_span(a, n);
+    }
+    match (rest / 3600, rest / 60) {
+        (h, _) if h > 0 => plural(h, "hour", future),
+        (_, min) if min > 0 => plural(min, "minute", future),
+        _ if future => "in a few seconds".to_owned(),
+        _ => "seconds ago".to_owned(),
     }
 }
 
@@ -589,6 +729,34 @@ mod tests {
         assert_eq!(time_span(now - 400 * 86_400, now), "last year");
     }
 
+    /// Regression: spans beyond a day counted 24-hour blocks, so an
+    /// all-day event two calendar days ahead read "tomorrow" in the
+    /// evening; Nextcloud counts calendar days (measured: "in 2 days").
+    #[test]
+    fn day_spans_count_calendar_days() {
+        // 2026-12-22T21:44:46Z, as measured on the reference.
+        let now = 1_797_975_886;
+        assert_eq!(time_span(1_798_070_400, now), "in 2 days");
+        assert_eq!(time_span(now + 2 * 3600 + 59 * 60, now), "in 2 hours");
+        assert_eq!(time_span(now + 3600, now), "in 1 hour");
+        assert_eq!(time_span(now + 4 * 3600, now), "in 4 hours");
+        assert_eq!(time_span(now + 25 * 3600, now), "tomorrow");
+        assert_eq!(time_span(now + 40 * 86_400, now), "next month");
+    }
+
+    #[test]
+    fn half_empty_when_nothing_is_left_today() {
+        let now = chrono::DateTime::from_timestamp(1_797_975_886, 0).unwrap();
+        let tomorrow = json!([{ "sinceId": "1797986643" }]);
+        let today = json!([{ "sinceId": "1797979486" }]);
+        assert_eq!(
+            half_empty_calendar(tomorrow.as_array().unwrap(), now),
+            "No more events today"
+        );
+        assert_eq!(half_empty_calendar(today.as_array().unwrap(), now), "");
+        assert_eq!(half_empty_calendar(&[], now), "");
+    }
+
     // The Android widget asks `widgets[]=activity&sinceIds[activity]=212`;
     // a misread array would fill every widget or none.
     #[test]
@@ -616,9 +784,12 @@ mod tests {
 
     #[test]
     fn widget_list_names_nextclouds_widgets() {
-        let w = widget_list("https://cloud.example");
+        let w = widget_list("https://cloud.example", 0);
         assert_eq!(w[FAVORITES]["item_api_versions"], json!([2]));
         assert_eq!(w[ACTIVITY]["reload_interval"], 30);
         assert_eq!(w[USER_STATUS]["title"], "Recent statuses");
+        assert_eq!(w[NOTES]["buttons"].as_array().map(Vec::len), Some(1));
+        let many = widget_list("https://cloud.example", 8);
+        assert_eq!(many[NOTES]["buttons"][1]["type"], "more");
     }
 }

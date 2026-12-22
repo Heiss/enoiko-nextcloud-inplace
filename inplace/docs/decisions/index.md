@@ -19,6 +19,7 @@
 * [Nextcloud uids keep their case in a layer table](case-preserving-nc-uid.md) - Mixed-case uids are stored per migrated account in inplace.nc_uids and echoed on the Nextcloud surface.
 * [Nextcloud's DAV tree is a front over upstream's CalDAV/CardDAV](nc-dav-front.md) - Discovery and collection listings rendered by the layer; object requests forwarded to upstream with hrefs mapped.
 * [Nextcloud file properties and text previews come from the layer](nc-file-props-and-text-previews.md) - Missing file props answered with the reference values; text/Markdown previews drawn with a bitmap font; OC-ETag on GET.
+* [Bulk upload of small files in one request](nc-bulk-upload.md) - POST /remote.php/dav/bulk as dav.bulkupload 1.0; each part written through the Nextcloud WebDAV handler.
 * [Trash items carry Nextcloud's names](nc-trash-names.md) - <name>.d<ts> hrefs, UUID on collisions and always accepted, real sizes.
 * [Nextcloud display names live in a layer table](nc-display-names.md) - inplace.nc_profiles; OCS cloud/user in full shape; principal and owner display names.
 * [status.php reports Nextcloud as the product name](nc-productname.md) - productname "Nextcloud", as the reference; chosen by the person.
