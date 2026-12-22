@@ -224,6 +224,37 @@ const STEPS: &[(i32, &str)] = &[
              ADD CONSTRAINT files_content_modified_at_floor
              CHECK (content_modified_at > '1970-01-02Z') NOT VALID;",
     ),
+    (
+        9,
+        // Nextcloud's system tags (src/inplace/dav/systemtags.rs). Names
+        // are unique case-insensitively, as there. `revision` moves the
+        // tag's ETag whenever an assignment changes. An assignment names a
+        // file OR a folder and goes with it (`ON DELETE CASCADE`), so a
+        // purged file leaves nothing behind.
+        "CREATE TABLE inplace.nc_systemtags (
+             id              BIGSERIAL PRIMARY KEY,
+             name            TEXT NOT NULL,
+             user_visible    BOOLEAN NOT NULL DEFAULT TRUE,
+             user_assignable BOOLEAN NOT NULL DEFAULT TRUE,
+             color           TEXT NOT NULL DEFAULT '',
+             revision        BIGINT NOT NULL DEFAULT 0,
+             created_at      TIMESTAMPTZ NOT NULL DEFAULT now()
+         );
+         CREATE UNIQUE INDEX nc_systemtags_lower_name ON inplace.nc_systemtags (LOWER(name));
+
+         CREATE TABLE inplace.nc_systemtag_objects (
+             tag_id     BIGINT NOT NULL REFERENCES inplace.nc_systemtags (id) ON DELETE CASCADE,
+             file_id    UUID REFERENCES storage.files (id) ON DELETE CASCADE,
+             folder_id  UUID REFERENCES storage.folders (id) ON DELETE CASCADE,
+             created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+             CHECK ((file_id IS NULL) <> (folder_id IS NULL))
+         );
+         CREATE UNIQUE INDEX nc_systemtag_objects_file
+             ON inplace.nc_systemtag_objects (file_id, tag_id) WHERE file_id IS NOT NULL;
+         CREATE UNIQUE INDEX nc_systemtag_objects_folder
+             ON inplace.nc_systemtag_objects (folder_id, tag_id) WHERE folder_id IS NOT NULL;
+         CREATE INDEX nc_systemtag_objects_tag ON inplace.nc_systemtag_objects (tag_id);",
+    ),
 ];
 
 /// Arbitrary, fixed: the advisory-lock key of the layer's migrator.
