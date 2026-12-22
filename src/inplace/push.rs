@@ -67,11 +67,19 @@ const BATCH: i64 = 200;
 const B64: base64::engine::GeneralPurpose = base64::engine::general_purpose::STANDARD;
 
 /// The proxy's address comes from the phone, so the server posts only to
-/// public addresses (the suite's fake proxy on the loopback aside).
-const ALLOW_LOCAL: bool = cfg!(feature = "test_utils");
+/// public addresses, unless the operator sets
+/// `ENOIKO_NEXTCLOUD_ALLOW_LOCAL_PUSH_PROXY=true` (a proxy on the own
+/// network; the suite's fake proxy on the loopback).
+fn allow_local() -> bool {
+    static ALLOWED: LazyLock<bool> = LazyLock::new(|| {
+        std::env::var("ENOIKO_NEXTCLOUD_ALLOW_LOCAL_PUSH_PROXY")
+            .is_ok_and(|v| v == "true" || v == "1")
+    });
+    *ALLOWED
+}
 
 static HTTP: LazyLock<reqwest::Client> = LazyLock::new(|| {
-    super::outbound::public_only(ALLOW_LOCAL)
+    super::outbound::public_only(allow_local())
         .timeout(std::time::Duration::from_secs(10))
         .redirect(reqwest::redirect::Policy::none())
         .build()
@@ -115,7 +123,7 @@ fn valid_token_hash(h: &str) -> bool {
     h.len() == 128 && h.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
-/// Nextcloud takes `https` proxies only. Test builds also take a proxy on
+/// Nextcloud takes `https` proxies only. With [`allow_local`] also a proxy on
 /// the loopback, which the suite runs.
 fn valid_proxy(url: &str) -> bool {
     if url.len() > 256 {
@@ -124,7 +132,7 @@ fn valid_proxy(url: &str) -> bool {
     let Ok(u) = url::Url::parse(url) else {
         return false;
     };
-    if !super::outbound::host_permitted(&u, ALLOW_LOCAL)
+    if !super::outbound::host_permitted(&u, allow_local())
         || !u.username().is_empty()
         || u.password().is_some()
     {
@@ -132,8 +140,8 @@ fn valid_proxy(url: &str) -> bool {
     }
     match u.scheme() {
         "https" => true,
-        #[cfg(feature = "test_utils")]
-        "http" => matches!(u.host_str(), Some("localhost" | "127.0.0.1")),
+        // Nextcloud takes plain http for a proxy on the own machine only.
+        "http" => allow_local() && matches!(u.host_str(), Some("localhost" | "127.0.0.1")),
         _ => false,
     }
 }

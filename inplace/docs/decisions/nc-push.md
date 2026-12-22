@@ -59,8 +59,10 @@ Measured on the reference (35.0.4) and read from its notifications app:
   only to public addresses: a literal private address is refused at
   registration (`INVALID_PROXY_SERVER`), and the client resolves names
   through the same public-only resolver as calendar subscriptions
-  (`src/inplace/outbound.rs`), without redirects. Test builds also accept
-  a proxy on the loopback, which the suite runs.
+  (`src/inplace/outbound.rs`), without redirects.
+  `ENOIKO_NEXTCLOUD_ALLOW_LOCAL_PUSH_PROXY=true` lifts this for a proxy
+  on the own network (the suite sets it for its fake proxy on the
+  loopback).
 
 # Differences that stay
 
