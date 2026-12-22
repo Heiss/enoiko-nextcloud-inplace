@@ -12,7 +12,7 @@ faces, tags and search ([decision](../decisions/photo-ml-in-rust.md)).
 
 # Switch it on
 
-1. Fetch the models once (about 650 MB). They go to `.photo-models` in the
+1. Fetch the models once (about 240 MB). They go to `.photo-models` in the
    storage directory:
 
    ```bash
@@ -23,14 +23,19 @@ faces, tags and search ([decision](../decisions/photo-ml-in-rust.md)).
 
    `--faces insightface-buffalo-s` takes InsightFace's models instead.
    Their weights are for **non-commercial use only**.
+   `--clip clip-vit-b32-en` takes the full-precision models (about 610 MB,
+   English sentences only). Changing between the two re-analyses nothing.
 2. For faces, set `OXICLOUD_ENABLE_FACES=true`. It is off by default
    because faces are biometric data: ask the people who use the server.
 3. Restart. The server log says `photo catalogue started`.
 
-The first scan runs in the background, new uploads first. One core does
-about two photos a second with faces. `enoiko photos status` shows how far
-it is. Memory: about 1.7 GB for the server while three photos are analysed at
-once. The models are dropped after five idle minutes; the memory goes back with
+The first scan runs in the background, new uploads first; `enoiko photos
+status` shows how far it is. One core with AVX2 does one to two photos a
+second with faces. A processor without AVX, such as an Intel J4105, needs
+seconds per photo ([numbers](../decisions/photo-ml-in-rust.md#small-machines)):
+ten thousand photos are a night's work there. The models take about 0.4 GB
+of memory with one photo at a time (0.5 GB for a moment while they load), and
+none while idle: they are dropped after five minutes, and the memory goes back with
 `MIMALLOC_PURGE_DELAY=0`, which the images set. When the queue is empty, faces
 are grouped; a person needs at least
 three photos.

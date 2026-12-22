@@ -28,7 +28,11 @@ impl Model {
 
     fn load(path: &Path, shape: &[usize], kind: DatumType) -> Result<Self, String> {
         let named = |e: String| format!("{}: {e}", path.display());
+        // Some exporters write shapes with a named batch size into the
+        // file, which contradict the fixed shapes set below.
         let mut model = tract_onnx::onnx()
+            .with_ignore_output_shapes(true)
+            .with_ignore_value_info(true)
             .model_for_path(path)
             .map_err(|e| named(text(e)))?;
         let inputs = model.input_outlets().map_err(text)?.to_vec();

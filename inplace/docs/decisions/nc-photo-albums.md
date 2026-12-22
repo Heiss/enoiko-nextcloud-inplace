@@ -40,6 +40,9 @@ against the 35.0.4 reference and against Enoiko.
 * An unknown property in a `PROPPATCH` is refused (403) and not confirmed
   and dropped.
 * External accounts cannot create albums.
+* A photo from an incoming share can be put into one's own album. Nextcloud
+  answers 403 there ("only files from … can be added") and shows other
+  people's photos in shared albums only.
 
 # Not yet
 

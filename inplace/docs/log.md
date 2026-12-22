@@ -1,6 +1,7 @@
 # Update Log
 
 ## 2026-12-22
+* **Update**: The photo catalogue's default models fit a small machine and understand search sentences in German and some fifty other languages: 242 MB instead of 646 MB ([decision](decisions/photo-ml-in-rust.md), "Small machines").
 * **Update**: Enoiko's photo view has a tab "Search" (`GET /api/photos/search`). Words like "on" and "von" no longer count in a photo search, and a photo must match most of the others.
 * **Decision** (draft): [photo albums](decisions/nc-photo-albums.md) under `/remote.php/dav/photos/<uid>/albums/` in two layer tables (schema step 201), measured on the reference and pinned by `test_photo_albums.py`. Shared albums, places and `PUT` into an album are open.
 * **Update**: The importer brings TOTP secrets, backup codes, OAuth2 clients and their grants ([TOTP](decisions/nc-totp.md), [OAuth2](decisions/nc-oauth2.md)). `src/inplace/import/icrypto.rs` reads what Nextcloud encrypted with its instance secret, checked against the reference.
