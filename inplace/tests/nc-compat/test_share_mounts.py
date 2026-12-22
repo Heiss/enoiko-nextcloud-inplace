@@ -13,6 +13,7 @@ recipient's tree never touches the owner's data.
 from __future__ import annotations
 
 import re
+import time
 import urllib.parse
 import uuid
 
@@ -108,13 +109,30 @@ def test_incoming_share_is_mounted(target):
         assert _value(e, "oc:permissions").startswith("S")
         assert _value(entries[f"{name}/"], "nc:mount-type") == ""
 
+        # A change inside the share changes the recipient's root ETag, or the
+        # desktop client never looks inside again.
+        def root_etag():
+            r = alice.request("PROPFIND", f"{af}/", headers={"Depth": "0"},
+                              data='<d:propfind xmlns:d="DAV:"><d:prop><d:getetag/></d:prop></d:propfind>')
+            return re.search(r"<d:getetag>([^<]*)</d:getetag>", r.text).group(1)
+        before = root_etag()
+        assert root_etag() == before, "the root ETag must be stable while nothing changes"
+        assert bob.put(f"{bf}/by-owner.txt", data=b"x").status_code in (201, 204)
+        # Enoiko bumps folder ETags asynchronously (upstream's tree-ETag
+        # queue), within a second or two; Nextcloud does it at once.
+        deadline = time.monotonic() + 15
+        while root_etag() == before and time.monotonic() < deadline:
+            time.sleep(0.25)
+        assert root_etag() != before
+
         # Inside the mount: reads and writes reach the owner's folder.
         assert alice.get(f"{af}/{mq}/in.txt").content == b"owner data"
         assert alice.put(f"{af}/{mq}/new.txt", data=b"from alice").status_code == 201
         assert bob.get(f"{bf}/new.txt").content == b"from alice"
         inside = _responses(alice.request("PROPFIND", f"{af}/{mq}/", data=PROPS,
                                           headers={"Depth": "1"}).text)
-        assert {f"{mount}/", f"{mount}/in.txt", f"{mount}/new.txt"} <= set(inside), sorted(inside)
+        assert {f"{mount}/", f"{mount}/in.txt", f"{mount}/new.txt",
+                f"{mount}/by-owner.txt"} <= set(inside), sorted(inside)
         assert _value(inside[f"{mount}/in.txt"], "oc:owner-id") == bob_login
         assert _value(inside[f"{mount}/in.txt"], "nc:is-mount-root") == "false"
 

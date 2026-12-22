@@ -22,9 +22,11 @@
 //!   target. Neither can reach the owner's data.
 //! * A `PROPFIND` of a folder that contains mounts gets their entries
 //!   appended to the listing.
+//! * Every folder above a mount gets the mount's ETag folded into its own,
+//!   so a change inside a share reaches the recipient's root.
 //!
 //! Not yet (the decision's later steps): transfers across a mount boundary
-//! (refused with 403), ETag folding into the parents of mounts, group shares.
+//! (refused with 403), chunked uploads into a mount, group shares.
 
 use std::sync::Arc;
 
@@ -309,7 +311,10 @@ pub enum Entered {
 
 /// Mounts directly inside a folder being listed, to append to its listing.
 pub struct Listing {
+    /// Mounts directly in the listed folder: their entries are appended.
     entries: Vec<Mount>,
+    /// Mounts anywhere below it: their ETags fold into their ancestors'.
+    below: Vec<Mount>,
     session: SharedNcSession,
 }
 
@@ -341,18 +346,25 @@ pub async fn enter(
         if dest_mount.is_some() {
             return Ok(Entered::Done(refuse_transfer()));
         }
-        let listing = (method == "PROPFIND" && depth_one(&req)).then(|| {
-            let folder = subpath.trim_matches('/');
-            Listing {
-                entries: mounts
+        let folder = subpath.trim_matches('/').to_owned();
+        let below: Vec<Mount> = mounts
+            .iter()
+            .filter(|m| is_below(m.subpath(), &folder))
+            .cloned()
+            .collect();
+        let listing = (method == "PROPFIND" && !below.is_empty()).then(|| Listing {
+            entries: if depth_one(&req) {
+                below
                     .iter()
                     .filter(|m| m.parent() == folder)
                     .cloned()
-                    .collect(),
-                session: session.clone(),
-            }
+                    .collect()
+            } else {
+                Vec::new()
+            },
+            below,
+            session: session.clone(),
         });
-        let listing = listing.filter(|l| !l.entries.is_empty());
         return Ok(Entered::Own(req, session, subpath, listing));
     };
     let mount = mount.clone();
@@ -636,8 +648,20 @@ impl Inside {
     }
 }
 
+/// Whether `path` lies strictly below `folder` (both without slashes at
+/// the ends; `""` is the root).
+fn is_below(path: &str, folder: &str) -> bool {
+    folder.is_empty() && !path.is_empty()
+        || path
+            .strip_prefix(folder)
+            .is_some_and(|rest| rest.starts_with('/'))
+}
+
 impl Listing {
-    /// Append the mounts' own entries to a folder listing.
+    /// Append the mounts' own entries to a folder listing, and fold the
+    /// ETags of the mounts below each listed folder into its ETag, so a
+    /// change inside a share changes every ancestor the recipient sees
+    /// (the desktop client looks no deeper than an unchanged ETag).
     pub async fn append(self, state: &Arc<AppState>, r: Response<Body>) -> Response<Body> {
         if r.status() != StatusCode::MULTI_STATUS {
             return r;
@@ -648,13 +672,162 @@ impl Listing {
                 entries.extend_from_slice(&e);
             }
         }
-        if entries.is_empty() {
+        let mut etags = Vec::new();
+        for m in &self.below {
+            if let Ok((chroot, file)) = mount_chroot(state, &self.session, m).await {
+                let etag = match file {
+                    None => chroot.etag,
+                    Some(_) => state
+                        .applications
+                        .file_retrieval_service
+                        .get_file_with_perms(
+                            &m.resource_id.to_string(),
+                            Subject::User(self.session.user.id),
+                        )
+                        .await
+                        .map(|f| f.etag)
+                        .unwrap_or_default(),
+                };
+                etags.push((m.subpath().to_owned(), etag));
+            }
+        }
+        let r = if entries.is_empty() {
+            r
+        } else {
+            let mut close = entries;
+            close.extend_from_slice(b"</d:multistatus>");
+            rewrite(r, vec![rule("</d:multistatus>", close, true)])
+        };
+        if etags.is_empty() {
             return r;
         }
-        let mut close = entries;
-        close.extend_from_slice(b"</d:multistatus>");
-        rewrite(r, vec![rule("</d:multistatus>", close, true)])
+        let root = nc_collection_href(&self.session.raw_username, "");
+        let folder = Folder { root, etags };
+        map_responses(r, move |block| folder.fold(block))
     }
+}
+
+/// The ETags of the mounts below a listing, keyed by target subpath.
+struct Folder {
+    /// `{base}/remote.php/dav/files/{user}/`, encoded as hrefs are.
+    root: String,
+    etags: Vec<(String, String)>,
+}
+
+impl Folder {
+    /// Rewrite one `<d:response>`: when its href is an ancestor of mounts,
+    /// its `d:getetag` becomes the folder's own ETag with a digest of
+    /// theirs appended. Stable while nothing changes, new when any does.
+    fn fold(&self, block: Vec<u8>) -> Vec<u8> {
+        let Ok(text) = std::str::from_utf8(&block) else {
+            return block;
+        };
+        let Some(href) = between(text, "<d:href>", "</d:href>") else {
+            return block;
+        };
+        let Some(rel) = href.strip_prefix(self.root.trim_end_matches('/')) else {
+            return block;
+        };
+        let Ok(rel) = urlencoding::decode(rel) else {
+            return block;
+        };
+        let rel = rel.trim_matches('/');
+        let mut hasher = blake3::Hasher::new();
+        let mut any = false;
+        for (path, etag) in &self.etags {
+            if is_below(path, rel) {
+                hasher.update(path.as_bytes());
+                hasher.update(b"\0");
+                hasher.update(etag.as_bytes());
+                hasher.update(b"\0");
+                any = true;
+            }
+        }
+        if !any {
+            return block;
+        }
+        let digest = hasher.finalize().to_hex();
+        let (open, close) = ("<d:getetag>&quot;", "&quot;</d:getetag>");
+        let Some(start) = text.find(open).map(|i| i + open.len()) else {
+            return block;
+        };
+        let Some(len) = text[start..].find(close) else {
+            return block;
+        };
+        let mut out = String::with_capacity(text.len() + 20);
+        out.push_str(&text[..start + len]);
+        out.push('-');
+        out.push_str(&digest[..16]);
+        out.push_str(&text[start + len..]);
+        out.into_bytes()
+    }
+}
+
+fn between<'a>(text: &'a str, open: &str, close: &str) -> Option<&'a str> {
+    let start = text.find(open)? + open.len();
+    let len = text[start..].find(close)?;
+    Some(&text[start..start + len])
+}
+
+/// Apply `f` to each complete `<d:response>…</d:response>` of a streamed
+/// multistatus; everything between responses passes through unchanged.
+fn map_responses(
+    r: Response<Body>,
+    f: impl Fn(Vec<u8>) -> Vec<u8> + Send + 'static,
+) -> Response<Body> {
+    let (mut parts, body) = r.into_parts();
+    parts.headers.remove(header::CONTENT_LENGTH);
+    let mut stream = body.into_data_stream();
+    let out = async_stream::stream! {
+        let mut buf: Vec<u8> = Vec::new();
+        while let Some(chunk) = stream.next().await {
+            match chunk {
+                Ok(c) => {
+                    buf.extend_from_slice(&c);
+                    let out = drain_responses(&mut buf, &f);
+                    if !out.is_empty() {
+                        yield Ok::<Bytes, axum::Error>(Bytes::from(out));
+                    }
+                }
+                Err(e) => {
+                    yield Err(e);
+                    return;
+                }
+            }
+        }
+        if !buf.is_empty() {
+            yield Ok(Bytes::from(buf));
+        }
+    };
+    Response::from_parts(parts, Body::from_stream(out))
+}
+
+/// Emit everything in `buf` up to the last complete response, each
+/// response passed through `f`; keep the rest for the next chunk.
+fn drain_responses(buf: &mut Vec<u8>, f: &impl Fn(Vec<u8>) -> Vec<u8>) -> Vec<u8> {
+    const OPEN: &[u8] = b"<d:response>";
+    const CLOSE: &[u8] = b"</d:response>";
+    let mut out = Vec::new();
+    let mut i = 0;
+    loop {
+        let Some(start) = find_bytes(&buf[i..], OPEN).map(|s| s + i) else {
+            // No response starts here; keep a tail that could begin one.
+            let keep = buf.len().saturating_sub(OPEN.len() - 1).max(i);
+            out.extend_from_slice(&buf[i..keep]);
+            i = keep;
+            break;
+        };
+        let Some(end) = find_bytes(&buf[start..], CLOSE).map(|e| e + start + CLOSE.len()) else {
+            out.extend_from_slice(&buf[i..start]);
+            i = start;
+            break;
+        };
+        out.extend_from_slice(&buf[i..start]);
+        out.extend_from_slice(&f(buf[start..end].to_vec()));
+        i = end;
+    }
+    buf.drain(..i);
+    out
 }
 
 /// A mount root's own `<d:response>`, as a `Depth: 0` PROPFIND inside it
@@ -837,6 +1010,56 @@ mod tests {
         out.extend(w.push(b">x</a>", false));
         out.extend(w.push(b"", true));
         assert_eq!(String::from_utf8(out).unwrap(), "1<a>yy</a><b/><a>yy</a>");
+    }
+
+    #[test]
+    fn mount_etags_fold_into_every_ancestor_only() {
+        let f = Folder {
+            root: "/remote.php/dav/files/Alice/".into(),
+            etags: vec![("Work/Shared".into(), "e1".into())],
+        };
+        let resp = |href: &str| {
+            format!("<d:response><d:href>{href}</d:href><d:getetag>&quot;own&quot;</d:getetag></d:response>")
+                .into_bytes()
+        };
+        let root = String::from_utf8(f.fold(resp("/remote.php/dav/files/Alice/"))).unwrap();
+        let work = String::from_utf8(f.fold(resp("/remote.php/dav/files/Alice/Work/"))).unwrap();
+        assert!(root.contains("&quot;own-"), "{root}");
+        assert_eq!(
+            between(&root, "own-", "&quot;"),
+            between(&work, "own-", "&quot;")
+        );
+        let other = resp("/remote.php/dav/files/Alice/Other/");
+        assert_eq!(f.fold(other.clone()), other);
+        // The mount root itself keeps its own (the owner's) ETag.
+        let mount = resp("/remote.php/dav/files/Alice/Work/Shared/");
+        assert_eq!(f.fold(mount.clone()), mount);
+        let changed = Folder {
+            root: f.root.clone(),
+            etags: vec![("Work/Shared".into(), "e2".into())],
+        };
+        let root2 = String::from_utf8(changed.fold(resp("/remote.php/dav/files/Alice/"))).unwrap();
+        assert_ne!(root, root2);
+    }
+
+    #[test]
+    fn responses_are_found_across_chunks() {
+        let mut buf = Vec::new();
+        let f = |b: Vec<u8>| b.to_ascii_uppercase();
+        let mut out = Vec::new();
+        for chunk in [
+            "<ms><d:resp",
+            "onse>a</d:res",
+            "ponse><d:response>b</d:response></ms>",
+        ] {
+            buf.extend_from_slice(chunk.as_bytes());
+            out.extend(drain_responses(&mut buf, &f));
+        }
+        out.extend(buf);
+        assert_eq!(
+            String::from_utf8(out).unwrap(),
+            "<ms><D:RESPONSE>A</D:RESPONSE><D:RESPONSE>B</D:RESPONSE></ms>"
+        );
     }
 
     #[test]

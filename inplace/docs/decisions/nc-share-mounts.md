@@ -63,6 +63,10 @@ compatibility gap.
   (`target` NULL) instead of revoking the grant. The recipient's view
   matches Nextcloud. The owner still lists the share, and the operation
   cannot take away more than this recipient's view.
+* ETag folding (step 3 below) landed together with step 1: the desktop client
+  would otherwise never notice a change inside a share. Enoiko's folder
+  ETags move asynchronously (upstream's tree-ETag queue, about a second),
+  and so does a fold built on them.
 * Transfers across a mount boundary answer 403 until step 3. Nextcloud
   performs them as a cross-storage copy.
 * Chunked uploads (`/remote.php/dav/uploads/`) whose final `MOVE` lands
