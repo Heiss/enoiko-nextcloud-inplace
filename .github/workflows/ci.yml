@@ -1213,7 +1213,9 @@ jobs:
     name: API, WebDAV & OIDC tests
     needs: build
     if: github.event_name == 'pull_request'
-    timeout-minutes: 30
+    # inplace seam: upstream's 30. The helper binaries compile here without a
+    # cache, about 19 minutes, and green runs took up to 29.
+    timeout-minutes: 45
     # Pinned to 22.04 (Jammy) because Orange-OpenSource's prebuilt hurl
     # `.deb` targets Jammy's `libxml2 (>= 2.9)` ABI. GitHub rotated
     # `ubuntu-latest` → 24.04 (Noble) which renamed `libxml2` to
