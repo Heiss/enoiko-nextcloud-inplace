@@ -25,6 +25,7 @@ use quick_xml::events::Event;
 use sqlx::PgPool;
 use uuid::Uuid;
 
+use super::photo_props;
 use super::systemtags::is_admin;
 use super::xml::escape;
 use crate::application::dtos::display_helpers::ResourceCategory;
@@ -39,13 +40,16 @@ use crate::interfaces::nextcloud::session::NcSession;
 /// Upstream's limit for a PROPFIND or REPORT body.
 const BODY_LIMIT: usize = 64 * 1024;
 
-/// A request that asked for `nc:system-tags`.
+/// A request that asked for properties this layer adds.
 pub struct TagProps {
-    admin: bool,
+    /// For `nc:system-tags`: whether the caller is an admin.
+    tags: Option<bool>,
+    photos: photo_props::Asked,
 }
 
 /// Seam: read the body of a PROPFIND or REPORT on the files tree and put it
-/// back, noting whether it asks for `nc:system-tags`.
+/// back, noting whether it asks for `nc:system-tags` or for what a photo
+/// says about itself ([`photo_props`]).
 pub async fn requested(
     req: Request<Body>,
     caller: &CurrentCaller,
@@ -57,14 +61,13 @@ pub async fn requested(
     let bytes = body::to_bytes(b, BODY_LIMIT)
         .await
         .map_err(|e| AppError::bad_request(format!("Failed to read body: {e}")))?;
-    let asked = names_element(&bytes, "system-tags");
+    let asked = TagProps {
+        tags: names_element(&bytes, "system-tags").then(|| is_admin(caller)),
+        photos: photo_props::Asked::by(|name| names_element(&bytes, name)),
+    };
     let req = Request::from_parts(parts, Body::from(bytes));
-    Ok((
-        req,
-        asked.then(|| TagProps {
-            admin: is_admin(caller),
-        }),
-    ))
+    let any = asked.tags.is_some() || asked.photos.any();
+    Ok((req, any.then_some(asked)))
 }
 
 /// Whether the XML in `body` has an element with this local name.
@@ -96,7 +99,7 @@ struct Tagged {
 }
 
 impl TagProps {
-    /// Add `nc:system-tags` to every response of a 207 that has an
+    /// Add what was asked for to every response of a 207 that has an
     /// `oc:fileid`.
     pub fn apply(self, state: &AppState, r: Response<Body>) -> Response<Body> {
         let Some(pool) = state.db_pool.clone() else {
@@ -105,10 +108,18 @@ impl TagProps {
         if r.status() != StatusCode::MULTI_STATUS {
             return r;
         }
-        let admin = self.admin;
-        map_response_batches(r, move |blocks| {
+        let Self { tags, photos } = self;
+        map_response_batches(r, move |mut blocks| {
             let pool = pool.clone();
-            async move { decorate(&pool, admin, blocks).await }
+            async move {
+                if let Some(admin) = tags {
+                    blocks = decorate(&pool, admin, blocks).await;
+                }
+                if photos.any() {
+                    blocks = photo_props::decorate(&pool, photos, blocks).await;
+                }
+                blocks
+            }
         })
     }
 }
@@ -145,13 +156,19 @@ async fn decorate(pool: &PgPool, admin: bool, blocks: Vec<Vec<u8>>) -> Vec<Vec<u
         .into_iter()
         .zip(ids)
         .map(|(b, id)| match id {
-            Some(id) => insert_prop(b, by_id.get(&id).map(String::as_str)),
+            Some(id) => insert_props(
+                b,
+                &match by_id.get(&id) {
+                    Some(t) => format!("<nc:system-tags>{t}</nc:system-tags>"),
+                    None => "<nc:system-tags/>".to_owned(),
+                },
+            ),
             None => b,
         })
         .collect()
 }
 
-fn file_id(block: &[u8]) -> Option<i64> {
+pub(super) fn file_id(block: &[u8]) -> Option<i64> {
     const OPEN: &[u8] = b"<oc:fileid>";
     let start = find_bytes(block, OPEN)? + OPEN.len();
     let len = find_bytes(&block[start..], b"<")?;
@@ -161,14 +178,10 @@ fn file_id(block: &[u8]) -> Option<i64> {
         .ok()
 }
 
-/// Put the property before the first `</d:prop>` (the 200 propstat).
-fn insert_prop(block: Vec<u8>, tags: Option<&str>) -> Vec<u8> {
+/// Put properties before the first `</d:prop>` (the 200 propstat).
+pub(super) fn insert_props(block: Vec<u8>, prop: &str) -> Vec<u8> {
     let Some(at) = find_bytes(&block, b"</d:prop>") else {
         return block;
-    };
-    let prop = match tags {
-        Some(t) => format!("<nc:system-tags>{t}</nc:system-tags>"),
-        None => "<nc:system-tags/>".to_owned(),
     };
     let mut out = Vec::with_capacity(block.len() + prop.len());
     out.extend_from_slice(&block[..at]);
@@ -345,7 +358,7 @@ mod tests {
     fn the_property_goes_into_the_ok_propstat() {
         let b = b"<d:response><d:href>/x</d:href><d:propstat><d:prop><oc:fileid>7</oc:fileid></d:prop></d:propstat></d:response>".to_vec();
         assert_eq!(file_id(&b), Some(7));
-        let out = String::from_utf8(insert_prop(b, None)).unwrap();
+        let out = String::from_utf8(insert_props(b, "<nc:system-tags/>")).unwrap();
         assert!(
             out.contains("<oc:fileid>7</oc:fileid><nc:system-tags/></d:prop>"),
             "{out}"

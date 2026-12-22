@@ -1,6 +1,7 @@
 # Update Log
 
 ## 2026-12-22
+* **Update**: PROPFIND and REPORT on the files tree answer `nc:metadata-photos-gps`, `-size`, `-original_date_time` and `-place` ([decision](decisions/nc-photo-albums.md)), pinned by `test_photo_places.py`.
 * **Update**: `places/` lists photos by town ([decision](decisions/nc-photo-albums.md)), from a table of GeoNames built into the binary. Measured on the reference with the same table and pinned by `test_photo_places.py`.
 * **Update**: `PUT` into a [photo album](decisions/nc-photo-albums.md) stores the file in the folder `Photos` and adds it, measured on the reference and pinned by `test_photo_albums.py`. An own album now also tells where its photos are in Files.
 * **Update**: `enoiko nextcloud shares` brings whom [photo albums](decisions/nc-photo-albums.md) are shared with and who added which photo (schema step 107).

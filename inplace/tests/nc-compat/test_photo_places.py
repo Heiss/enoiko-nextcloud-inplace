@@ -8,6 +8,7 @@ tests are skipped.
 from __future__ import annotations
 
 import os
+import re
 import struct
 import subprocess
 import time
@@ -39,13 +40,15 @@ def _photo(position, stem):
         s = round(v * 3600 * 10_000)
         return struct.pack(">6I", s // 36_000_000, 1, s // 600_000 % 60, 1, s % 600_000, 10_000)
 
-    # One directory that points to the GPS directory, then its two values.
-    gps = 8 + 2 + 12 + 4
+    # A directory with the size that points to the GPS directory, then the two
+    # values of that one.
+    gps = 8 + 2 + 3 * 12 + 4
     data = gps + 2 + 4 * 12 + 4
     entry = lambda tag, kind, n, value: struct.pack(">HHI", tag, kind, n) + value  # noqa: E731
     at = lambda offset: struct.pack(">I", offset)  # noqa: E731
     tiff = (b"MM\0*" + at(8)
-            + struct.pack(">H", 1) + entry(0x8825, 4, 1, at(gps)) + at(0)
+            + struct.pack(">H", 3) + entry(0x0100, 4, 1, at(8)) + entry(0x0101, 4, 1, at(8))
+            + entry(0x8825, 4, 1, at(gps)) + at(0)
             + struct.pack(">H", 4)
             + entry(1, 2, 2, b"N\0\0\0") + entry(2, 5, 3, at(data))
             + entry(3, 2, 2, b"E\0\0\0") + entry(4, 5, 3, at(data + 24)) + at(0)
@@ -108,7 +111,7 @@ def test_photos_are_found_by_the_town_they_were_taken_in(target):
         shown = _list(s, muenster)[1:]
         assert "<d:collection/>" in found
         assert props["nbItems"] == str(len(shown))
-        assert props["last-photo"] == shown[0][1]["fileid"]
+        assert props["last-photo"] == shown[0][0].rsplit("/", 1)[1].split("-")[0]
         assert "location" not in props
         home = {h.rstrip("/").rsplit("/", 1)[1]: p for h, p, _ in _list(s, photos + "/")[1:]}
         assert home["places"]["nbItems"] == entries[0][1]["nbItems"]
@@ -158,3 +161,38 @@ def test_a_deleted_photo_leaves_its_place(target):
     _wait_for(target, s, town, name)
     assert s.delete(f"{files}/{name}").status_code == 204
     assert s.request("PROPFIND", town, headers={"Depth": "0"}).status_code == 404
+
+
+def test_files_say_what_a_photo_says(target):
+    """``nc:metadata-photos-*`` was missing below ``files/``."""
+    s, files, _ = _session(target, "Alice")
+    stem = f"pm-{uuid.uuid4().hex[:8]}"
+    photo, note = f"{stem}.jpg", f"{stem}.txt"
+    wanted = ("gps", "size", "original_date_time", "place")
+    body = (f"<d:propfind {NS}><d:prop><oc:fileid/>"
+            + "".join(f"<nc:metadata-photos-{n}/>" for n in wanted) + "</d:prop></d:propfind>")
+
+    def told(name):
+        """What the 200 part says; an empty element is a 404 on either."""
+        r = s.request("PROPFIND", f"{files}/{name}", data=body, headers={"Depth": "0"})
+        assert r.status_code == 207
+        return dict(re.findall(r"<nc:metadata-photos-(\w+)>(.+?)</nc:metadata-photos-", r.text))
+
+    try:
+        assert s.put(f"{files}/{note}", data=b"no photo").status_code == 201
+        _upload(target, s, files, photo, MUENSTER)
+        until = time.monotonic() + 30
+        while "gps" not in told(photo) and time.monotonic() < until:
+            time.sleep(0.5)
+        facts = told(photo)
+        assert facts["gps"] == "<latitude>51.9607</latitude><longitude>7.6261</longitude>"
+        assert facts["size"] == "<width>8</width><height>8</height>"
+        assert abs(int(facts["original_date_time"]) - time.time()) < 600
+        # A reference without a table of towns has none.
+        assert facts.get("place", "Münster") == "Münster"
+        if target.get("target") == "enoiko":
+            assert "place" in facts
+        assert told(note) == {}
+    finally:
+        s.delete(f"{files}/{photo}")
+        s.delete(f"{files}/{note}")

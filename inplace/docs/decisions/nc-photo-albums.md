@@ -76,6 +76,10 @@ indexed. The photos are those of the caller's photo timeline. A place only
 shows them: adding, removing and renaming are a 403. Pinned by
 `test_photo_places.py`.
 
+**`files/` tells what a photo says about itself** when a client asks:
+`nc:metadata-photos-gps`, `-size`, `-original_date_time` and `-place`. The raw
+EXIF (`-exif`, `-ifd0`) and `nc:metadata-blurhash` are not served.
+
 A photo's content comes from the files handler, with ranges and
 conditional requests.
 
@@ -111,6 +115,9 @@ against the 35.0.4 reference and against Enoiko.
 
 # Not yet
 
+* **The size of a photo without EXIF.** Upstream reads width and height from
+  the EXIF only, so `nc:metadata-photos-size` is missing for pictures that
+  have none. Nextcloud measures the picture.
 * **The DAV tree of the app `recognize`** (`/remote.php/dav/recognize/`). It is an
   app of its own and not measured. Faces are found by the
   [photo catalogue](photo-ml-in-rust.md).
