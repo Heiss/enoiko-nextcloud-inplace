@@ -70,9 +70,12 @@ account off.
 * File dates follow Nextcloud's own lower bound
   ([X-OC-Mtime](nc-client-mtime.md)).
 * CI runs the suite against MariaDB. PostgreSQL and SQLite sources were run by
-  hand (`NC_IMPORT_DB=pgsql|sqlite`); repeat that when a query changes.
-* Refused for now, with a message: S3 primary storage, server-side
-  encryption, and uids Enoiko does not allow as user names.
+  hand (`NC_IMPORT_DB=pgsql|sqlite`), as was S3 (`NC_IMPORT_STORAGE=s3`); repeat that when a query changes.
+* Files are read from the data directory or from an S3 bucket used as primary
+  storage, also with several stores or one bucket per account.
+* Refused for now, with a message: other object storages, buckets encrypted
+  with a client's key (`sse_c_key`), server-side encryption, and uids Enoiko
+  does not allow as user names.
 * Tested by `inplace/tests/nc-import/`: a real Nextcloud 35.0.4
   is filled over its own APIs, and each imported account must answer clients
   as it did there.

@@ -55,6 +55,26 @@ def imports(*args: str) -> tuple[int, str]:
     return code, out
 
 
+def take_away(uid: str, fileid: str):
+    """Remove the content of an account's archive.zip; returns the way back."""
+    bucket = os.environ.get("OBJECTSTORE_S3_BUCKET")
+    if not bucket:
+        file, away = SOURCE / f"data/{uid}/files/archive.zip", SOURCE / "data/taken.away"
+        file.rename(away)
+        return lambda: away.rename(file)
+    e = {k: os.environ[f"OBJECTSTORE_S3_{k}"] for k in ("HOST", "PORT", "KEY", "SECRET", "REGION")}
+    kept = SOURCE / "taken.away"
+
+    def curl(*args: str):
+        subprocess.run(["curl", "-sSf", "--aws-sigv4", f"aws:amz:{e['REGION']}:s3", "--user",
+                        f"{e['KEY']}:{e['SECRET']}", *args,
+                        f"http://{e['HOST']}:{e['PORT']}/{bucket}/urn%3Aoid%3A{fileid}"], check=True)
+
+    curl("-o", str(kept))
+    curl("-X", "DELETE")
+    return lambda: curl("-T", str(kept))
+
+
 class Server:
     """The Enoiko under test. Imports run while it is up, as in real life."""
 
@@ -319,15 +339,14 @@ def scenario(server: Server, want: dict):
     server.start()
 
     print("an account with missing content stays switched off until it is complete")
-    victim, away = SOURCE / "data/bob/files/archive.zip", SOURCE / "data/bob.archive.zip"
-    victim.rename(away)
+    bring_back = take_away("bob", users["bob"]["tree"]["archive.zip"]["fileid"])
     try:
         code, out = imports("--user", "bob")
         same(code, 1, "import with a missing file fails")
-        check("files/archive.zip" in out, "the missing file is named", out)
+        check("files/archive.zip: cannot read its content" in out, "the missing file is named", out)
         same(sql("SELECT active FROM auth.users WHERE username = 'bob'"), "f", "bob is switched off")
     finally:
-        away.rename(victim)
+        bring_back()
 
     print("the rest")
     code, out = imports("--all")

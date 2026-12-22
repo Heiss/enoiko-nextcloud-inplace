@@ -17,6 +17,10 @@ generated: { by: claude-code/claude-opus-5-6, at: "2026-12-22T00:20:00Z" }
    database. Where that is reached under another address than `config.php`
    says, set `ENOIKO_NEXTCLOUD_DB_URL` (`mysql://…`, `postgres://…` or
    `sqlite://…`).
+4. With S3 as Nextcloud's primary storage, `config.php` says where the bucket
+   is. If that address is only valid inside Nextcloud's container, set the
+   `OBJECTSTORE_S3_…` variables of Nextcloud's image for the import, all of
+   them: they replace what `config.php` says.
 
 # One account
 

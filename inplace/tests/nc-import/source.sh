@@ -25,12 +25,18 @@ DB_PORT="${NC_IMPORT_DB_PORT:-3307}"
 MARIADB_IMAGE="mariadb@sha256:a106fece95d9c406df814614fb6c7922df0687a04b38810c794223e12758eca0"
 # postgres:18.2-alpine3.23, the image of tests/common.
 PGSQL_IMAGE="postgres@sha256:035b9ab53cfa147d7202b61f5f7782b939ae815b7d6bc81c96b7b42ff1fca950"
+# With NC_IMPORT_STORAGE=s3 Nextcloud keeps its files in this one's bucket.
+S3_CONTAINER=nc-import-s3
+S3_PORT="${NC_IMPORT_S3_PORT:-9010}"
+STORAGE="${NC_IMPORT_STORAGE:-disk}"
+# rustfs/rustfs, pinned by digest.
+S3_IMAGE="rustfs/rustfs@sha256:2b7ab5b97481d4670de29826b09999ec809ad94e1825cec39642023477742620"
 REFERENCE="$HERE/../nc-compat/nc-reference.sh"
 
 log() { echo "[nc-import source] $*"; }
 
 down() {
-    docker rm -f -v "$NC_REF_CONTAINER" "$DB_CONTAINER" >/dev/null 2>&1 || true
+    docker rm -f -v "$NC_REF_CONTAINER" "$DB_CONTAINER" "$S3_CONTAINER" >/dev/null 2>&1 || true
     docker network rm "$NET" >/dev/null 2>&1 || true
     rm -rf "$WORK/source"
 }
@@ -72,9 +78,24 @@ up() {
         done
     fi
 
+    local s3_args="" s3_env=""
+    if [[ "$STORAGE" == s3 ]]; then
+        docker run -d --name "$S3_CONTAINER" --network "$NET" -p "127.0.0.1:$S3_PORT:9000" \
+            -e RUSTFS_ACCESS_KEY=nextcloud -e RUSTFS_SECRET_KEY=nextcloud-s3 "$S3_IMAGE" >/dev/null
+        s3_env="OBJECTSTORE_S3_BUCKET=nextcloud OBJECTSTORE_S3_KEY=nextcloud OBJECTSTORE_S3_SECRET=nextcloud-s3 \
+OBJECTSTORE_S3_SSL=false OBJECTSTORE_S3_USEPATH_STYLE=true OBJECTSTORE_S3_REGION=us-east-1"
+        s3_args="-e ${s3_env// / -e } -e OBJECTSTORE_S3_HOST=$S3_CONTAINER -e OBJECTSTORE_S3_PORT=9000"
+        # The importer reaches it from outside the network.
+        s3_env+=" OBJECTSTORE_S3_HOST=127.0.0.1 OBJECTSTORE_S3_PORT=$S3_PORT"
+        for _ in $(seq 60); do
+            curl -s -o /dev/null "http://127.0.0.1:$S3_PORT/" && break
+            sleep 1
+        done
+    fi
+
     # Accounts that sign in through OpenID Connect come from this app.
     NC_REF_EXTRA_APP="user_oidc v8.11.0 887920504c2f0e0d055abd66225ee7b66d756f50fe5a3739779d6b2ce108633f" \
-    NC_REF_DOCKER_ARGS="--network $NET $db_args" \
+    NC_REF_DOCKER_ARGS="--network $NET $db_args $s3_args" \
         bash "$REFERENCE" up
     log "seeding"
     python3 "$HERE/seed.py" --base-url "http://localhost:$NC_REF_PORT" \
@@ -84,9 +105,10 @@ up() {
     docker stop "$NC_REF_CONTAINER" >/dev/null
     docker cp -q "$NC_REF_CONTAINER:/var/www/html/config" "$WORK/source/config"
     docker cp -q "$NC_REF_CONTAINER:/var/www/html/data" "$WORK/source/data"
-    echo "$ENGINE" >"$WORK/source/engine"
+    echo "$ENGINE $STORAGE" >"$WORK/source/engine"
+    tr ' ' '\n' <<<"$s3_env" >"$WORK/source/s3.env"
     echo "$url" >"$WORK/source/db-url"
-    log "source ready: $WORK/source ($ENGINE)"
+    log "source ready: $WORK/source ($ENGINE, $STORAGE)"
 }
 
 case "${1:-}" in

@@ -1,6 +1,7 @@
 # Update Log
 
 ## 2026-12-22
+* **Update**: The importer reads files from S3 primary storage (`src/inplace/import/store.rs`), tested against a Nextcloud 35.0.4 on an S3 server (`NC_IMPORT_STORAGE=s3`).
 * **Creation**: Decision [Unchanged files keep the ETag they had in Nextcloud](decisions/nc-etags-kept.md): a desktop client switched to an imported account downloads nothing again.
 * **Creation**: Decision [Shares come last, once, and never with more rights than before](decisions/importer-shares-last.md): `enoiko nextcloud shares`, and Nextcloud's other link addresses (`src/inplace/links.rs`).
 * **Update**: The importer brings old file versions with dates and labels ([decision](decisions/importer-runs-per-account.md)); the importer suite compares them over `/remote.php/dav/versions/`.

@@ -16,6 +16,7 @@ use uuid::Uuid;
 
 use super::report::Report;
 use super::source::{Arg, Rec, Source};
+use super::store::Store;
 use super::target::Target;
 use crate::application::ports::storage_ports::FileWritePort;
 use crate::common::mime_detect::refine_content_type;
@@ -111,7 +112,7 @@ pub async fn import(
              JOIN {mimetypes} m ON m.id = f.mimetype \
              LEFT JOIN {filecache_extended} e ON e.fileid = f.fileid \
              WHERE s.id = ? AND f.path <> '' ORDER BY f.path",
-            &[Arg::S(&storage_key(uid))],
+            &[Arg::S(&src.storage_key(uid))],
         )
         .await?
         .iter()
@@ -128,10 +129,7 @@ pub async fn import(
                 .into(),
         );
     }
-    let disk = src.data_dir.join(uid);
-    if !disk.is_dir() {
-        return Err(format!("{} does not exist", disk.display()));
-    }
+    let store = src.store(uid).await?;
 
     let mut placed: Vec<Placed> = Vec::new();
     // Path below the storage → Enoiko folder.
@@ -144,7 +142,7 @@ pub async fn import(
         dst,
         user,
         user_uid: uid,
-        disk: &disk,
+        store: &store,
         bytes: AtomicU64::new(0),
         reused: AtomicU64::new(0),
     };
@@ -252,7 +250,9 @@ pub async fn import(
 
     rep.bytes = run.bytes.load(Ordering::Relaxed);
     rep.reused = run.reused.load(Ordering::Relaxed);
-    unlisted(&disk, &nodes, rep).await;
+    if let Store::Disk(disk) = &store {
+        unlisted(disk, &nodes, rep).await;
+    }
     verify(dst, drive.id, &nodes, rep).await
 }
 
@@ -272,7 +272,7 @@ struct Run<'a> {
     dst: &'a Target,
     user: Uuid,
     user_uid: &'a str,
-    disk: &'a Path,
+    store: &'a Store,
     bytes: AtomicU64,
     reused: AtomicU64,
 }
@@ -343,31 +343,23 @@ impl Run<'_> {
         name: &str,
         mime: &str,
     ) -> Result<(String, u64, String), String> {
-        let path = self.disk.join(&n.path);
-        let mut f = tokio::fs::File::open(&path)
-            .await
-            .map_err(|e| format!("cannot read its content: {e}"))?;
-        let on_disk = f.metadata().await.map_err(|e| e.to_string())?;
-        if !on_disk.is_file() {
-            return Err("is not a regular file on disk".into());
-        }
-        let on_disk = on_disk.len();
+        let (mut f, size) = self.store.open(&n.path, n.fileid).await?;
         // Cut short by a full disk, or changed behind Nextcloud's back:
         // either way not the file its clients know.
-        if n.size >= 0 && n.size as u64 != on_disk {
+        if n.size >= 0 && n.size as u64 != size {
             return Err(format!(
-                "has {on_disk} bytes on disk, but {} according to Nextcloud; restore it, or let \
+                "has {size} bytes in its storage, but {} according to Nextcloud; restore it, or let \
                  `occ files:scan` accept it",
                 n.size
             ));
         }
-        let mut head = vec![0u8; SNIFF.min(on_disk as usize)];
+        let mut head = vec![0u8; SNIFF.min(size as usize)];
         f.read_exact(&mut head)
             .await
             .map_err(|e| format!("cannot read its content: {e}"))?;
         let mime = refine_content_type(&head, name, mime);
 
-        let hash = match self.stored_before(n, on_disk).await? {
+        let hash = match self.stored_before(n, size).await? {
             Some(h) => {
                 self.reused.fetch_add(1, Ordering::Relaxed);
                 h
@@ -377,24 +369,24 @@ impl Run<'_> {
                 let content =
                     stream::once(async move { Ok::<_, std::io::Error>(Bytes::from(head)) })
                         .chain(rest);
-                let stored = self
+                let new = self
                     .dst
                     .blobs
                     .store_from_stream(content, Some(mime.clone()))
                     .await
                     .map_err(|e| format!("cannot store its content: {e}"))?;
                 // Changed while it was read: Nextcloud is still running.
-                if stored.size() != on_disk {
-                    self.dst.blobs.release_uncommitted(stored.hash()).await;
+                if new.size() != size {
+                    self.dst.blobs.release_uncommitted(new.hash()).await;
                     return Err(format!(
-                        "changed while it was read ({} of {on_disk} bytes)",
-                        stored.size()
+                        "changed while it was read ({} of {size} bytes)",
+                        new.size()
                     ));
                 }
-                stored.hash().to_owned()
+                new.hash().to_owned()
             }
         };
-        self.bytes.fetch_add(on_disk, Ordering::Relaxed);
+        self.bytes.fetch_add(size, Ordering::Relaxed);
         sqlx::query(
             "INSERT INTO inplace.nc_import_content (nc_fileid, etag, size, blob_hash)
              VALUES ($1, $2, $3, $4) ON CONFLICT (nc_fileid) DO UPDATE
@@ -402,12 +394,12 @@ impl Run<'_> {
         )
         .bind(n.fileid)
         .bind(&n.etag)
-        .bind(on_disk as i64)
+        .bind(size as i64)
         .bind(&hash)
         .execute(self.dst.pool.as_ref())
         .await
         .map_err(db)?;
-        Ok((hash, on_disk, mime))
+        Ok((hash, size, mime))
     }
 
     async fn file(&self, n: &Node, folder: Uuid) -> Result<Uuid, String> {
@@ -601,7 +593,7 @@ async fn version_labels(src: &Source, uid: &str) -> Result<HashMap<(i64, i64), S
             "SELECT int(v.file_id) AS file_id, int(v.\"timestamp\") AS ts, text(v.metadata) AS metadata \
              FROM {files_versions} v JOIN {filecache} f ON f.fileid = v.file_id \
              JOIN {storages} s ON s.numeric_id = f.storage WHERE s.id = ?",
-            &[Arg::S(&storage_key(uid))],
+            &[Arg::S(&src.storage_key(uid))],
         )
         .await?
         .iter()
@@ -633,28 +625,12 @@ fn version_of(path: &str) -> Option<(String, i64)> {
     cut(version).map(|(base, ts)| (format!("files_trashbin/files/{base}.d{deleted}"), ts))
 }
 
-/// `oc_storages.id` of an account's own files. Over 64 characters it is
-/// stored as its MD5.
-fn storage_key(uid: &str) -> String {
-    let home = format!("home::{uid}");
-    if home.len() > 64 {
-        md5_hex(home.as_bytes())
-    } else {
-        home
-    }
-}
-
 fn db(e: sqlx::Error) -> String {
     format!("Enoiko database: {e}")
 }
 
 fn split(path: &str) -> (&str, &str) {
     path.rsplit_once('/').unwrap_or(("", path))
-}
-
-fn md5_hex(data: &[u8]) -> String {
-    use md5::{Digest, Md5};
-    hex::encode(Md5::digest(data))
 }
 
 /// Keep the ids Enoiko hands out on its own clear of Nextcloud's.

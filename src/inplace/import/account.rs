@@ -487,7 +487,7 @@ async fn left_behind(src: &Source, acc: &NcAccount, rep: &mut Report) -> Result<
              JOIN {filecache} f ON text(f.fileid) = m.objectid \
              JOIN {storages} s ON s.numeric_id = f.storage \
              WHERE m.objecttype = 'files' AND s.id = ?",
-            &format!("home::{}", acc.uid),
+            &src.storage_key(&acc.uid),
             "tag assignments on files not imported yet",
         ),
         (

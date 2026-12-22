@@ -11,6 +11,7 @@
 #
 # Knobs: BUILD_TARGET=debug|release|ci (default debug, must be built),
 #        NC_IMPORT_DB=mariadb|pgsql|sqlite, the database under Nextcloud,
+#        NC_IMPORT_STORAGE=disk|s3, where Nextcloud keeps its files,
 #        NC_IMPORT_KEEP=1 leaves server and databases running.
 #
 # Requires: docker, python3 (>= 3.11)
@@ -29,7 +30,8 @@ die() { echo "[nc-import] ERROR: $*" >&2; exit 1; }
 [[ -x "$BIN" ]] || die "$BIN is not built (cargo build --features dev --bin enoiko)"
 
 if [[ "${1:-}" == "--reseed" || ! -f "$WORK/expected.json" || ! -d "$WORK/source/data" ]] \
-    || [[ "$(cat "$WORK/source/engine" 2>/dev/null)" != "${NC_IMPORT_DB:-mariadb}" ]] \
+    || [[ "$(cat "$WORK/source/engine" 2>/dev/null)" != "${NC_IMPORT_DB:-mariadb} ${NC_IMPORT_STORAGE:-disk}" ]] \
+    || { [[ "${NC_IMPORT_STORAGE:-disk}" == s3 ]] && ! docker ps --format '{{.Names}}' | grep -qx nc-import-s3; } \
     || { [[ "${NC_IMPORT_DB:-mariadb}" != sqlite ]] && ! docker ps --format '{{.Names}}' | grep -qx nc-import-db; }; then
     bash "$HERE/source.sh" up
 fi
@@ -52,6 +54,8 @@ OXICLOUD_SERVER_PORT=$PORT
 OXICLOUD_STORAGE_PATH="$WORK/storage"
 OXICLOUD_NEXTCLOUD_INSTANCE_ID="$(sed -n "s/.*'instanceid' => '\(.*\)'.*/\1/p" "$WORK/source/config/config.php")"
 ENOIKO_NEXTCLOUD_DB_URL="$(cat "$WORK/source/db-url")"
+# shellcheck source=/dev/null
+source "$WORK/source/s3.env"
 set +a
 rm -rf "$WORK/storage" "$WORK/server.log"
 mkdir -p "$WORK/storage"
