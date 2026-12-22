@@ -6,6 +6,12 @@
 //! overlap rules of #906). The Nextcloud path maps 1:1 onto the native one
 //! through the session's chroot, so the request is forwarded there instead
 //! of re-implementing COPY.
+//!
+//! MKCOL: upstream's handler checks only for an existing FOLDER, so MKCOL on
+//! a file's path created a folder of the same name beside it — two resources
+//! under one URL. It also ignored the request body. [`mkcol_refusal`] runs
+//! first and answers what Nextcloud answers for both (litmus
+//! `mkcol_over_plain`, `mkcol_with_body`).
 
 use std::sync::Arc;
 
@@ -16,8 +22,11 @@ use crate::common::di::AppState;
 use crate::interfaces::errors::AppError;
 use crate::interfaces::nextcloud::session::NcSession;
 use crate::interfaces::nextcloud::webdav_handler::{
-    extract_nc_subpath_from_dest, nc_to_internal_path,
+    extract_nc_subpath_from_dest, nc_resolve_or_fallback, nc_to_internal_path,
 };
+
+/// Largest MKCOL body read to tell "empty" from "has a body".
+const MAX_MKCOL_BODY: usize = 4096;
 
 /// COPY `subpath` to the `Destination` header, both on the Nextcloud surface.
 pub async fn handle_copy(
@@ -64,6 +73,43 @@ pub async fn handle_copy(
         tracing::warn!(target: "oxicloud::inplace", src, dst, "native COPY refused the path");
     }
     Ok(resp)
+}
+
+/// The answer to a MKCOL that must not reach upstream's handler, if any.
+///
+/// Nextcloud (sabre/dav) answers 415 to a MKCOL with a body (RFC 4918
+/// §9.3: extended MKCOL is not supported) and 405 when ANY resource exists
+/// at the URL, file or folder. Consumes the body, which upstream's MKCOL
+/// does not read. Existence is probed without an authz check, as upstream's
+/// own folder probe does: the path is inside the caller's chroot.
+pub async fn mkcol_refusal(
+    state: &Arc<AppState>,
+    req: Request<Body>,
+    session: &NcSession,
+    subpath: &str,
+) -> Result<Option<Response<Body>>, AppError> {
+    let body = axum::body::to_bytes(req.into_body(), MAX_MKCOL_BODY)
+        .await
+        .map_err(|_| AppError::unsupported_media_type("MKCOL request body is not supported"))?;
+    if !body.is_empty() {
+        return Ok(Some(status(StatusCode::UNSUPPORTED_MEDIA_TYPE)));
+    }
+    let chroot = session.require_chroot()?;
+    let path = nc_to_internal_path(chroot, subpath)?;
+    if !subpath.trim_matches('/').is_empty()
+        && nc_resolve_or_fallback(state, &path, chroot.drive_id)
+            .await
+            .is_some()
+    {
+        return Ok(Some(status(StatusCode::METHOD_NOT_ALLOWED)));
+    }
+    Ok(None)
+}
+
+fn status(code: StatusCode) -> Response<Body> {
+    let mut resp = Response::new(Body::empty());
+    *resp.status_mut() = code;
+    resp
 }
 
 /// Mirror `ETag` into `OC-ETag` where upstream set only the former.

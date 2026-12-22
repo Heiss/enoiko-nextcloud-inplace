@@ -68,6 +68,11 @@ def test_litmus(suite, target, recording, tmp_path):
         ["litmus", url, auth[0], auth[1]], capture_output=True, text=True, timeout=600,
         cwd=tmp_path, env={"TESTS": suite, "PATH": "/usr/bin:/bin:/usr/local/bin"},
     )
+    # Kept beside the server log: CI prints it, because an xfailed suite
+    # otherwise hides which litmus tests failed and why.
+    work = Path(__file__).parent / ".work"
+    work.mkdir(exist_ok=True)
+    (work / f"litmus-{suite}.out").write_text(proc.stdout + proc.stderr)
     actual = parse(proc.stdout + proc.stderr)
     assert actual, f"no litmus results parsed:\n{proc.stdout[-2000:]}"
 

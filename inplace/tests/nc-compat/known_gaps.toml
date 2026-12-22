@@ -22,10 +22,6 @@ item = 6
 reason = "creating a link needs sharing:rw, which app passwords do not carry (decision pending)"
 item = 5
 
-["litmus.basic"]
-reason = "mkcol_over_plain and mkcol_with_body fail (Nextcloud passes)"
-item = 5
-
 ["litmus.props"]
 reason = "propget after PROPPATCH fails in 3 tests (dead properties not stored)"
 item = 5

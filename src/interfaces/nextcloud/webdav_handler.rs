@@ -278,7 +278,13 @@ pub async fn handle_nc_webdav(
         "GET" => handle_get(state, &session, &subpath, req.headers()).await,
         "PUT" => handle_put(state, req, &session, &subpath).await,
         "PATCH" => handle_patch(state, req, &session, &subpath).await,
-        "MKCOL" => handle_mkcol(state, &session, &subpath).await,
+        // inplace seam: body and existing-file refusals before upstream's MKCOL.
+        "MKCOL" => {
+            match crate::inplace::files::mkcol_refusal(&state, req, &session, &subpath).await? {
+                Some(refused) => Ok(refused),
+                None => handle_mkcol(state, &session, &subpath).await,
+            }
+        }
         "DELETE" => handle_delete(state, &session, &subpath).await,
         "MOVE" => handle_move(state, req, &session, &subpath).await,
         // inplace seam: COPY forwarded to the native /webdav/ implementation.
