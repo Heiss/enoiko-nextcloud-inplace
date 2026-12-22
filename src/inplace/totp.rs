@@ -83,6 +83,23 @@ fn decrypt(key: &[u8; 32], nonce: &[u8], ct: &[u8]) -> Option<Vec<u8>> {
         .ok()
 }
 
+/// The layer's at-rest key for other secrets (the push signing keys):
+/// `(nonce, ciphertext, key id)`.
+pub(super) fn seal(plain: &[u8]) -> Result<(Vec<u8>, Vec<u8>, String), DomainError> {
+    let k = key()?;
+    let (nonce, ct) = encrypt(k, plain)?;
+    Ok((nonce, ct, key_id(k)))
+}
+
+/// The inverse of [`seal`]; `None` for another key or a damaged row.
+pub(super) fn open(nonce: &[u8], ct: &[u8], kid: &str) -> Option<Vec<u8>> {
+    let k = key().ok()?;
+    if key_id(k) != kid {
+        return None;
+    }
+    decrypt(k, nonce, ct)
+}
+
 const B32: &[u8; 32] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 
 /// RFC 4648 base32 without padding, as authenticator apps expect.

@@ -62,8 +62,12 @@ fn capabilities_response(state: &AppState, ocs_version: u8) -> Response {
         [1u8, 2u8].map(|v| {
             let mut payload =
                 capabilities_payload(&base_url, emulated, &version_string, max_chunk_size, v);
-            // inplace seam: the layer's apps (notes, files_sharing).
-            crate::inplace::capabilities::extend(&mut payload);
+            // inplace seam: the layer's apps (notes, files_sharing, password_policy).
+            crate::inplace::capabilities::extend(
+                &mut payload,
+                &base_url,
+                state.core.config.auth.min_password_length,
+            );
             bytes::Bytes::from(
                 serde_json::to_vec(&payload).expect("static capabilities JSON serializes"),
             )

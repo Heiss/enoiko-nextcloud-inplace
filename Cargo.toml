@@ -318,6 +318,8 @@ tract-onnx = "0.23.12"
 # Nextcloud in-place layer: TOTP codes (src/inplace/totp.rs).
 hmac = "0.13.0"
 sha1 = "0.11.0"
+rsa = { version = "0.9.10", default-features = false, features = ["std", "pem", "sha2"] }
+sha1_010 = { version = "0.10", package = "sha1", default-features = false }
 
 [features]
 default = []

@@ -44,3 +44,5 @@
 * [Comments on files in the layer, as Nextcloud's comments app](nc-comments.md) - /remote.php/dav/comments, oc:comments-* props, mention notifications.
 * [Online status in the layer, as Nextcloud's user_status app](nc-user-status.md) - heartbeat, status, messages, others' status.
 * [Provisioning API in the layer, with the login password for administrators](nc-provisioning.md) - cloud/users and cloud/groups, and the password door.
+* [Push notifications to the official apps through their push proxy](nc-push.md) - device registration and encrypted delivery as the notifications app does it.
+* [Password policy capability and calls, advertising only what Enoiko enforces](nc-password-policy.md) - generate and validate for link passwords.

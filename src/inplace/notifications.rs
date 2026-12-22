@@ -115,6 +115,49 @@ async fn unread(state: &AppState, user: &AuthUser) -> Result<Vec<(i64, Value)>, 
         .collect())
 }
 
+/// One unread notification as the push proxy carries it (`push.rs`): its
+/// number and its line, rendered as the list renders it. `None` when it
+/// is read, hidden or has no words.
+pub(super) async fn for_push(state: &AppState, pool: &PgPool, id: Uuid) -> Option<(i64, Value)> {
+    type Row = (
+        Uuid,
+        Uuid,
+        String,
+        Value,
+        chrono::DateTime<chrono::Utc>,
+        Option<chrono::DateTime<chrono::Utc>>,
+        Option<String>,
+    );
+    let row: Option<Row> = sqlx::query_as(
+        "SELECT n.id, n.user_id, n.kind, n.payload, n.created_at, n.read_at, u.username
+           FROM notif.notifications n JOIN auth.users u ON u.id = n.user_id
+          WHERE n.id = $1",
+    )
+    .bind(id)
+    .fetch_optional(pool)
+    .await
+    .ok()
+    .flatten();
+    let (id, user_id, kind, payload, created_at, read_at, username) = row?;
+    let n = Notification {
+        id,
+        user_id,
+        kind,
+        payload,
+        created_at,
+        read_at,
+    };
+    if n.read_at.is_some() || !visible(state, pool, user_id, &n).await {
+        return None;
+    }
+    let base = state.core.config.base_url();
+    let words = words(pool, &base, &n).await?;
+    let nid = *numbers(pool, &[n.id]).await.ok()?.get(&n.id)?;
+    let username: Arc<str> = Arc::from(username.unwrap_or_default().as_str());
+    let uid = super::nc_uid::resolve(Some(pool), user_id, &username).await;
+    Some((nid, words.render(nid, &uid, &n)))
+}
+
 /// A mention is shown only while its account can see the item, as on
 /// Nextcloud: being named in a comment says nothing about the file.
 async fn visible(state: &AppState, pool: &PgPool, user: Uuid, n: &Notification) -> bool {

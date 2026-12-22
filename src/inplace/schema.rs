@@ -657,6 +657,73 @@ const STEPS: &[(i32, &str)] = &[
          CREATE TRIGGER inplace_nc_activity_comment AFTER INSERT ON inplace.nc_comments
              FOR EACH ROW EXECUTE FUNCTION inplace.nc_activity_comment();",
     ),
+    (
+        20,
+        // Push notifications through Nextcloud's push proxy
+        // (src/inplace/push.rs). One signing key per account, sealed with
+        // the layer's at-rest key; one device per app password, gone with
+        // it. The queue is filled in the transaction that adds or reads a
+        // notification, and only for an account with a device, so it
+        // stays empty on an instance without phones.
+        "CREATE TABLE inplace.nc_push_keys (
+            user_id     UUID PRIMARY KEY REFERENCES auth.users (id) ON DELETE CASCADE,
+            public_key  TEXT NOT NULL,
+            nonce       BYTEA NOT NULL,
+            private_key BYTEA NOT NULL,
+            key_id      TEXT NOT NULL
+         );
+         CREATE TABLE inplace.nc_push_devices (
+            app_password_id   UUID PRIMARY KEY REFERENCES auth.app_passwords (id) ON DELETE CASCADE,
+            user_id           UUID NOT NULL REFERENCES auth.users (id) ON DELETE CASCADE,
+            device_identifier TEXT NOT NULL,
+            device_public_key TEXT NOT NULL,
+            push_token_hash   TEXT NOT NULL,
+            proxy_server      TEXT NOT NULL,
+            app_type          TEXT NOT NULL,
+            created_at        TIMESTAMPTZ NOT NULL DEFAULT now()
+         );
+         CREATE INDEX nc_push_devices_user ON inplace.nc_push_devices (user_id);
+         CREATE TABLE inplace.nc_push_queue (
+            id              BIGSERIAL PRIMARY KEY,
+            user_id         UUID NOT NULL,
+            notification_id UUID NOT NULL,
+            kind            TEXT NOT NULL CHECK (kind IN ('new', 'delete')),
+            -- The number the phones know it by; set for a deletion, which
+            -- outlives the row that holds it.
+            nid             BIGINT
+         );
+         CREATE FUNCTION inplace.nc_push_new() RETURNS trigger AS $$
+         BEGIN
+             INSERT INTO inplace.nc_push_queue (user_id, notification_id, kind)
+             SELECT NEW.user_id, NEW.id, 'new'
+              WHERE NEW.read_at IS NULL AND EXISTS (
+                    SELECT 1 FROM inplace.nc_push_devices WHERE user_id = NEW.user_id);
+             RETURN NULL;
+         END;
+         $$ LANGUAGE plpgsql;
+         -- Read, or deleted while unread: gone from the phones too. Only a
+         -- notification that has a number was ever pushed. BEFORE DELETE,
+         -- because the number goes with the row.
+         CREATE FUNCTION inplace.nc_push_gone() RETURNS trigger AS $$
+         BEGIN
+             IF TG_OP = 'DELETE' AND OLD.read_at IS NOT NULL THEN RETURN OLD; END IF;
+             INSERT INTO inplace.nc_push_queue (user_id, notification_id, kind, nid)
+             SELECT OLD.user_id, OLD.id, 'delete', i.id
+               FROM inplace.nc_notification_ids i
+              WHERE i.notification_id = OLD.id AND EXISTS (
+                    SELECT 1 FROM inplace.nc_push_devices WHERE user_id = OLD.user_id);
+             IF TG_OP = 'DELETE' THEN RETURN OLD; END IF;
+             RETURN NULL;
+         END;
+         $$ LANGUAGE plpgsql;
+         CREATE TRIGGER inplace_nc_push_new AFTER INSERT ON notif.notifications
+             FOR EACH ROW EXECUTE FUNCTION inplace.nc_push_new();
+         CREATE TRIGGER inplace_nc_push_read AFTER UPDATE OF read_at ON notif.notifications
+             FOR EACH ROW WHEN (OLD.read_at IS NULL AND NEW.read_at IS NOT NULL)
+             EXECUTE FUNCTION inplace.nc_push_gone();
+         CREATE TRIGGER inplace_nc_push_deleted BEFORE DELETE ON notif.notifications
+             FOR EACH ROW EXECUTE FUNCTION inplace.nc_push_gone();",
+    ),
     // 100-199: the Nextcloud importer (src/inplace/import/).
     (
         100,
