@@ -10,7 +10,7 @@ use uuid::Uuid;
 use super::report::Report;
 use super::source::{Arg, Source};
 use super::target::Target;
-use super::{activity, files, oauth, pim, two_factor};
+use super::{activity, comments, files, oauth, pim, two_factor};
 use crate::application::ports::auth_ports::AppPasswordStoragePort;
 use crate::application::ports::scope_ports::{Scope, ScopeSet};
 use crate::domain::entities::app_password::{AppPassword, AppPasswordOrigin};
@@ -178,6 +178,7 @@ pub async fn import(
     two_factor::import(src, dst, &acc.uid, id, &mut rep).await?;
     files::import(src, dst, &acc.uid, id, &drive.drive, &mut rep).await?;
     pim::import(src, dst, &acc.uid, id, &mut rep).await?;
+    comments::import(src, dst, &acc.uid, id, &mut rep).await?;
     activities(src, dst, &acc.uid, id, &mut rep).await?;
     left_behind(src, &acc, &mut rep).await?;
 

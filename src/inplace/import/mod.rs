@@ -10,6 +10,7 @@
 mod account;
 mod activity;
 mod albums;
+mod comments;
 mod files;
 mod icrypto;
 mod oauth;

@@ -40,6 +40,8 @@ pub fn extend(payload: &mut Value) {
         files.insert("versioning".into(), true.into());
         files.insert("version_labeling".into(), true.into());
         files.insert("version_deletion".into(), true.into());
+        // `super::dav::comments`.
+        files.insert("comments".into(), true.into());
     }
     if let Some(core) = caps.get_mut("core").and_then(Value::as_object_mut) {
         // Served by `super::legacy_webdav`, as Nextcloud reports it.
@@ -142,6 +144,7 @@ mod tests {
         // the apps hid their version tab.
         assert_eq!(caps["files"]["versioning"], true);
         assert_eq!(caps["files"]["version_labeling"], true);
+        assert_eq!(caps["files"]["comments"], true);
         assert_eq!(caps["core"]["webdav-root"], "remote.php/webdav");
         assert_eq!(caps["theming"]["name"], "Nextcloud");
     }

@@ -208,6 +208,20 @@ class Client:
                             "deleted": prop(props, "nc:trashbin-deletion-time")})
         return sorted(out, key=lambda t: t["segment"])
 
+    def comment(self, fileid: str, message: str):
+        self.request("POST", f"/remote.php/dav/comments/files/{fileid}", ok=(201,),
+                     headers={"Content-Type": "application/json"},
+                     body=json.dumps({"actorType": "users", "verb": "comment", "message": message}).encode())
+
+    def comments(self, fileid: str) -> list[list]:
+        """The comments on a file, newest first, as the account sees them; and
+        how far it has read."""
+        keys = ("oc:actorType", "oc:actorId", "oc:actorDisplayName", "oc:verb", "oc:message",
+                "oc:creationDateTime", "oc:isUnread", "oc:readMarker")
+        _, data = self.request("PROPFIND", f"/remote.php/dav/comments/files/{fileid}", ok=(207,),
+                               headers={"Depth": "1"}, body=propfind_body(*keys))
+        return [[prop(p, k) or "" for k in keys] for p in multistatus(data).values()]
+
     def activities(self) -> list[dict]:
         """The stream on files and shares, newest first. One entry a page:
         Nextcloud folds neighbours into one."""

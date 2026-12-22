@@ -96,6 +96,9 @@ async fn unread(state: &AppState, user: &AuthUser) -> Result<Vec<(i64, Value)>, 
     let base = state.core.config.base_url();
     let mut shown = Vec::new();
     for row in rows {
+        if !visible(state, pool, user.id, &row).await {
+            continue;
+        }
         if let Some(words) = words(pool, &base, &row).await {
             shown.push((row, words));
         }
@@ -110,6 +113,21 @@ async fn unread(state: &AppState, user: &AuthUser) -> Result<Vec<(i64, Value)>, 
             Some((id, words.render(id, &uid, &row)))
         })
         .collect())
+}
+
+/// A mention is shown only while its account can see the item, as on
+/// Nextcloud: being named in a comment says nothing about the file.
+async fn visible(state: &AppState, pool: &PgPool, user: Uuid, n: &Notification) -> bool {
+    if n.kind != super::dav::comments::MENTION_KIND {
+        return true;
+    }
+    let Some(nc_id) = n.payload.get("nc_id").and_then(Value::as_i64) else {
+        return false;
+    };
+    matches!(
+        super::dav::systemtags::find_object(state, pool, user, nc_id).await,
+        Ok(Some(_))
+    )
 }
 
 /// The numbers Nextcloud clients know notifications by. Clients poll, so
@@ -143,6 +161,11 @@ struct Words {
     params: Vec<(&'static str, Value)>,
     link: String,
     action: Option<&'static str>,
+    /// The plain subject, where Nextcloud's differs from the rich one with
+    /// the names put in.
+    plain: Option<String>,
+    /// `(plain, rich, parameters)` of the message line.
+    message: Option<(String, String, Value)>,
 }
 
 fn param<'a>(v: &'a Value, key: &str) -> &'a str {
@@ -168,8 +191,11 @@ async fn words(pool: &PgPool, base: &str, n: &Notification) -> Option<Words> {
                 )],
                 link: format!("{base}{}", path_of(&n.payload)),
                 action: Some("View file"),
+                plain: None,
+                message: None,
             })
         }
+        super::dav::comments::MENTION_KIND => Some(mention_words(base, &n.payload)?),
         kind::SHARE_GRANTED => {
             let p: SharegrantedPayload = serde_json::from_value(n.payload.clone()).ok()?;
             let who: Option<String> =
@@ -198,10 +224,70 @@ async fn words(pool: &PgPool, base: &str, n: &Notification) -> Option<Words> {
                 ],
                 link: format!("{base}/shared-with-me"),
                 action: None,
+                plain: None,
+                message: None,
             })
         }
         _ => None,
     }
+}
+
+/// A mention in a comment, in Nextcloud's words: the subject names the
+/// author and the file, the message is the comment with each mention as a
+/// `{mention-userN}` parameter.
+fn mention_words(base: &str, p: &Value) -> Option<Words> {
+    let nc_id = p.get("nc_id").and_then(Value::as_i64)?;
+    let author = param(p, "author_uid").to_owned();
+    let author_name = param(p, "author_name").to_owned();
+    let file = param(p, "resource_name").to_owned();
+    let (mut plain, mut rich) = (
+        param(p, "message").to_owned(),
+        param(p, "message").to_owned(),
+    );
+    let mut params = serde_json::Map::new();
+    let mentions = p
+        .get("mentions")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    for (i, m) in mentions.iter().enumerate() {
+        let (id, name) = (param(m, "id"), param(m, "name"));
+        let key = format!("mention-user{}", i + 1);
+        for token in [format!("@\"{id}\""), format!("@{id}")] {
+            plain = plain.replace(&token, &format!("@{name}"));
+            rich = rich.replace(&token, &format!("{{{key}}}"));
+        }
+        params.insert(key, json!({ "type": "user", "id": id, "name": name }));
+    }
+    let link = format!("{base}{}", path_of(p));
+    Some(Words {
+        app: "comments",
+        object_type: "comment",
+        object_id: p.get("comment_id")?.to_string(),
+        subject: "{user} mentioned you in a comment on \"{file}\"",
+        params: vec![
+            (
+                "user",
+                json!({ "type": "user", "id": author, "name": author_name }),
+            ),
+            (
+                "file",
+                json!({
+                    "type": "file",
+                    "id": nc_id.to_string(),
+                    "name": file,
+                    "path": file,
+                    "link": format!("{base}/f/{nc_id}"),
+                }),
+            ),
+        ],
+        link,
+        action: Some("Go to file"),
+        plain: Some(format!(
+            "@{author} mentioned you in a comment on \"{file}\""
+        )),
+        message: Some((plain, rich, Value::Object(params))),
+    })
 }
 
 /// Where Enoiko shows the file: its folder, with the file opened.
@@ -221,6 +307,13 @@ impl Words {
         for (key, p) in &self.params {
             subject = subject.replace(&format!("{{{key}}}"), param(p, "name"));
         }
+        if let Some(plain) = &self.plain {
+            subject.clone_from(plain);
+        }
+        let (message, message_rich, message_params) = match &self.message {
+            Some((m, r, p)) => (m.clone(), r.clone(), p.clone()),
+            None => (String::new(), String::new(), json!([])),
+        };
         let params: serde_json::Map<String, Value> = self
             .params
             .iter()
@@ -239,12 +332,12 @@ impl Words {
             "object_type": self.object_type,
             "object_id": self.object_id,
             "subject": subject,
-            "message": "",
+            "message": message,
             "link": self.link,
             "subjectRich": self.subject,
             "subjectRichParameters": params,
-            "messageRich": "",
-            "messageRichParameters": [],
+            "messageRich": message_rich,
+            "messageRichParameters": message_params,
             "icon": "",
             "shouldNotify": true,
             "actions": actions,
@@ -381,6 +474,8 @@ mod tests {
             )],
             link: "https://x/files/1".into(),
             action: Some("View file"),
+            plain: None,
+            message: None,
         };
         let v = words.render(4, "bob", &n);
         assert_eq!(v["subject"], "Reminder for rem.txt");
@@ -401,5 +496,43 @@ mod tests {
             p(json!({"resource_type": "folder", "resource_id": "d"})),
             "/files/d"
         );
+    }
+
+    /// A mention in a comment reads as on the reference: the author and
+    /// file in the subject, the comment with the mention as a parameter.
+    #[test]
+    fn a_mention_reads_like_nextclouds() {
+        let payload = json!({
+            "comment_id": 1, "nc_id": 138, "resource_type": "file", "resource_id": "f",
+            "resource_name": "c.txt", "navigate_folder_id": "d", "author_uid": "bob",
+            "author_name": "bob", "message": "hello @Alice",
+            "mentions": [{"id": "Alice", "name": "Alice Uppercase"}],
+        });
+        let n = Notification {
+            id: Uuid::nil(),
+            user_id: Uuid::nil(),
+            kind: super::super::dav::comments::MENTION_KIND.into(),
+            payload: payload.clone(),
+            created_at: "2026-12-22T15:53:35Z".parse().unwrap(),
+            read_at: None,
+        };
+        let v = mention_words("http://h", &payload)
+            .unwrap()
+            .render(14, "Alice", &n);
+        assert_eq!(v["app"], "comments");
+        assert_eq!(v["object_type"], "comment");
+        assert_eq!(v["object_id"], "1");
+        assert_eq!(v["subject"], "@bob mentioned you in a comment on \"c.txt\"");
+        assert_eq!(
+            v["subjectRich"],
+            "{user} mentioned you in a comment on \"{file}\""
+        );
+        assert_eq!(v["message"], "hello @Alice Uppercase");
+        assert_eq!(v["messageRich"], "hello {mention-user1}");
+        assert_eq!(
+            v["messageRichParameters"]["mention-user1"],
+            json!({"type": "user", "id": "Alice", "name": "Alice Uppercase"})
+        );
+        assert_eq!(v["subjectRichParameters"]["file"]["id"], "138");
     }
 }

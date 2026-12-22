@@ -480,6 +480,10 @@ def scenario(server: Server, want: dict):
              " WHERE f.is_trashed AND u.username = 'alice'"), "1", "a deleted file keeps its versions")
     print("shares, the last step")
     shares(base, want)
+    for fileid, seen in want["comments"].items():
+        for uid, w in seen.items():
+            same(Client(base, uid, users[uid]["app_passwords"][0]).comments(fileid), w,
+                 f"{uid}: comments on {fileid}")
     for uid, w in users.items():
         if "activities" in w:
             got = {e["activity_id"]: e for e in Client(base, uid, w["app_passwords"][0]).activities()}

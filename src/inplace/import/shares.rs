@@ -15,6 +15,7 @@ use uuid::Uuid;
 use super::account;
 use super::activity;
 use super::albums::{self, Collaborator, Photo};
+use super::comments;
 use super::reminders;
 use super::report::{SHOWN, list};
 use super::source::{Rec, Source, timestamp};
@@ -788,9 +789,11 @@ impl Run<'_> {
         Ok(())
     }
 
-    /// The rest of the accounts' activity streams: on files of others.
+    /// What is about files of others: read marks on comments, and the rest
+    /// of the accounts' activity streams.
     async fn activities(&mut self) -> Result<(), String> {
-        for (uid, _) in self.people.sorted() {
+        for (uid, user) in self.people.sorted() {
+            comments::markers(self.src, self.dst, &uid, user).await?;
             let all = self.people.all.iter().cloned();
             let out = activity::carry(self.src, self.dst, &uid, &self.people.here, all).await?;
             self.out.activities += out.added;

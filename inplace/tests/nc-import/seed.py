@@ -22,6 +22,7 @@ import json
 import re
 import subprocess
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -543,6 +544,14 @@ class Seeder:
             "bob": bob.albums()["Family"], "Alice": alice.albums("sharedalbums"),
             "Carol.Smith": carol.albums("sharedalbums")}
         renamed = next(p for p in bob.tree() if p.startswith("Empty folder ("))
+        # Comments on her files, his among them; she has not read his last one.
+        plan = users["Alice"]["tree"]["Documents/plan.md"]["fileid"]
+        for who, on, text in ((bob, plan, "Passt das so?"), (alice, plan, "Ja, @bob 👍 <gut>"),
+                              (bob, plan, "Danke"), (alice, documents, "On a folder")):
+            who.comment(on, text)
+            time.sleep(1.1)  # dates have whole seconds
+        self.expected["comments"] = {on: {c.uid: c.comments(on) for c in (alice, bob)}
+                                     for on in (plan, documents)}
         share(f"/{renamed}", by=bob, shareType=0, shareWith="Carol.Smith", permissions=17)
         # Carol removes the group's folder from her tree.
         carol.delete_file(next(p for p in carol.tree() if p.startswith("Photos (")))
