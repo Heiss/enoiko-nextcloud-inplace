@@ -45,7 +45,11 @@ server of its own.
   surface go through the same verification, lockout and audit path as
   Basic requests with an app password. That needs one seam in the Basic
   auth middleware: it accepts `Bearer` after checking the token's expiry
-  in the grant table. The user sees each client in their app password list
+  in the grant table. The same app password is refused as a Basic
+  password once the access token has expired, as Nextcloud expires the
+  token itself; an `expires_at` on the app password would let the cleanup
+  job delete it, and the grant with it. The user sees each client in their
+  app password list
   and can revoke it there.
 * **Authorize** redirects to an SPA consent page (`/oauth2/authorize`),
   which is behind sign-in like every protected route, so the user signs
