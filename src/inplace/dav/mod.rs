@@ -18,8 +18,9 @@ mod calendars;
 mod collection;
 pub(crate) mod delegate;
 mod principal;
-mod uris;
-mod vcal_header;
+pub(in crate::inplace) mod uris;
+pub(in crate::inplace) mod vcal_header;
+pub(crate) mod vcard;
 pub mod xml;
 
 use std::sync::Arc;

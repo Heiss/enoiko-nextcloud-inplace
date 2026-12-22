@@ -1,5 +1,9 @@
 # Update Log
 
+## 2026-12-22
+* **Creation**: Decision [Contacts are read back as they were written](decisions/nc-vcards-as-written.md), a data loss the importer suite found. Calendar events without `DTEND` or `SUMMARY` are accepted (`src/inplace/ical.rs`), found the same way.
+* **Creation**: Decisions [Accounts are imported one at a time, whole or not at all](decisions/importer-runs-per-account.md) and [Nextcloud app passwords keep working](decisions/nc-app-passwords-keep-working.md), [playbook](playbooks/import-from-nextcloud.md), and the importer suite `inplace/tests/nc-import/` (a real Nextcloud 35.0.4 on MariaDB, filled over its APIs, imported and compared account by account).
+
 ## 2026-12-21
 * **Update**: Capabilities advertise the layer's Notes API (`notes.api_version` 1.3) and the OCS share API (`files_sharing.api_enabled`, public links on, the rest explicitly off), via one seam in `ocs_handler.rs`; pinned by `test_capabilities.py`. `core.capabilities` now differs only in apps the fork does not have.
 * **Creation**: Decision [Calendar objects keep the VCALENDAR header their client sent](decisions/nc-calendar-headers.md); `caldav.event-roundtrip` matches, pinned by `test_calendar_header.py`.

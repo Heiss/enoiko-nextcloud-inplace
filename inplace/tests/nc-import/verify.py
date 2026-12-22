@@ -1,0 +1,269 @@
+#!/usr/bin/env python3
+"""Import the seeded Nextcloud account by account and compare what clients
+read from Enoiko with what they read from Nextcloud (`seed.py --out`).
+
+Runs every check and reports all failures; exit 1 if there is one.
+Standard library only.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import shlex
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+from email.utils import parsedate_to_datetime
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from client import Client, q  # noqa: E402
+
+CLI = os.environ["NC_IMPORT_CLI"]
+SOURCE = Path(os.environ["NC_IMPORT_SOURCE"])
+FAILED: list[str] = []
+
+
+def check(ok: bool, what: str, detail: str = ""):
+    if not ok:
+        FAILED.append(what)
+        print(f"  FAIL {what}" + (f"\n       {detail[:600]}" if detail else ""))
+
+
+def same(got, want, what: str):
+    check(got == want, what, f"got  {got!r}\n       want {want!r}")
+
+
+def cli(*args: str, env: dict | None = None) -> tuple[int, str]:
+    r = subprocess.run([CLI, "nextcloud", *args], capture_output=True, text=True,
+                       env={**os.environ, "RUST_LOG": "error", **(env or {})})
+    return r.returncode, r.stdout + r.stderr
+
+
+FROM = ["--config", str(SOURCE / "config/config.php"), "--data-dir", str(SOURCE / "data")]
+
+
+def imports(*args: str) -> tuple[int, str]:
+    code, out = cli("import", *FROM, *args)
+    print("    " + out.strip().replace("\n", "\n    "))
+    return code, out
+
+
+class Server:
+    """The Enoiko under test. Imports run while it is up, as in real life."""
+
+    def __init__(self, base: str, config: str):
+        self.base, self.config, self.process = base, config, None
+
+    def start(self):
+        with open(os.environ["NC_IMPORT_SERVER_LOG"], "ab") as log:
+            self.process = subprocess.Popen([CLI, "--config", self.config], stdout=log, stderr=log,
+                                            start_new_session=True)
+        for _ in range(180):
+            if self.process.poll() is not None:
+                raise SystemExit("enoiko exited during startup")
+            try:
+                urllib.request.urlopen(f"{self.base}/ready", timeout=5).close()
+                return
+            except OSError:
+                time.sleep(0.5)
+        raise SystemExit("enoiko not ready within 90s")
+
+    def stop(self):
+        self.process.terminate()
+        self.process.wait(30)
+
+
+def sql(stmt: str) -> str:
+    r = subprocess.run([*shlex.split(os.environ["NC_IMPORT_PSQL"]), "-v", "ON_ERROR_STOP=1", "-qtA"],
+                       input=stmt, capture_output=True, text=True)
+    if r.returncode:
+        raise SystemExit(f"psql: {r.stderr}")
+    return r.stdout.strip()
+
+
+def login(base: str, user: str, password: str) -> int:
+    req = urllib.request.Request(f"{base}/api/auth/login", method="POST",
+                                 data=json.dumps({"username": user, "password": password}).encode(),
+                                 headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=60) as r:
+            return r.status
+    except urllib.error.HTTPError as e:
+        return e.code
+
+
+def lines(ics: str) -> list[str]:
+    """Property lines, unfolded, without what a server may add itself."""
+    text = re.sub(r"\r?\n[ \t]", "", ics)
+    return sorted(ln for ln in text.splitlines() if ln and not ln.startswith(("DTSTAMP", "REV:", "PRODID:")))
+
+
+def by_uid(objects: dict[str, str]) -> dict[str, str]:
+    return {f"{name.split('/')[0]}: {re.search(r'^UID:(.*?)\r?$', body, re.M).group(1)}": body
+            for name, body in objects.items()}
+
+
+def compare(base: str, uid: str, want: dict):
+    """One imported account, seen through the client it already had."""
+    print(f"  comparing {uid}")
+    c = Client(base, uid, want["app_passwords"][0])
+    status, body = c.request("GET", "/ocs/v2.php/cloud/user?format=json")
+    same(status, 200, f"{uid}: the old app password still signs in")
+    if status != 200:
+        return
+    data = json.loads(body)["ocs"]["data"]
+    same(data["id"], uid, f"{uid}: uid keeps its spelling")
+    same(data.get("display-name"), want["display_name"], f"{uid}: display name")
+    for i, token in enumerate(want["app_passwords"][1:]):
+        s, _ = Client(base, uid, token).request("GET", "/ocs/v2.php/cloud/user?format=json")
+        same(s, 200, f"{uid}: app password {i + 2} signs in")
+    s, _ = Client(base, uid, "x" * 72).request("GET", "/ocs/v2.php/cloud/user?format=json")
+    same(s, 401, f"{uid}: a wrong app password is refused")
+    if want["password"]:
+        same(login(base, uid, want["password"]), 200, f"{uid}: the login password still works")
+        check(login(base, uid, "Wrong" + want["password"]) in (401, 403), f"{uid}: a wrong password is refused")
+
+    # ── files: the same tree, ids, dates, sizes ──────────────────────────
+    got = c.tree()
+    same(sorted(got), sorted(want["tree"]), f"{uid}: same paths")
+    for path, w in want["tree"].items():
+        g = got.get(path)
+        if g is None:
+            continue
+        g, w = ({**x, "mtime": parsedate_to_datetime(x["mtime"]).timestamp()} for x in (g, w))
+        if not w["dir"]:  # no file dates before 2000 (importer-runs-per-account.md)
+            w["mtime"] = max(w["mtime"], 946_684_800)
+        keys = ["dir", "fileid", "id", "favorite"] + ([] if w["dir"] else ["mtime", "size"])
+        for k in keys:
+            same(g[k], w[k], f"{uid}: {path or '(root)'}: {k}")
+        # Folder dates move when Enoiko touches the folder; the import alone
+        # must not have changed them. The root's is the account's activity.
+        if w["dir"] and path:
+            same(g["mtime"], w["mtime"], f"{uid}: {path}: folder mtime")
+    for path, digest in want["sha256"].items():
+        s, content = c.request("GET", f"{c.files}/{q(path)}")
+        same((s, hashlib.sha256(content).hexdigest()), (200, digest), f"{uid}: {path}: content")
+    same(c.trash(), want["trash"], f"{uid}: trash")
+
+    # ── calendars and contacts ───────────────────────────────────────────
+    cals = f"/remote.php/dav/calendars/{q(uid)}"
+    books = f"/remote.php/dav/addressbooks/users/{q(uid)}"
+    if want["calendars"]:  # else never signed in; Enoiko makes the defaults, as Nextcloud would
+        same(c.collections(cals, "calendar"), want["calendars"], f"{uid}: calendars")
+        same(c.collections(books, "addressbook"), want["addressbooks"], f"{uid}: address books")
+    for home, colls, objects in ((cals, want["calendars"], want["objects"]),
+                                 (books, want["addressbooks"], want["cards"])):
+        # Keyed by UID: Enoiko names every object after it.
+        # Nextcloud's generated collections are not imported, and are empty in
+        # Enoiko: birthdays, and the system address book.
+        got, wanted = ({k: v for k, v in by_uid(x).items()
+                        if not k.startswith(("contact_birthdays:", "z-"))}
+                       for x in (c.objects(home, colls), objects))
+        same(sorted(got), sorted(wanted), f"{uid}: objects in {home}")
+        for key in got.keys() & wanted.keys():
+            same(lines(got[key]), lines(wanted[key]), f"{uid}: {key}")
+
+
+def scenario(server: Server, want: dict):
+    base, users = server.base, want["users"]
+
+    print("check: lists every account, names the one that cannot come over")
+    code, out = cli("check", *FROM)
+    same(code, 1, "check exits 1 when an account cannot be imported")
+    check("eve space" in out and "CANNOT" in out, "check names the refused account", out)
+    code, _ = cli("import", *FROM, "--user", "Alice", "--dry-run")
+    same((code, sql("SELECT COUNT(*) FROM auth.users WHERE username = 'alice'")), (0, "0"),
+         "a dry run writes nothing")
+
+    print("a wrong instance id is refused before anything is written")
+    code, out = cli("import", *FROM, "--user", "Alice", env={"OXICLOUD_NEXTCLOUD_INSTANCE_ID": "other"})
+    same((code, sql("SELECT COUNT(*) FROM auth.users WHERE username = 'alice'")), (2, "0"),
+         "instance id mismatch")
+
+    print("Alice alone, everyone else stays on Nextcloud")
+    code, _ = imports("--user", "Alice")
+    same(code, 0, "import of Alice")
+    compare(base, "Alice", users["Alice"])
+    same(sql("SELECT COUNT(*) FROM auth.users WHERE username IN ('bob','carol.smith','dave','frank')"),
+         "0", "nobody else was imported")
+    s, _ = Client(base, "bob", users["bob"]["app_passwords"][0]).request("GET", "/ocs/v2.php/cloud/user")
+    same(s, 401, "bob cannot sign in yet")
+
+    print("a second import is refused; --replace starts over from stored content")
+    c = Client(base, "Alice", users["Alice"]["app_passwords"][0])
+    c.put_file("only in Enoiko.txt", b"new\n", 1_700_000_000)
+    new_id = c.tree()["only in Enoiko.txt"]["fileid"]
+    highest = max(int(v["fileid"]) for u in users.values() for v in u["tree"].values())
+    check(int(new_id) > highest + 1000, "ids of new files stay clear of Nextcloud's", new_id)
+    code, out = imports("--user", "Alice")
+    same(code, 1, "second import without --replace")
+    check("only in Enoiko.txt" in c.tree(), "a refused import changes nothing")
+    code, out = imports("--user", "Alice", "--replace")
+    same(code, 0, "import --replace")
+    m = re.search(r"(\d+) files in .*?(\d+) already stored", out)
+    check(bool(m) and m.group(1) == m.group(2), "no content is read twice", out)
+    server.stop()  # it still knows the deleted account (playbook)
+    server.start()
+
+    print("an account with missing content stays switched off until it is complete")
+    victim, away = SOURCE / "data/bob/files/archive.zip", SOURCE / "data/bob.archive.zip"
+    victim.rename(away)
+    try:
+        code, out = imports("--user", "bob")
+        same(code, 1, "import with a missing file fails")
+        check("files/archive.zip" in out, "the missing file is named", out)
+        same(sql("SELECT active FROM auth.users WHERE username = 'bob'"), "f", "bob is switched off")
+    finally:
+        away.rename(victim)
+
+    print("the rest")
+    code, out = imports("--all")
+    same(code, 1, "--all reports the account that cannot come over")
+    for uid, w in users.items():
+        if not w.get("disabled"):
+            compare(base, uid, w)
+    same(sql("SELECT active FROM auth.users WHERE username = 'dave'"), "f", "dave stays disabled")
+    s, _ = Client(base, "dave", users["dave"]["app_passwords"][0]).request("GET", "/ocs/v2.php/cloud/user")
+    same(s, 401, "dave cannot sign in")
+    same(sql("SELECT federation_issuer || '|' || federation_subject || '|' || sso_pending"
+             " FROM auth.users WHERE username = 'frank'"),
+         f"{users['Frank']['issuer']}|{users['Frank']['sub']}|false", "Frank's SSO identity is linked")
+    same(sql("SELECT federation_subject IS NULL, sso_pending FROM auth.users WHERE username = 'gina'"),
+         "t|t", "Gina is matched at her first SSO sign-in")
+    same(sql("SELECT storage_quota_bytes FROM auth.users WHERE username = 'alice'"), str(5 << 30),
+         "Alice's quota")
+    # One reference too few and garbage collection deletes a live file's
+    # content; one too many and it is never freed.
+    same(sql("SELECT COUNT(*) FROM storage.chunk_manifests m WHERE ref_count <>"
+             " (SELECT COUNT(*) FROM storage.files f WHERE f.blob_hash = m.file_hash)"), "0",
+         "every stored content is referenced once per file")
+    code, out = cli("status")
+    check(all(f"{u}: imported" in out for u in users), "status lists every account", out)
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--base-url", required=True)
+    ap.add_argument("--server-config", required=True)
+    ap.add_argument("--expected", required=True)
+    a = ap.parse_args()
+    server = Server(a.base_url, a.server_config)
+    server.start()
+    try:
+        scenario(server, json.loads(Path(a.expected).read_text()))
+    finally:
+        if os.environ["NC_IMPORT_KEEP"] != "1":
+            server.stop()
+    print(f"{len(FAILED)} checks failed" if FAILED else "all checks passed")
+    return 1 if FAILED else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

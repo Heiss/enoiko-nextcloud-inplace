@@ -1,0 +1,380 @@
+#!/usr/bin/env python3
+"""Fill the reference Nextcloud with the data the importer has to bring over.
+
+Everything goes in the way it does in real life: files over WebDAV, calendar
+objects over CalDAV, shares over OCS, accounts and app passwords over `occ`.
+So the database holds what Nextcloud itself writes, not what we think it
+writes. While seeding, the script records what a client would read back
+(`--out`), and `verify.py` later asks Enoiko the same questions.
+
+NOT real secrets: every credential here exists only in throwaway containers.
+Standard library only.
+"""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import hashlib
+import io
+import json
+import subprocess
+import sys
+import urllib.parse
+import urllib.request
+import zipfile
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+from client import Client, q  # noqa: E402
+
+FIXTURES = HERE.parents[2] / "tests" / "fixtures"
+
+ACCOUNTS = [
+    # Mixed case, password login: the account the detailed checks use.
+    {"uid": "Alice", "password": "ImportAlice1!", "display_name": "Alice Uppercase",
+     "email": "alice@example.com", "quota": "5 GB"},
+    {"uid": "bob", "password": "ImportBob1!", "display_name": "bob", "email": "bob@example.com"},
+    # No e-mail address: Nextcloud allows it, Enoiko's accounts need one.
+    {"uid": "Carol.Smith", "password": "ImportCarol1!", "display_name": "Carol Smith", "email": None},
+    # Disabled in Nextcloud; must arrive disabled.
+    {"uid": "dave", "password": "ImportDave1!", "display_name": "Dave", "email": "dave@example.com",
+     "disabled": True},
+    # A uid Enoiko usernames cannot hold: must be refused with a reason.
+    {"uid": "eve space", "password": "ImportEve1!", "display_name": "Eve", "email": "eve@example.com"},
+]
+# Signs in through OpenID Connect only (app user_oidc): no local password.
+# Frank has signed in since user_oidc keeps the subject, so his identity can
+# be linked; Gina has not, and has to be matched at her first sign-in.
+OIDC = [
+    {"uid": "Frank", "display_name": "Frank Sso", "email": "frank@example.com", "sub": "sub-frank"},
+    {"uid": "gina", "display_name": "Gina Sso", "email": "gina@example.com", "sub": None},
+]
+ISSUER = "https://idp.example.invalid/application/o/nextcloud/"
+
+T0 = 1_600_000_000  # 2020-09-13; every mtime below is relative to it
+
+
+def docx() -> bytes:
+    return (FIXTURES / "doc-date.docx").read_bytes()
+
+
+def zip_bytes() -> bytes:
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr(zipfile.ZipInfo("inside/readme.txt"), "zipped\n")
+    return buf.getvalue()
+
+
+def noise(seed: str, size: int) -> bytes:
+    """Deterministic, incompressible bytes."""
+    return hashlib.shake_256(seed.encode()).digest(size)
+
+
+def files_for(uid: str) -> dict[str, list[tuple[bytes, int]]]:
+    """path → contents in upload order, each with its mtime. More than one
+    entry makes Nextcloud keep the earlier ones as versions."""
+    fx = lambda n: (FIXTURES / n).read_bytes()  # noqa: E731
+    out: dict[str, list[tuple[bytes, int]]] = {
+        "Documents/report.docx": [(docx(), T0 + 10)],
+        "Documents/letter.odt": [(fx("doc-date.odt"), T0 + 20)],
+        "Documents/scan.pdf": [(fx("doc-date.pdf"), T0 + 30)],
+        "Documents/notes.txt": [(f"{uid}: version {i}\n".encode() * (i + 1), T0 + 100 + i * 5000)
+                                for i in range(4)],
+        "Documents/plan.md": [(f"# Plan of {uid}\n\n- rev {i}\n".encode(), T0 + 200 + i * 90000)
+                              for i in range(3)],
+        "Photos/2020/exif.jpg": [(fx("exif-sample.jpg"), T0 + 40)],
+        "Photos/2020/green.png": [(fx("green-image.png"), T0 + 50), (fx("blue-image.png"), T0 + 7000)],
+        "Photos/clip.mp4": [(fx("container-video.mp4"), T0 + 60)],
+        "Music/song.mp3": [(fx("id3-sample.mp3"), T0 + 70)],
+        "Notes/Shopping list.md": [(b"# Shopping\n- milk\n", T0 + 80)],
+        "archive.zip": [(zip_bytes(), T0 + 90)],
+        "empty.bin": [(b"", T0 + 95)],
+        ".hidden": [(b"dotfile\n", T0 + 96)],
+        # Names that go wrong when a path is escaped, split or folded.
+        "Umlaute äöü ß/Übergröße & Co. 100%.txt": [(b"umlauts\n", T0 + 97)],
+        "emoji \U0001f389/party \U0001f973.txt": [(b"emoji\n", T0 + 98)],
+        "semi;colon #hash +plus 'quote'.txt": [(b"punctuation\n", T0 + 99)],
+        "a/b/c/d/e/f/deep.txt": [(b"deep\n", T0 + 101)],
+        f"{'long-' * 40}name.txt": [(b"long name\n", T0 + 102)],
+        # Same bytes twice, and the same bytes in every account.
+        "dup/one.bin": [(noise("shared", 300_000), T0 + 103)],
+        "dup/two.bin": [(noise("shared", 300_000), T0 + 104)],
+        # 1971 and in the future: both occur in real trees.
+        "old.txt": [(b"epoch\n", 86_400 * 400)],
+        "future.txt": [(b"future\n", 4_000_000_000)],
+    }
+    if uid == "Alice":
+        out["big.bin"] = [(noise("big", 12_000_000), T0 + 105)]
+    return out
+
+
+CAL = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Seed//Client 1.0//EN\r\n%s\r\nEND:VCALENDAR\r\n"
+
+
+def cal(*lines: str) -> bytes:
+    return (CAL % "\r\n".join(lines)).encode()
+
+
+def calendar_objects(uid: str) -> dict[str, bytes]:
+    p = uid.replace(" ", "-").lower()
+    return {
+        f"{p}-simple.ics": cal(
+            "BEGIN:VEVENT", f"UID:{p}-simple", "DTSTAMP:20260101T000000Z",
+            "DTSTART:20260310T090000Z", "DTEND:20260310T100000Z",
+            "SUMMARY:Dentist äöü", "LOCATION:Main St\\, 5", "BEGIN:VALARM", "ACTION:DISPLAY",
+            "DESCRIPTION:Reminder", "TRIGGER:-PT15M", "END:VALARM", "END:VEVENT"),
+        f"{p}-allday.ics": cal(
+            "BEGIN:VEVENT", f"UID:{p}-allday", "DTSTAMP:20260101T000000Z",
+            "DTSTART;VALUE=DATE:20260401", "DTEND;VALUE=DATE:20260403", "SUMMARY:Trip", "END:VEVENT"),
+        # A series with a moved instance: two VEVENTs in one object.
+        f"{p}-series.ics": cal(
+            "BEGIN:VTIMEZONE", "TZID:Europe/Berlin", "BEGIN:STANDARD", "DTSTART:19701025T030000",
+            "RRULE:FREQ=YEARLY;BYMONTH=10;BYDAY=-1SU", "TZOFFSETFROM:+0200", "TZOFFSETTO:+0100",
+            "TZNAME:CET", "END:STANDARD", "BEGIN:DAYLIGHT", "DTSTART:19700329T020000",
+            "RRULE:FREQ=YEARLY;BYMONTH=3;BYDAY=-1SU", "TZOFFSETFROM:+0100", "TZOFFSETTO:+0200",
+            "TZNAME:CEST", "END:DAYLIGHT", "END:VTIMEZONE",
+            "BEGIN:VEVENT", f"UID:{p}-series", "DTSTAMP:20260101T000000Z",
+            "DTSTART;TZID=Europe/Berlin:20260105T180000", "DTEND;TZID=Europe/Berlin:20260105T190000",
+            "RRULE:FREQ=WEEKLY;COUNT=20", "EXDATE;TZID=Europe/Berlin:20260119T180000",
+            "SUMMARY:Training", "END:VEVENT",
+            "BEGIN:VEVENT", f"UID:{p}-series", "DTSTAMP:20260101T000000Z",
+            "RECURRENCE-ID;TZID=Europe/Berlin:20260112T180000",
+            "DTSTART;TZID=Europe/Berlin:20260113T200000", "DTEND;TZID=Europe/Berlin:20260113T210000",
+            "SUMMARY:Training (moved)", "END:VEVENT"),
+        # The object's name is not its UID: Android and iOS do this.
+        f"{p}-4F1B.ics": cal(
+            "BEGIN:VEVENT", f"UID:{p}-other-uid@phone", "DTSTAMP:20260101T000000Z",
+            "DTSTART:20260501T120000Z", "DURATION:PT1H", "SUMMARY:From the phone", "END:VEVENT"),
+    }
+
+
+def todo_objects(uid: str) -> dict[str, bytes]:
+    p = uid.lower()
+    return {
+        f"{p}-todo.ics": cal(
+            "BEGIN:VTODO", f"UID:{p}-todo", "DTSTAMP:20260101T000000Z", "SUMMARY:Buy paint",
+            "DUE:20260601T100000Z", "PRIORITY:1", "STATUS:NEEDS-ACTION", "END:VTODO"),
+        f"{p}-done.ics": cal(
+            "BEGIN:VTODO", f"UID:{p}-done", "DTSTAMP:20260101T000000Z", "SUMMARY:Call back",
+            "STATUS:COMPLETED", "COMPLETED:20260102T080000Z", "PERCENT-COMPLETE:100", "END:VTODO"),
+    }
+
+
+def cards(uid: str) -> dict[str, bytes]:
+    p = uid.lower()
+    photo = base64.b64encode((FIXTURES / "green-image.png").read_bytes()[:3000]).decode()
+    return {
+        f"{p}-erika.vcf": (
+            "BEGIN:VCARD\r\nVERSION:3.0\r\nPRODID:-//Seed//EN\r\n"
+            f"UID:{p}-erika\r\nFN:Erika Müller\r\nN:Müller;Erika;;;\r\n"
+            "EMAIL;TYPE=HOME:erika@example.com\r\nEMAIL;TYPE=WORK:erika@work.example.com\r\n"
+            "TEL;TYPE=CELL:+49 170 0000000\r\nADR;TYPE=HOME:;;Weg 1;Berlin;;10115;Germany\r\n"
+            "ORG:Example GmbH;Sales\r\nBDAY:19800102\r\nNOTE:Line one\\nline two\r\n"
+            "CATEGORIES:Family,Work\r\nX-SOCIALPROFILE;TYPE=mastodon:https://example.com/@erika\r\n"
+            "END:VCARD\r\n").encode(),
+        f"{p}-photo.vcf": (
+            "BEGIN:VCARD\r\nVERSION:4.0\r\n"
+            f"UID:{p}-photo\r\nFN:Photo Person\r\nPHOTO:data:image/png;base64,{photo}\r\n"
+            "BDAY:--0229\r\nANNIVERSARY:20100607\r\nTEL;TYPE=cell;PREF=1:+49 170 1111111\r\n"
+            "END:VCARD\r\n").encode(),
+    }
+
+
+class Seeder:
+    def __init__(self, base_url: str, container: str):
+        self.base = base_url.rstrip("/")
+        self.container = container
+        self.expected: dict = {"users": {}, "refused": ["eve space"], "shares": []}
+
+    def occ(self, *args: str, env: dict | None = None, stdin: str | None = None) -> str:
+        cmd = ["docker", "exec", "-i", "-u", "www-data"]
+        for k, v in (env or {}).items():
+            cmd += ["-e", f"{k}={v}"]
+        cmd += [self.container, "php", "occ", "--no-interaction", *args]
+        r = subprocess.run(cmd, capture_output=True, text=True, input=stdin)
+        if r.returncode != 0:
+            raise SystemExit(f"occ {' '.join(args)}: {r.stdout}{r.stderr}")
+        return r.stdout
+
+    def create(self, u: dict):
+        self.occ("user:add", "--password-from-env", f"--display-name={u['display_name']}", u["uid"],
+                 env={"OC_PASS": u["password"]})
+        if u.get("email"):
+            self.occ("user:setting", u["uid"], "settings", "email", u["email"])
+        if u.get("quota"):
+            self.occ("user:setting", u["uid"], "files", "quota", u["quota"])
+
+    def token(self, u: dict, name: str) -> str:
+        out = self.occ("user:auth-tokens:add", f"--name={name}", "--password-from-env", u["uid"],
+                       env={"OC_PASS": u["password"]})
+        return out.strip().splitlines()[-1].strip()
+
+    def fill(self, u: dict) -> dict:
+        """One account's own data. Returns what a client reads back."""
+        uid = u["uid"]
+        token = self.token(u, "Pixel 9 (Nextcloud Android)")
+        second = self.token(u, "Desktop")
+        # The first login with the password makes Nextcloud create the default
+        # calendar and address book; an app password does not count as one.
+        Client(self.base, uid, u["password"]).request(
+            "GET", "/ocs/v2.php/cloud/user?format=json", ok=(200,))
+        c = Client(self.base, uid, token)
+
+        for path, revs in files_for(uid).items():
+            c.mkdirs(path.rsplit("/", 1)[0] if "/" in path else "")
+            for body, mtime in revs:
+                c.put_file(path, body, mtime)
+        c.mkdirs("Empty folder")
+        for path in ("Documents/plan.md", "Photos"):
+            c.favorite(path)
+
+        # Trash: a file, two files of one name, and a folder with content.
+        c.mkdirs("Trashed folder/sub")
+        c.put_file("Trashed folder/sub/inner.txt", b"inner\n", T0 + 300)
+        c.put_file("gone.txt", b"first gone\n", T0 + 301)
+        c.delete_file("gone.txt")
+        c.put_file("gone.txt", b"second gone\n", T0 + 302)
+        c.put_file("Documents/draft.txt", b"draft 1\n", T0 + 303)
+        c.put_file("Documents/draft.txt", b"draft 2, longer\n", T0 + 9303)
+        c.delete_file("Documents/draft.txt")
+        c.delete_file("Trashed folder")
+        import time
+        time.sleep(1.1)  # the second gone.txt gets its own deletion second
+        c.delete_file("gone.txt")
+
+        cals = f"/remote.php/dav/calendars/{q(uid)}"
+        c.request("MKCALENDAR", f"{cals}/work/", body=(
+            '<?xml version="1.0"?><c:mkcalendar xmlns:d="DAV:" '
+            'xmlns:c="urn:ietf:params:xml:ns:caldav" xmlns:a="http://apple.com/ns/ical/">'
+            "<d:set><d:prop><d:displayname>Work &amp; Co</d:displayname>"
+            "<a:calendar-color>#FF7A66</a:calendar-color></d:prop></d:set></c:mkcalendar>"
+        ).encode(), ok=(201,))
+        for name, body in calendar_objects(uid).items():
+            c.request("PUT", f"{cals}/personal/{q(name)}", body=body, ok=(201,),
+                      headers={"Content-Type": "text/calendar; charset=utf-8"})
+        for name, body in todo_objects(uid).items():
+            c.request("PUT", f"{cals}/work/{q(name)}", body=body, ok=(201,),
+                      headers={"Content-Type": "text/calendar; charset=utf-8"})
+        # Deleted again: sits in Nextcloud's calendar trashbin.
+        c.request("PUT", f"{cals}/work/deleted.ics", ok=(201,), body=cal(
+            "BEGIN:VEVENT", f"UID:{uid.lower()}-deleted", "DTSTAMP:20260101T000000Z",
+            "DTSTART:20260310T090000Z", "SUMMARY:Cancelled", "END:VEVENT"),
+            headers={"Content-Type": "text/calendar; charset=utf-8"})
+        c.request("DELETE", f"{cals}/work/deleted.ics", ok=(204,))
+        books = f"/remote.php/dav/addressbooks/users/{q(uid)}"
+        for name, body in cards(uid).items():
+            c.request("PUT", f"{books}/contacts/{q(name)}", body=body, ok=(201,),
+                      headers={"Content-Type": "text/vcard; charset=utf-8"})
+
+        return {
+            "password": u["password"],
+            "app_passwords": [token, second],
+            "display_name": u["display_name"],
+            "email": u.get("email"),
+            "tree": c.tree(),
+            "sha256": {p: hashlib.sha256(r[-1][0]).hexdigest() for p, r in files_for(uid).items()},
+            "versions": {p: [{"sha256": hashlib.sha256(b).hexdigest(), "mtime": m, "size": len(b)}
+                             for b, m in r[:-1]]
+                         for p, r in files_for(uid).items() if len(r) > 1},
+            "favorites": c.favorites(),
+            "trash": c.trash(),
+            "calendars": c.collections(cals, "calendar"),
+            "addressbooks": c.collections(books, "addressbook"),
+            "objects": c.objects(cals, c.collections(cals, "calendar")),
+            "cards": c.objects(books, c.collections(books, "addressbook")),
+        }
+
+    def oidc_accounts(self):
+        """What user_oidc leaves behind: rows in oc_user_oidc, none in oc_users.
+        There is no identity provider here, so the rows are written directly."""
+        self.occ("user_oidc:provider", "sso", "--clientid=nc", "--clientsecret=not-a-secret",
+                 "--discoveryuri=http://idp.example.invalid/.well-known/openid-configuration")
+        for i, u in enumerate(OIDC):
+            sub = f"'{u['sub']}'" if u["sub"] else "NULL"
+            provider = "(SELECT MAX(id) FROM oc_user_oidc_providers)"
+            self.sql("INSERT INTO oc_user_oidc (user_id, display_name, provider_id, sub) VALUES "
+                     f"('{u['uid']}', '{u['display_name']}', {provider}, {sub})")
+            if u["sub"]:
+                self.sql("INSERT INTO oc_user_oidc_sessions (sid, sub, iss, authtoken_id, nc_session_id,"
+                         " created_at, user_id, provider_id) VALUES "
+                         f"('sid{i}', {sub}, '{ISSUER}', 0, 'nc{i}', {T0}, '{u['uid']}', {provider})")
+            self.occ("user:setting", u["uid"], "settings", "email", u["email"])
+            token = self.occ("user:auth-tokens:add", "--name=Phone", u["uid"]).strip().splitlines()[-1]
+            c = Client(self.base, u["uid"], token)
+            c.request("GET", "/ocs/v2.php/cloud/user?format=json", ok=(200,))
+            c.put_file("sso.txt", b"from sso\n", T0 + 1)
+            cals = f"/remote.php/dav/calendars/{q(u['uid'])}"
+            books = f"/remote.php/dav/addressbooks/users/{q(u['uid'])}"
+            self.expected["users"][u["uid"]] = {
+                "password": None, "sub": u["sub"], "issuer": ISSUER if u["sub"] else None,
+                "app_passwords": [token], "display_name": u["display_name"], "email": u["email"],
+                "tree": c.tree(), "favorites": [], "trash": [],
+                "sha256": {"sso.txt": hashlib.sha256(b"from sso\n").hexdigest()},
+                "calendars": c.collections(cals, "calendar"),
+                "addressbooks": c.collections(books, "addressbook"),
+                "objects": c.objects(cals, c.collections(cals, "calendar")),
+                "cards": c.objects(books, c.collections(books, "addressbook")), "versions": {}}
+
+    def sql(self, stmt: str):
+        subprocess.run(["docker", "exec", "nc-import-mariadb", "mariadb", "-unextcloud", "-pnextcloud",
+                        "nextcloud", "-e", stmt], check=True)
+
+    def shares(self):
+        """Cross-account state, imported by the separate last step."""
+        users = self.expected["users"]
+        alice = Client(self.base, "Alice", users["Alice"]["app_passwords"][0])
+        self.occ("group:add", "family")
+        self.occ("group:adduser", "family", "bob")
+        self.occ("group:adduser", "family", "Carol.Smith")
+
+        def share(path, **kw):
+            data = urllib.parse.urlencode({"path": path, **kw}).encode()
+            _, body = alice.request("POST", "/ocs/v2.php/apps/files_sharing/api/v1/shares?format=json",
+                                    body=data, ok=(200,),
+                                    headers={"Content-Type": "application/x-www-form-urlencoded"})
+            d = json.loads(body)["ocs"]["data"]
+            self.expected["shares"].append({"path": path, "type": d["share_type"],
+                                            "with": d.get("share_with"), "token": d.get("token"),
+                                            "permissions": d["permissions"], "label": d.get("label"),
+                                            "password": kw.get("password")})
+
+        share("/Documents", shareType=0, shareWith="bob", permissions=1)
+        share("/Photos", shareType=1, shareWith="family", permissions=15)
+        share("/archive.zip", shareType=3)
+        share("/Music", shareType=3, password="LinkSecret1!", label="For the band",
+              expireDate="2099-12-31")
+        # Alice's work calendar for bob, read-write.
+        alice.request("POST", "/remote.php/dav/calendars/Alice/work/", ok=(200, 204), body=(
+            '<?xml version="1.0"?><o:share xmlns:d="DAV:" xmlns:o="http://owncloud.org/ns">'
+            "<o:set><d:href>principal:principals/users/bob</d:href><o:read-write/></o:set></o:share>"
+        ).encode(), headers={"Content-Type": "application/xml"})
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--base-url", required=True)
+    ap.add_argument("--container", required=True)
+    ap.add_argument("--out", required=True)
+    a = ap.parse_args()
+    s = Seeder(a.base_url, a.container)
+    for u in ACCOUNTS:  # one at a time: parallel user:add calls collide in Nextcloud
+        s.create(u)
+    with ThreadPoolExecutor(4) as pool:
+        active = [u for u in ACCOUNTS if u["uid"] != "eve space"]
+        for u, got in zip(active, pool.map(s.fill, active)):
+            s.expected["users"][u["uid"]] = got
+    s.oidc_accounts()
+    s.shares()
+    for u in ACCOUNTS:
+        if u.get("disabled"):
+            s.occ("user:disable", u["uid"])
+            s.expected["users"][u["uid"]]["disabled"] = True
+    Path(a.out).write_text(json.dumps(s.expected, indent=1, ensure_ascii=False))
+    print(f"[nc-import seed] {len(s.expected['users'])} accounts → {a.out}")
+
+
+if __name__ == "__main__":
+    main()

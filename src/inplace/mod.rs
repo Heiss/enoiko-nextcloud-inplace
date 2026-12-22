@@ -8,8 +8,11 @@
 pub mod capabilities;
 pub mod dav;
 pub mod files;
+pub mod ical;
+pub mod import;
 pub mod legacy_webdav;
 pub mod nc_profile;
+pub mod nc_tokens;
 pub mod nc_uid;
 pub mod notes;
 pub mod ocs_user;

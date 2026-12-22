@@ -31,7 +31,11 @@ explains why seams are kept this small.
 | `src/interfaces/nextcloud/status_handler.rs` | `productname` is `Nextcloud` and `extendedSupport: false` is added to the status.php body | keep upstream's side, change the name and re-add the key |
 | `tests/api/nc_status_capabilities.hurl` | asserts `productname == "Nextcloud"` | keep upstream's side, change the one assertion |
 | `tests/webdav/test_nc_move_copy_delete_trash.sh` | G7 pins COPY working (201, Overwrite: F → 412) instead of upstream's 405 | keep upstream's side, re-apply the G7 block |
-| `Cargo.toml`, `Cargo.lock` | `font8x8` dependency (text previews) | take upstream's side, re-run `cargo add font8x8@0.3.1` |
+| `Cargo.toml`, `Cargo.lock` | `font8x8` dependency (text previews); sqlx features `mysql`, `sqlite`, `any` (importer) | take upstream's side, re-run `cargo add font8x8@0.3.1`, re-add the three sqlx features |
+| `src/domain/entities/calendar_event.rs` | `from_ical` accepts an event without `SUMMARY` (empty title) and without `DTEND` (`inplace::ical::end_without_dtend`) | keep upstream's side, re-apply both; drop them if upstream accepts such events itself |
+| `src/application/services/contact_service.rs` | `update_contact` passes the rebuilt vCard through `inplace::dav::vcard::keep_unknown` | keep upstream's side, re-insert the one call after `generate_vcard` |
+| `src/cli/mod.rs` | `Domain::Nextcloud` and its dispatch arm, forwarding to `inplace::import::run` | keep upstream's side, re-add the variant and the arm |
+| `src/application/services/app_password_service.rs` | `verify_basic_auth_uncached` and `delete_by_password` resolve and compare imported Nextcloud tokens through `inplace::nc_tokens`; the former also falls back to `nc_tokens::login_alias` | keep upstream's side, re-insert the calls before `resolve_secret_form`, before the hash comparison and after the user lookup |
 | `src/interfaces/nextcloud/ocs_handler.rs` | the cached capabilities bodies are passed through `inplace::capabilities::extend` (notes and files_sharing blocks) | keep upstream's side, re-insert the one call before serialisation |
 | `src/interfaces/nextcloud/report_handler.rs` | `write_multistatus_start` declares `xmlns:ocs` | keep upstream's side, re-add the one attribute |
 | `.github/workflows/ci.yml` | after the two `fetch-tags: true` checkouts (spec drift jobs), a step fetches upstream's release tags, because the fork has none and `git describe` feeds the spec's version | keep upstream's side, re-add the step after each such checkout |
