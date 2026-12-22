@@ -31,6 +31,31 @@ pub struct Source {
     /// `secret` of config.php: part of every stored app-password hash.
     pub secret: String,
     pub version: String,
+    pub oidc: OidcOptions,
+}
+
+/// `user_oidc` of config.php.
+pub struct OidcOptions {
+    /// Single sign-on also opens accounts that have a password.
+    pub local_accounts: bool,
+    /// Somebody unknown gets an account.
+    pub new_accounts: bool,
+}
+
+impl OidcOptions {
+    /// What the options do was tried on the reference.
+    fn read(conf: &Value) -> Self {
+        let is = |key: &str, default: bool| match conf.get("user_oidc").and_then(|o| o.get(key)) {
+            Some(Value::Bool(b)) => *b,
+            Some(Value::Int(i)) => *i != 0,
+            _ => default,
+        };
+        let auto = is("auto_provision", true);
+        Self {
+            local_accounts: !auto || is("soft_auto_provision", true),
+            new_accounts: auto && !is("disable_account_creation", false),
+        }
+    }
 }
 
 /// Where to find things when they are not where config.php says — the
@@ -124,6 +149,7 @@ impl Source {
             instance_id: need("instanceid")?,
             secret: need("secret")?,
             version,
+            oidc: OidcOptions::read(&conf),
         };
         let in_s3 = "SELECT COUNT(*) AS n FROM {storages} WHERE id LIKE 'object::user:%'";
         if src.s3.is_none() && src.rows(in_s3, &[]).await?.iter().any(|r| r.int("n") > 0) {

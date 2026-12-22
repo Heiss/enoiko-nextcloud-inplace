@@ -58,6 +58,12 @@ export function loginErrorMessage(key: string): string {
 				'auth.login_error_email_verification_required',
 				'This server requires a verified email. Your identity provider did not include an email-verification claim. Contact your administrator.'
 			);
+		// inplace seam: single sign-on during the move from Nextcloud.
+		case 'nextcloud_account_not_moved':
+			return t(
+				'auth.login_error_nextcloud_account_not_moved',
+				'Your account has not been moved to this server yet. Your administrator will tell you when it is ready.'
+			);
 		default:
 			return t('auth.login_error_generic', 'SSO sign-in was refused. Please try again.');
 	}

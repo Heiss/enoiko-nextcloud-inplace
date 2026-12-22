@@ -43,6 +43,7 @@ mod share_mail;
 pub mod share_mounts;
 pub mod sharees;
 pub mod shares;
+pub mod sso;
 pub mod subscriptions;
 pub mod text_preview;
 pub mod totp;
@@ -74,6 +75,7 @@ pub fn routes(
         .merge(shares::routes(state))
         .merge(links::routes())
         .merge(oauth2::routes())
+        .merge(sso::routes())
 }
 
 /// Policy declarations for those routes (one seam in
