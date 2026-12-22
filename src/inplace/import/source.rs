@@ -219,6 +219,28 @@ impl Source {
             .is_some_and(|r| r.int("n") > 0))
     }
 
+    /// Whether a table that exists has this column (older app versions).
+    pub async fn has_column(&self, table: &str, column: &str) -> Result<bool, String> {
+        let name = format!("{}{table}", self.prefix);
+        let sql = match self.dialect {
+            Dialect::MySql => {
+                "SELECT COUNT(*) AS n FROM information_schema.columns \
+                 WHERE table_schema = DATABASE() AND table_name = ? AND column_name = ?"
+            }
+            Dialect::Postgres => {
+                "SELECT COUNT(*) AS n FROM information_schema.columns \
+                 WHERE table_schema = ANY(current_schemas(false)) AND table_name = ? \
+                 AND column_name = ?"
+            }
+            Dialect::Sqlite => "SELECT COUNT(*) AS n FROM pragma_table_info(?) WHERE name = ?",
+        };
+        Ok(self
+            .rows(sql, &[Arg::S(&name), Arg::S(column)])
+            .await?
+            .first()
+            .is_some_and(|r| r.int("n") > 0))
+    }
+
     /// `oc_preferences` / `oc_appconfig` style lookup for one account.
     pub async fn preference(
         &self,

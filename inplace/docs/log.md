@@ -1,6 +1,7 @@
 # Update Log
 
 ## 2026-12-22
+* **Update**: The importer brings TOTP secrets, backup codes, OAuth2 clients and their grants ([TOTP](decisions/nc-totp.md), [OAuth2](decisions/nc-oauth2.md)). `src/inplace/import/icrypto.rs` reads what Nextcloud encrypted with its instance secret, checked against the reference.
 * **Creation**: Decision [file reminders](decisions/nc-file-reminders.md): the `files_reminders` API, reminders sent as Enoiko notifications, and a Nextcloud notification list with real entries. Pinned by `test_reminders.py`.
 * **Creation**: Decision [calendar subscriptions](decisions/nc-calendar-subscriptions.md): clients create calendars, task lists and webcal subscriptions; the server fetches feeds. Pinned by `test_calendar_create.py`.
 * **Update**: The importer brings file reminders and calendar subscriptions. Reminders on files shared with an account come with `enoiko nextcloud shares`.

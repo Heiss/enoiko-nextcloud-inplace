@@ -67,6 +67,12 @@ server of its own.
   per `oc_oauth2_access_tokens` row lets every client go on refreshing
   without re-authorizing. Users don't notice the move.
 
+  The app password of an imported grant has no deadline of its own: the job
+  that deletes expired app passwords would delete the grant with it. Its
+  access token runs out through `access_expires_at`. If it already has, the
+  row gets a digest no token matches and only holds the grant's place until
+  the client refreshes. An authorization nobody picked up stays behind.
+
 # Alternatives
 
 * **Map OAuth2 onto Enoiko's own sessions.** Sessions are web sessions
@@ -86,4 +92,6 @@ server of its own.
 
 1. Tables, both endpoints, the Bearer seam, the admin API and the consent
    page. Pinned on both targets by `test_oauth2.py`. Done.
-2. Admin page in the SPA; the importer's part (clients and grants).
+2. The importer's part (`src/inplace/import/oauth.rs`), pinned by
+   `inplace/tests/nc-import`. Done.
+3. Admin page in the SPA.
