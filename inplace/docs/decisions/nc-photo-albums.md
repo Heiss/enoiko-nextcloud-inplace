@@ -24,6 +24,40 @@ What an album shows is decided on every read. Its files go through
 upstream's authorization engine for the caller, so a photo from a share
 that has ended is gone from the album.
 
+An album can be shared with accounts and groups (`nc:collaborators`,
+`inplace.nc_album_collaborators`, step 202). They find it under
+`sharedalbums/<name> (<owner's uid>)/`, see every photo in it, and add and
+remove photos; name, location and collaborators stay the owner's.
+
+* **A photo is shown on the authority of whoever added it**
+  (`nc_album_files.added_by`, NULL for the owner). That account must be
+  able to read the file, and to share it for anyone else to see it. The
+  authorization engine is asked on each read, so losing the file or the
+  right to it closes the photo for everyone in the album.
+* Only a file one may share goes into an album. Nextcloud's rule is
+  narrower and gives the same 403: the file must be one's own.
+* A collaborator who leaves or is removed takes the photos they added
+  along. Photos added by members of a group stay when the group is
+  removed, and a member who leaves only takes their photos back: the share
+  is the group's.
+* The album opens a photo and its preview at
+  `/apps/photos/api/v1/preview/<fileid>`; the file itself and
+  `core/preview` stay closed. A favourite is set by whoever added it.
+
+An album has at most one public link (collaborator type 3). The server
+chooses its token. Whoever has it needs no account, reads
+`/remote.php/dav/photospublic/<token>/` and
+`/apps/photos/api/v1/publicPreview/<fileid>?token=…`, changes nothing, and
+is not told whose album it is. `/apps/photos/public/<token>` is a plain
+HTML page with the photos, without a script. No link is made, and none
+works, when public links are off on the server.
+
+**The policy of a drive holds inside albums.** Photos from a drive that
+forbids sharing show only to whoever added them. A visitor with the link
+also sees none from a drive that forbids public links, or that asks for a
+password or an end date, neither of which an album's link has. The policy
+is asked on each read, so a stricter one works at once.
+
 A photo's content comes from the files handler, with ranges and
 conditional requests.
 
@@ -39,12 +73,17 @@ against the 35.0.4 reference and against Enoiko.
   as a second `albums/`.
 * An unknown property in a `PROPPATCH` is refused (403) and not confirmed
   and dropped.
+* The page of a public link that does not exist is a 404. Nextcloud answers
+  200 and leaves it to its web app.
 * External accounts cannot create albums.
+* An unknown collaborator is a 400 and changes nothing. The reference
+  answers 500, and changes nothing either.
 
 # Not yet
 
-* **Shared albums** (`nc:collaborators`, `sharedalbums/`). A list of
-  collaborators that is not empty is refused.
+* **The `sharing` scope.** An app password that may write files may share an
+  album. It should need `sharing` too, once app passwords from the login
+  flow carry it.
 * **Places**. The collection is empty. Nextcloud derives place names from
   a GeoNames file it downloads.
 * **`PUT` into an album.** Nextcloud stores the file in the account's

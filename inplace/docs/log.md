@@ -2,6 +2,8 @@
 
 ## 2026-12-22
 * **Update**: `enoiko nextcloud shares` brings whom [photo albums](decisions/nc-photo-albums.md) are shared with and who added which photo (schema step 107).
+* **Update**: [photo albums](decisions/nc-photo-albums.md) can be shared with accounts, groups and by public link (`nc:collaborators`, `sharedalbums/`, schema step 202), measured on the reference and pinned by `test_photo_albums.py`. Only a file one may share goes into an album, and the policies of a drive hold in albums.
+* **Update**: The photo catalogue's default models fit a small machine and understand search sentences in German and some fifty other languages: 242 MB instead of 646 MB ([decision](decisions/photo-ml-in-rust.md), "Small machines").
 * **Update**: The importer's connections set `inplace.no_activity`, so the coming activity stream does not call every imported file one the account created.
 * **Update**: The importer brings [photo albums](decisions/nc-photo-albums.md) (schema step 106). Photos others added to a shared album come with `enoiko nextcloud shares`.
 * **Update**: An imported app password without file access no longer sees shares either ([decision](decisions/nc-app-passwords-keep-working.md)), as measured on the reference.

@@ -69,8 +69,8 @@ Runtime's numbers to four or five digits. One core of the test machine
 
 | Model | tract | ONNX Runtime |
 |---|---|---|
-| CLIP ViT-B/32 image | 160 ms | 120 ms |
-| CLIP ViT-B/32 text | 125 ms | 75 ms |
+| CLIP ViT-B/32 image, full precision | 160 ms | 120 ms |
+| CLIP ViT-B/32 text, full precision | 125 ms | 75 ms |
 | YuNet 640 × 640 | 66 ms | 16 ms |
 | SFace | 44 ms | 33 ms |
 | SCRFD 500M | 64 ms | 24 ms |
@@ -79,7 +79,7 @@ Runtime's numbers to four or five digits. One core of the test machine
 `candle` was not tried: it needs each architecture written in Rust, and
 upstream's own research found an operator missing for SCRFD.
 
-The image encoder takes about 700 MB of memory while it is loaded. Models
+Models
 are loaded at first use and dropped after five idle minutes. The first
 compile of `tract` takes several minutes; later builds have it cached.
 
@@ -93,7 +93,50 @@ Chosen with `enoiko photos fetch-models` and pinned by SHA-256
   Both separated all 300 pairs of a small public test set (38 same, 262
   different people) at the threshold upstream uses, but for one missed
   pair with `buffalo_s`. That set is easy: adults, frontal, good light.
-* **Search and tags: CLIP ViT-B/32**.
+* **Search and tags: CLIP ViT-B/32**, by default with 4-bit weights for
+  photos and sentence-transformers' multilingual text encoder with 8-bit
+  weights (`clip-vit-b32-multi-small`). OpenAI's own files at full precision
+  can be chosen (`clip-vit-b32-en`). Both sets share one image encoder, so
+  their photo vectors are compared with each other's sentences.
+
+# Small machines
+
+The default has to run on the CPU of a Raspberry Pi or an Intel J4105.
+Measured on 437 photos of COCO val2017, with one caption each for 62 of them
+and its translation into German; "in the first 5" is how often the photo the
+caption belongs to is among the first five hits:
+
+| | full precision | default |
+|---|---|---|
+| Download with faces | 646 MB | 242 MB |
+| Image encoder in memory | 694 MB | 138 MB |
+| Worker's peak, three photos at a time | 836 MB | 313 MB |
+| English caption in the first 5 | 84 % | 79 % |
+| German caption in the first 5 | 32 % | 76 % |
+| Right tags / tags per photo | 93 % / 1.2 | 93 % / 1.2 |
+
+62 captions tell 32 % from 76 %, not 84 % from 79 %.
+
+A J4105 has no AVX. With `tract`'s AVX code switched off, one core of the
+test machine (a 2.1 GHz Xeon) needs:
+
+| Step | AVX-512 | no AVX |
+|---|---|---|
+| Image encoder | 131 ms | 929 ms |
+| YuNet | 53 ms | 121 ms |
+| SFace, per face | 39 ms | 95 ms |
+| Sentence | 37 ms | 383 ms |
+
+That is somewhat over a second per photo, before decoding. A J4105 core is
+slower than this one; two to three seconds per photo is an estimate, not a
+measurement, and nothing was run on a Raspberry Pi. The 145 tag sentences are
+encoded once per start, about a minute without AVX.
+
+Tried and left out: 8-bit image encoders are 2.5 times as fast with AVX-512
+but no faster without AVX, larger and less exact. OpenAI's text encoder at 8
+bits loses quality. TinyCLIP ViT-8M/16 (24 MB in all) keeps up in English but
+finds 35 % of the German captions. MobileCLIP's weights are under a
+research licence.
 
 # Tags
 
