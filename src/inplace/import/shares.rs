@@ -13,7 +13,7 @@ use chrono::{DateTime, Utc};
 use uuid::Uuid;
 
 use super::account;
-use super::albums::{self, Photo};
+use super::albums::{self, Collaborator, Photo};
 use super::reminders;
 use super::report::{SHOWN, list};
 use super::source::{Rec, Source, timestamp};
@@ -58,6 +58,7 @@ struct Shared {
     address_books: u64,
     reminders: u64,
     photos: u64,
+    albums: u64,
     already: u64,
     /// Nextcloud accounts something still waits for, and how much.
     waiting: BTreeMap<String, u64>,
@@ -75,7 +76,7 @@ impl Shared {
         println!(
             "{} groups with {} members, {} shares, {} public links, {} shared calendars, \
              {} shared address books, {} file reminders, \
-             {} photos in albums ({} imported earlier)",
+             {} photos in albums, {} album shares ({} imported earlier)",
             self.groups,
             self.members,
             self.shares,
@@ -84,6 +85,7 @@ impl Shared {
             self.address_books,
             self.reminders,
             self.photos,
+            self.albums,
             self.already
         );
         let notes: Vec<String> = self
@@ -778,7 +780,7 @@ impl Run<'_> {
         Ok(())
     }
 
-    /// Photos of others in the accounts' albums.
+    /// Whom the accounts' albums are shared with, and the photos those added.
     async fn albums(&mut self) -> Result<(), String> {
         for (uid, user) in self.people.sorted() {
             for p in albums::photos(self.src, &uid, false).await? {
@@ -792,6 +794,16 @@ impl Run<'_> {
                     added,
                     |o| &mut o.photos,
                 );
+            }
+            for c in albums::collaborators(self.src, &uid).await? {
+                let key = format!("{}\n{}\n{}", c.album, c.kind, c.id);
+                if self.is_done("album", &key) {
+                    continue;
+                }
+                let shared = self.collaborator(user, &key, &c).await;
+                self.settle(&format!("an album share of '{uid}'"), shared, |o| {
+                    &mut o.albums
+                });
             }
         }
         Ok(())
@@ -809,8 +821,44 @@ impl Run<'_> {
         let Some(album) = albums::find(self.dst, p.album).await? else {
             return Err(Skip::Never("photos were in albums deleted in Enoiko"));
         };
-        albums::add(self.dst, album, file, p.added).await?;
-        self.record("photo", key, user, None).await?;
+        let Some(owner) = &p.owner else {
+            return Err(Skip::Never(
+                "photos in albums are of others, and Nextcloud does not say who added them",
+            ));
+        };
+        let by = self.people.find(owner)?;
+        albums::add(self.dst, album, file, p.added, Some(by)).await?;
+        self.record("photo", key, user, Some(by)).await?;
+        Ok(())
+    }
+
+    async fn collaborator(&self, owner: Uuid, key: &str, c: &Collaborator) -> Result<(), Skip> {
+        const UNKNOWN: Skip = Skip::Never("album shares are with something Enoiko does not know");
+        let (mut user, mut group, mut link) = (None, None, None);
+        match c.kind {
+            Collaborator::USER => user = Some(self.people.find(&c.id)?),
+            Collaborator::GROUP => match self.group_subject(&c.id)? {
+                Subject::Group(id) => group = Some(id),
+                _ => return Err(UNKNOWN),
+            },
+            Collaborator::LINK => link = Some(&c.id),
+            _ => return Err(UNKNOWN),
+        }
+        let Some(album) = albums::find(self.dst, c.album).await? else {
+            return Err(Skip::Never("album shares were of albums deleted in Enoiko"));
+        };
+        sqlx::query(
+            "INSERT INTO inplace.nc_album_collaborators (album_id, user_id, group_id, link_token)
+             VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING",
+        )
+        .bind(album)
+        .bind(user)
+        .bind(group)
+        .bind(link)
+        .execute(self.dst.pool.as_ref())
+        .await
+        .map_err(db)?;
+        self.record("album", key, owner, user).await?;
         Ok(())
     }
 

@@ -20,6 +20,43 @@ pub struct Photo {
     pub album: i64,
     pub fileid: i64,
     pub added: DateTime<Utc>,
+    /// Nextcloud uid of who added it.
+    pub owner: Option<String>,
+}
+
+/// Who may see one of the account's albums and add to it.
+pub struct Collaborator {
+    pub album: i64,
+    pub kind: i64,
+    /// A uid, a group id or the token of a public link, by `kind`.
+    pub id: String,
+}
+
+impl Collaborator {
+    pub const USER: i64 = 0;
+    pub const GROUP: i64 = 1;
+    pub const LINK: i64 = 3;
+}
+
+pub async fn collaborators(src: &Source, uid: &str) -> Result<Vec<Collaborator>, String> {
+    if !src.has_table("photos_albums_collabs").await? {
+        return Ok(Vec::new());
+    }
+    Ok(src
+        .rows(
+            "SELECT int(c.album_id) AS album, int(c.collaborator_type) AS kind, c.collaborator_id \
+             FROM {photos_albums_collabs} c JOIN {photos_albums} a ON a.album_id = c.album_id \
+             WHERE a.\"user\" = ? ORDER BY c.id",
+            &[Arg::S(uid)],
+        )
+        .await?
+        .iter()
+        .map(|r| Collaborator {
+            album: r.int("album"),
+            kind: r.int("kind"),
+            id: r.text("collaborator_id"),
+        })
+        .collect())
 }
 
 /// The photos in the account's albums: its own, or those of others.
@@ -28,7 +65,7 @@ pub async fn photos(src: &Source, uid: &str, own: bool) -> Result<Vec<Photo>, St
         return Ok(Vec::new());
     }
     let sql = format!(
-        "SELECT int(p.album_id) AS album, int(p.file_id) AS fileid, int(p.added) AS added \
+        "SELECT int(p.album_id) AS album, int(p.file_id) AS fileid, int(p.added) AS added, p.owner \
          FROM {{photos_albums_files}} p JOIN {{photos_albums}} a ON a.album_id = p.album_id \
          JOIN {{filecache}} f ON f.fileid = p.file_id \
          JOIN {{storages}} s ON s.numeric_id = f.storage \
@@ -47,6 +84,7 @@ pub async fn photos(src: &Source, uid: &str, own: bool) -> Result<Vec<Photo>, St
             // photos added together.
             added: DateTime::from_timestamp(r.int("added"), 0).unwrap_or_default()
                 + Duration::microseconds(n),
+            owner: r.opt("owner"),
         })
         .collect())
 }
@@ -103,7 +141,7 @@ pub async fn import(
     for p in photos(src, uid, true).await? {
         match (here.get(&p.album), items.get(&p.fileid)) {
             (Some(album), Some(Item::File(file))) => {
-                add(dst, *album, *file, p.added).await?;
+                add(dst, *album, *file, p.added, None).await?;
             }
             // In the trash, or a file the report already names.
             _ => rep.left_behind(1, "photo in an album that is not there any more"),
@@ -117,18 +155,9 @@ pub async fn import(
         photos(src, uid, false).await?.len() as i64,
         "photos of others in the account's albums: they come over with the shares",
     );
-    let shared = src
-        .rows(
-            "SELECT COUNT(DISTINCT c.album_id) AS n FROM {photos_albums_collabs} c \
-             JOIN {photos_albums} a ON a.album_id = c.album_id WHERE a.\"user\" = ?",
-            &[Arg::S(uid)],
-        )
-        .await?
-        .first()
-        .map_or(0, |r| r.int("n"));
     rep.left_behind(
-        shared,
-        "albums are shared in Nextcloud; Enoiko cannot share albums yet, so only their owner sees them",
+        collaborators(src, uid).await?.len() as i64,
+        "people, groups and links the account's albums are shared with: they come over with the shares",
     );
     Ok(())
 }
@@ -190,14 +219,24 @@ pub async fn find(dst: &Target, nc_album: i64) -> Result<Option<i64>, String> {
     .map_err(db)
 }
 
-pub async fn add(dst: &Target, album: i64, file: Uuid, added: DateTime<Utc>) -> Result<(), String> {
+/// `by`: who added it, when that is not the album's owner. An album shows
+/// such a photo as long as that account may share the file.
+pub async fn add(
+    dst: &Target,
+    album: i64,
+    file: Uuid,
+    added: DateTime<Utc>,
+    by: Option<Uuid>,
+) -> Result<(), String> {
     sqlx::query(
-        "INSERT INTO inplace.nc_album_files (album_id, file_id, added_at) VALUES ($1, $2, $3)
+        "INSERT INTO inplace.nc_album_files (album_id, file_id, added_at, added_by)
+         VALUES ($1, $2, $3, $4)
          ON CONFLICT DO NOTHING",
     )
     .bind(album)
     .bind(file)
     .bind(added)
+    .bind(by)
     .execute(dst.pool.as_ref())
     .await
     .map_err(db)?;
