@@ -8,6 +8,9 @@
 * [Decisions and progress are written in OKF v0.3](okf-for-decisions-and-progress.md) - Conventions this bundle follows.
 * [The layer ships a FROM scratch runtime image](scratch-runtime-image.md) - Why the container runs on an empty base, what it carries instead of an OS, and what it gives up.
 * [The Nextcloud importer is a subcommand of the enoiko binary](importer-is-an-enoiko-subcommand.md) - The import runs as `enoiko nextcloud …` CLI calls, not as a separate script.
+* [Accounts are imported one at a time, whole or not at all](importer-runs-per-account.md) - How `enoiko nextcloud import` works: per account, switched on only when complete, restartable, file ids and instance id kept.
+* [Nextcloud app passwords keep working](nc-app-passwords-keep-working.md) - Imported app passwords hold Nextcloud's token digest and are checked with its secret.
+* [Contacts are read back as they were written](nc-vcards-as-written.md) - The Nextcloud DAV front answers with the stored vCard, 4.0 converted to 3.0 on demand.
 * [Photo ML runs as pure-Rust inference in the binary](photo-ml-in-rust.md) - Face recognition and semantic search run inside the static binary by default; an external ML worker is optional by config.
 * [Nextcloud uids keep their case in a layer table](case-preserving-nc-uid.md) - Mixed-case uids are stored per migrated account in inplace.nc_uids and echoed on the Nextcloud surface.
 * [Nextcloud's DAV tree is a front over upstream's CalDAV/CardDAV](nc-dav-front.md) - Discovery and collection listings rendered by the layer; object requests forwarded to upstream with hrefs mapped.

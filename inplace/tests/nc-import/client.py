@@ -1,0 +1,191 @@
+"""The requests a Nextcloud client sends, for seeding Nextcloud and for
+asking Enoiko the same questions afterwards. Standard library only."""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from email.utils import parsedate_to_datetime
+import xml.etree.ElementTree as ET
+
+NS = {"d": "DAV:", "oc": "http://owncloud.org/ns", "nc": "http://nextcloud.org/ns",
+      "c": "urn:ietf:params:xml:ns:caldav", "card": "urn:ietf:params:xml:ns:carddav",
+      "a": "http://apple.com/ns/ical/"}
+
+
+def q(path: str) -> str:
+    return urllib.parse.quote(path)
+
+
+def multistatus(body: bytes) -> dict[str, dict[str, ET.Element]]:
+    """href (decoded) → {tag: element} of the props answered with 200."""
+    out = {}
+    for r in ET.fromstring(body).findall("d:response", NS):
+        href = urllib.parse.unquote(r.findtext("d:href", namespaces=NS))
+        props = {}
+        for ps in r.findall("d:propstat", NS):
+            if " 200 " in (ps.findtext("d:status", namespaces=NS) or "") + " ":
+                props.update({p.tag: p for p in ps.find("d:prop", NS)})
+        out[href] = props
+    return out
+
+
+def prop(props: dict, name: str) -> str | None:
+    ns, tag = name.split(":")
+    el = props.get(f"{{{NS[ns]}}}{tag}")
+    return None if el is None else (el.text or "")
+
+
+def propfind_body(*names: str) -> bytes:
+    xmlns = " ".join(f'xmlns:{k}="{v}"' for k, v in NS.items())
+    return (f'<?xml version="1.0"?><d:propfind {xmlns}><d:prop>'
+            + "".join(f"<{n}/>" for n in names) + "</d:prop></d:propfind>").encode()
+
+
+class Client:
+    def __init__(self, base: str, uid: str, password: str):
+        self.base, self.uid = base.rstrip("/"), uid
+        token = base64.b64encode(f"{uid}:{password}".encode()).decode()
+        self.auth = f"Basic {token}"
+        self.files = f"/remote.php/dav/files/{q(uid)}"
+        self._dirs = {""}
+
+    def request(self, method, path, body=None, headers=None, ok=None):
+        hdrs = {"Authorization": self.auth, "OCS-APIRequest": "true", **(headers or {})}
+        for attempt in range(5):
+            req = urllib.request.Request(self.base + path, data=body, method=method, headers=hdrs)
+            try:
+                with urllib.request.urlopen(req, timeout=120) as r:
+                    status, data = r.status, r.read()
+            except urllib.error.HTTPError as e:
+                status, data = e.code, e.read()
+            # Nextcloud answers 423/503 when two requests meet on a lock.
+            if status not in (423, 503) or attempt == 4:
+                break
+            time.sleep(0.5)
+        if ok and status not in ok:
+            raise SystemExit(f"{method} {path} as {self.uid} → {status}: {data[:400]!r}")
+        return status, data
+
+    # ── files ────────────────────────────────────────────────────────────
+    def mkdirs(self, path: str):
+        parts = [p for p in path.split("/") if p]
+        for i in range(1, len(parts) + 1):
+            d = "/".join(parts[:i])
+            if d not in self._dirs:
+                self.request("MKCOL", f"{self.files}/{q(d)}", ok=(201, 405))
+                self._dirs.add(d)
+
+    def put_file(self, path: str, body: bytes, mtime: int):
+        self.request("PUT", f"{self.files}/{q(path)}", body=body, ok=(201, 204),
+                     headers={"X-OC-Mtime": str(mtime), "Content-Type": "application/octet-stream"})
+
+    def delete_file(self, path: str):
+        self.request("DELETE", f"{self.files}/{q(path)}", ok=(204,))
+        self._dirs = {d for d in self._dirs if d != path and not d.startswith(path + "/")}
+
+    def favorite(self, path: str):
+        self.request("PROPPATCH", f"{self.files}/{q(path)}", ok=(207,), body=(
+            '<?xml version="1.0"?><d:propertyupdate xmlns:d="DAV:" '
+            'xmlns:oc="http://owncloud.org/ns"><d:set><d:prop><oc:favorite>1</oc:favorite>'
+            "</d:prop></d:set></d:propertyupdate>").encode())
+
+    def tree(self) -> dict[str, dict]:
+        """path → what the desktop client compares against its journal."""
+        out, todo = {}, [""]
+        while todo:
+            d = todo.pop()
+            _, data = self.request("PROPFIND", f"{self.files}/{q(d)}", ok=(207,),
+                                   headers={"Depth": "1"}, body=propfind_body(
+                "d:resourcetype", "d:getlastmodified", "d:getcontentlength", "d:getetag",
+                "d:getcontenttype", "oc:id", "oc:fileid", "oc:favorite", "oc:checksums"))
+            prefix = f"/remote.php/dav/files/{self.uid}/"
+            for href, props in multistatus(data).items():
+                path = href[len(prefix):].strip("/")
+                if path == d.strip("/") and path:
+                    continue
+                rt = props.get("{DAV:}resourcetype")
+                is_dir = rt is not None and rt.find("d:collection", NS) is not None
+                if path == "" and d != "":
+                    continue
+                out[path] = {"dir": is_dir, "fileid": prop(props, "oc:fileid"),
+                             "id": prop(props, "oc:id"), "etag": prop(props, "d:getetag"),
+                             "mtime": prop(props, "d:getlastmodified"),
+                             "size": prop(props, "d:getcontentlength"),
+                             "type": prop(props, "d:getcontenttype"),
+                             "favorite": prop(props, "oc:favorite")}
+                if is_dir and path:
+                    todo.append(path)
+        return out
+
+    def versions(self, tree: dict[str, dict]) -> dict[str, dict]:
+        """path → version name → label and content, of every file that has any."""
+        out = {}
+        for path, f in tree.items():
+            base = f"/remote.php/dav/versions/{q(self.uid)}/versions/{f['fileid']}"
+            if f["dir"]:
+                continue
+            _, data = self.request("PROPFIND", base, ok=(207,), headers={"Depth": "1"},
+                                   body=propfind_body("nc:version-label"))
+            found = {href.rsplit("/", 1)[1]: prop(p, "nc:version-label") or ""
+                     for href, p in multistatus(data).items() if href.rstrip("/") != base}
+            # Nextcloud lists the current content as well, but does not serve it.
+            found.pop(str(int(parsedate_to_datetime(f["mtime"]).timestamp())), None)
+            if found:
+                out[path] = {v: [label, hashlib.sha256(
+                    self.request("GET", f"{base}/{v}", ok=(200,))[1]).hexdigest()]
+                    for v, label in found.items()}
+        return out
+
+    def label_version(self, fileid: str, version: str, label: str):
+        self.request("PROPPATCH", f"/remote.php/dav/versions/{q(self.uid)}/versions/{fileid}/{version}",
+                     ok=(207,), body=(
+            '<?xml version="1.0"?><d:propertyupdate xmlns:d="DAV:" xmlns:nc="http://nextcloud.org/ns">'
+            f"<d:set><d:prop><nc:version-label>{label}</nc:version-label></d:prop></d:set>"
+            "</d:propertyupdate>").encode())
+
+    def favorites(self) -> list[str]:
+        return sorted(p for p, v in self.tree().items() if v["favorite"] == "1")
+
+    def trash(self) -> list[dict]:
+        _, data = self.request("PROPFIND", f"/remote.php/dav/trashbin/{q(self.uid)}/trash/", ok=(207,),
+                               headers={"Depth": "1"}, body=propfind_body(
+            "d:resourcetype", "nc:trashbin-filename", "nc:trashbin-original-location",
+            "nc:trashbin-deletion-time", "d:getcontentlength"))
+        out = []
+        for href, props in multistatus(data).items():
+            name = prop(props, "nc:trashbin-filename")
+            if name:
+                out.append({"segment": href.rstrip("/").rsplit("/", 1)[1], "name": name,
+                            "location": prop(props, "nc:trashbin-original-location"),
+                            "deleted": prop(props, "nc:trashbin-deletion-time")})
+        return sorted(out, key=lambda t: t["segment"])
+
+    # ── calendars, address books ─────────────────────────────────────────
+    def collections(self, home: str, kind: str) -> dict[str, dict]:
+        want = {"calendar": "{%s}calendar" % NS["c"],
+                "addressbook": "{%s}addressbook" % NS["card"]}[kind]
+        _, data = self.request("PROPFIND", home + "/", ok=(207,), headers={"Depth": "1"},
+                               body=propfind_body("d:resourcetype", "d:displayname",
+                                                  "a:calendar-color"))
+        out = {}
+        for href, props in multistatus(data).items():
+            rt = props.get("{DAV:}resourcetype")
+            if rt is not None and rt.find(want) is not None:
+                out[href.rstrip("/").rsplit("/", 1)[1]] = {
+                    "name": prop(props, "d:displayname"), "color": prop(props, "a:calendar-color")}
+        return out
+
+    def objects(self, home: str, collections) -> dict[str, str]:
+        """`<collection>/<object>` → its body, over every collection."""
+        return {f"{coll}/{uri}": self.request("GET", f"{home}/{coll}/{q(uri)}", ok=(200,))[1].decode()
+                for coll in collections for uri in self.object_uris(f"{home}/{coll}")}
+
+    def object_uris(self, collection: str) -> list[str]:
+        _, data = self.request("PROPFIND", collection + "/", ok=(207,), headers={"Depth": "1"},
+                               body=propfind_body("d:getetag"))
+        return sorted(h.rsplit("/", 1)[1] for h in multistatus(data) if not h.endswith("/"))

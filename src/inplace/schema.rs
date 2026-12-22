@@ -255,6 +255,41 @@ const STEPS: &[(i32, &str)] = &[
              ON inplace.nc_systemtag_objects (folder_id, tag_id) WHERE folder_id IS NOT NULL;
          CREATE INDEX nc_systemtag_objects_tag ON inplace.nc_systemtag_objects (tag_id);",
     ),
+    // 100-199: the Nextcloud importer (src/inplace/import/).
+    (
+        100,
+        // nc_instance: the one Nextcloud this database was filled from. Its
+        // `secret` is what the app passwords of migrated clients are hashed
+        // with (src/inplace/nc_tokens.rs).
+        // nc_imports: one row per imported account. No foreign key: the row
+        // of an account that is being replaced outlives it.
+        // nc_import_content: Nextcloud fileid + etag → content already
+        // stored, so a repeated import does not read the bytes again.
+        "CREATE TABLE inplace.nc_instance (
+            only_row    BOOLEAN PRIMARY KEY DEFAULT true CHECK (only_row),
+            instance_id TEXT NOT NULL,
+            secret      TEXT NOT NULL,
+            created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+         );
+         CREATE TABLE inplace.nc_imports (
+            nc_uid      TEXT PRIMARY KEY,
+            user_id     UUID NOT NULL,
+            state       TEXT NOT NULL CHECK (state IN ('running', 'done')),
+            started_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+            finished_at TIMESTAMPTZ,
+            report      JSONB
+         );
+         CREATE TABLE inplace.nc_import_content (
+            nc_fileid BIGINT PRIMARY KEY,
+            etag      TEXT NOT NULL,
+            size      BIGINT NOT NULL,
+            blob_hash TEXT NOT NULL
+         );
+         CREATE TABLE inplace.nc_login_names (
+            login_name TEXT PRIMARY KEY,
+            user_id    UUID NOT NULL REFERENCES auth.users (id) ON DELETE CASCADE
+         );",
+    ),
 ];
 
 /// Arbitrary, fixed: the advisory-lock key of the layer's migrator.

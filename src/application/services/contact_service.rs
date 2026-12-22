@@ -743,6 +743,8 @@ impl ContactUseCase for ContactService {
 
         // Generate new vCard data
         let vcard = self.generate_vcard(&updated_contact);
+        // inplace seam: keep photo, categories, X-… (src/inplace/dav/vcard.rs).
+        let vcard = crate::inplace::dav::vcard::keep_unknown(updated_contact.vcard(), &vcard);
         updated_contact.set_vcard(vcard);
         let contact_with_vcard = updated_contact;
 

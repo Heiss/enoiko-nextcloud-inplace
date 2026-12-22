@@ -19,8 +19,9 @@ mod collection;
 pub(crate) mod delegate;
 mod principal;
 pub mod systemtags;
-mod uris;
-mod vcal_header;
+pub(in crate::inplace) mod uris;
+pub(in crate::inplace) mod vcal_header;
+pub(crate) mod vcard;
 pub mod versions;
 pub mod xml;
 

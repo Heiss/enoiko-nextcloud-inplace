@@ -5,3 +5,7 @@ tests/nc-compat/.work/
 tests/nc-compat/storage/
 tests/nc-compat/__pycache__/
 tests/nc-compat/behat/.work/
+
+# nc-import run state: the exported Nextcloud, Enoiko storage, server log.
+tests/nc-import/.work/
+tests/nc-import/__pycache__/

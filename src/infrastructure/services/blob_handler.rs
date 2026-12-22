@@ -308,7 +308,8 @@ impl IngestGuard {
                 "UPDATE storage.blobs
                     SET ref_count   = GREATEST(ref_count - 1, 0),
                         orphaned_at = CASE WHEN GREATEST(ref_count - 1, 0) = 0 THEN now() ELSE orphaned_at END
-                  WHERE hash = ANY($1)",
+                  WHERE hash IN (SELECT hash FROM storage.blobs WHERE hash = ANY($1)
+                                 ORDER BY hash FOR NO KEY UPDATE)",
             )
             .bind(&pinned)
             .execute(pool.as_ref())
@@ -382,6 +383,7 @@ impl IngestGuard {
             "INSERT INTO storage.blobs (hash, size, ref_count, orphaned_at, stored_bytes)
              SELECT h, s, 0, now(), b
                FROM UNNEST($1::text[], $2::bigint[], $3::bigint[]) AS t(h, s, b)
+                  ORDER BY h
              ON CONFLICT (hash) DO NOTHING",
         )
         .bind(&hashes)
@@ -2077,7 +2079,8 @@ impl BlobHandler {
         sqlx::query_scalar::<_, String>(
             "UPDATE storage.blobs b
                 SET ref_count = ref_count + 1
-              WHERE b.hash = ANY($1)
+              WHERE b.hash IN (SELECT hash FROM storage.blobs WHERE hash = ANY($1)
+                                 ORDER BY hash FOR NO KEY UPDATE)
                 AND ( b.ref_count = 0
                       OR EXISTS (
                              SELECT 1
@@ -2205,6 +2208,7 @@ impl BlobHandler {
                 "INSERT INTO storage.blobs (hash, size, ref_count, orphaned_at, stored_bytes)
                  SELECT h, s, 0, now(), b
                    FROM UNNEST($1::text[], $2::bigint[], $3::bigint[]) AS t(h, s, b)
+                  ORDER BY h
                  ON CONFLICT (hash) DO NOTHING",
             )
             .bind(&hashes)
@@ -2503,6 +2507,7 @@ impl BlobHandler {
                 "INSERT INTO storage.blobs (hash, size, ref_count, stored_bytes)
                  SELECT h, s, 1, b
                    FROM UNNEST($1::text[], $2::bigint[], $3::bigint[]) AS t(h, s, b)
+                  ORDER BY h
                  ON CONFLICT (hash) DO UPDATE
                    SET ref_count = storage.blobs.ref_count + 1, orphaned_at = NULL",
             )
@@ -2564,7 +2569,8 @@ impl BlobHandler {
             let hashes: Vec<&str> = batch.iter().map(|(h, _)| h.as_str()).collect();
             sqlx::query_scalar::<_, String>(
                 "UPDATE storage.blobs SET ref_count = ref_count + 1, orphaned_at = NULL
-                  WHERE hash = ANY($1)
+                  WHERE hash IN (SELECT hash FROM storage.blobs WHERE hash = ANY($1)
+                                 ORDER BY hash FOR NO KEY UPDATE)
                   RETURNING hash",
             )
             .bind(&hashes)
@@ -3022,7 +3028,8 @@ impl BlobHandler {
                 "UPDATE storage.blobs
                     SET ref_count   = GREATEST(ref_count - 1, 0),
                         orphaned_at = CASE WHEN GREATEST(ref_count - 1, 0) = 0 THEN now() ELSE orphaned_at END
-                  WHERE hash = ANY($1)",
+                  WHERE hash IN (SELECT hash FROM storage.blobs WHERE hash = ANY($1)
+                                 ORDER BY hash FOR NO KEY UPDATE)",
             )
             .bind(chunk_hashes)
             .execute(&mut *tx)
@@ -4021,7 +4028,8 @@ impl BlobHandler {
                                 WHEN GREATEST(ref_count - 1, 0) = 0 THEN now()
                                 ELSE orphaned_at
                             END
-                      WHERE hash = ANY($1)",
+                      WHERE hash IN (SELECT hash FROM storage.blobs WHERE hash = ANY($1)
+                                 ORDER BY hash FOR NO KEY UPDATE)",
                 )
                 .bind(&batch[0].1)
                 .execute(self.maintenance_pool.as_ref())
@@ -4052,7 +4060,9 @@ impl BlobHandler {
                                 ELSE b.orphaned_at
                             END
                        FROM unnest($1::text[], $2::integer[]) AS d(hash, decrement_by)
-                      WHERE b.hash = d.hash",
+                      WHERE b.hash = d.hash
+                        AND b.hash IN (SELECT hash FROM storage.blobs WHERE hash = ANY($1)
+                                 ORDER BY hash FOR NO KEY UPDATE)",
                 )
                 .bind(&hashes)
                 .bind(&decrement_by)
@@ -4618,7 +4628,8 @@ impl BlobHandler {
             "UPDATE storage.blobs
                 SET ref_count   = GREATEST(ref_count - 1, 0),
                     orphaned_at = CASE WHEN GREATEST(ref_count - 1, 0) = 0 THEN now() ELSE orphaned_at END
-              WHERE hash = ANY($1)",
+              WHERE hash IN (SELECT hash FROM storage.blobs WHERE hash = ANY($1)
+                                 ORDER BY hash FOR NO KEY UPDATE)",
         )
         .bind(chunk_hashes)
         .execute(pool)

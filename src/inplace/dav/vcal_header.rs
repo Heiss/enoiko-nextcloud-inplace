@@ -55,7 +55,7 @@ pub fn capture(body: &[u8]) -> Option<String> {
 }
 
 /// Escape a header for XML character data.
-fn xml_escape(s: &str) -> String {
+pub(super) fn xml_escape(s: &str) -> String {
     s.replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
@@ -108,7 +108,7 @@ fn restore_block(
 }
 
 /// Start of the next `<x:response>` (any prefix, or none).
-fn find_response_start(s: &str) -> Option<usize> {
+pub(super) fn find_response_start(s: &str) -> Option<usize> {
     let mut from = 0;
     while let Some(i) = s[from..].find('<') {
         let at = from + i;
@@ -124,7 +124,7 @@ fn find_response_start(s: &str) -> Option<usize> {
 }
 
 /// End (exclusive) of the `</x:response>` closing the block at 0.
-fn find_response_end(s: &str) -> Option<usize> {
+pub(super) fn find_response_end(s: &str) -> Option<usize> {
     let mut from = 0;
     while let Some(i) = s[from..].find("</") {
         let at = from + i;
@@ -140,7 +140,7 @@ fn find_response_end(s: &str) -> Option<usize> {
 }
 
 /// The text of the first `<x:href>` in a response block.
-fn href_of(block: &str) -> Option<String> {
+pub(super) fn href_of(block: &str) -> Option<String> {
     let mut from = 0;
     while let Some(i) = block[from..].find('<') {
         let at = from + i;
