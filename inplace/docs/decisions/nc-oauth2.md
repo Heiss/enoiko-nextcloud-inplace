@@ -24,7 +24,7 @@ server of its own.
 | `POST /login/flow` (grant) | `303` to the **registered** redirect URI `?state=…&code=…` (128 characters) |
 | `redirect_uri` other than the registered one | ignored. The registered URI is used, and no error is returned |
 | `response_type=token` | redirect with `error=unsupported_response_type&state` |
-| unknown `client_id` | `500` |
+| unknown `client_id` | `500` (the fork answers `400`; a server error is not behaviour worth copying) |
 | `POST /apps/oauth2/api/v1/token` `grant_type=authorization_code` | `{"access_token" (72), "token_type":"Bearer", "expires_in":3600, "refresh_token" (128), "user_id"}` |
 | client credentials | form fields `client_id`/`client_secret`, or HTTP Basic; a wrong secret → `400 {"error":"invalid_client"}` |
 | code used twice | `400 {"error":"invalid_request"}` |
@@ -47,18 +47,25 @@ server of its own.
   auth middleware: it accepts `Bearer` after checking the token's expiry
   in the grant table. The user sees each client in their app password list
   and can revoke it there.
-* **Authorize** reuses the pairing page that Nextcloud's login flow v2
-  already has in the SPA (`/nextcloud/grant`), as a new pending-flow kind.
-  The user signs in, with TOTP if enrolled, and grants. The redirect goes
+* **Authorize** redirects to an SPA consent page (`/oauth2/authorize`),
+  which is behind sign-in like every protected route, so the user signs
+  in first (with TOTP if enrolled) and then grants. Login flow v2's pairing
+  page was not reused: its pending-flow state, drive picker and scope
+  editor answer questions an OAuth2 client does not ask. The redirect goes
   to the registered URI, never to a provided one.
 * **Token endpoint** `POST /apps/oauth2/api/v1/token`, in the layer,
   with the reference's error bodies.
-* **Clients** are managed by admins: a page in the SPA's admin section and
-  an `enoiko nextcloud oauth2` CLI matching `occ oauth2:*`. The importer
-  takes clients over with their ids and secrets (Nextcloud stores the
-  secret encrypted, and the importer can decrypt it with the instance
-  secret). Grants are not taken over: an access token lives for an hour,
-  and clients re-authorize once.
+* **Clients** are managed by admins over `/api/admin/nextcloud/oauth2-clients`
+  (list, create with the secret shown once, delete, which also revokes the
+  app passwords of its grants). An admin page in the SPA follows.
+* **Taking over from Nextcloud.** Nextcloud keeps the client secret as
+  `HMAC-SHA512(secret)` keyed with `sha512(instance secret . "a")`, and a
+  grant's code or refresh token as `sha512(code)`. Both are stored as they
+  are (`nc-hmac:` secrets checked against `inplace.nc_instance`; the same
+  `hashed_code`), and the grant's app token is already taken over as an app
+  password by the importer. So `oauth2::import_client` plus one grant row
+  per `oc_oauth2_access_tokens` row lets every client go on refreshing
+  without re-authorizing. Users don't notice the move.
 
 # Alternatives
 
@@ -66,13 +73,17 @@ server of its own.
   with DPoP and CSRF rules made for a browser. Clients would need special
   cases everywhere, and the token would be invisible in the app password
   list.
-* **Import grants as well.** Nextcloud's refresh tokens are hashed, so they
-  could be checked but not re-issued under the same value. Since one
-  re-authorization per client is the only cost, simpler is better.
+* **Let clients re-authorize after the move.** Simpler for the importer,
+  but every integration would need someone to click through the consent
+  again, which is exactly what users should not notice.
+
+# Deviations
+
+* A code presented as a refresh token is refused. Nextcloud accepts it,
+  since both are the same column, but no client relies on that.
 
 # Order of work
 
-1. Tables, token endpoint and Bearer seam, with clients made by the CLI.
-   Pinned against the reference with a client made by `occ`.
-2. Authorize page in the SPA.
-3. Admin page and the importer's part.
+1. Tables, both endpoints, the Bearer seam, the admin API and the consent
+   page. Pinned on both targets by `test_oauth2.py`. Done.
+2. Admin page in the SPA; the importer's part (clients and grants).

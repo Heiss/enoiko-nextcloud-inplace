@@ -1127,6 +1127,11 @@ export type CreateGroupRequest = {
     name: string;
 };
 
+export type CreateOAuth2ClientDto = {
+    name: string;
+    redirect_uri: string;
+};
+
 export type CreatePlaylistDto = {
     description?: string | null;
     name: string;
@@ -4148,6 +4153,39 @@ export type NotifyOutcomeDto = {
 export type NotifyOutcomeSetDto = {
     outcomes: Array<NotifyOutcomeDto>;
     total_recipients: number;
+};
+
+export type OAuth2ClientDto = {
+    client_id: string;
+    /**
+     * Present only in the answer to the create call, never again.
+     */
+    client_secret?: string | null;
+    id: number;
+    name: string;
+    redirect_uri: string;
+};
+
+export type OAuth2ClientPublicDto = {
+    /**
+     * The client's name as the admin registered it.
+     */
+    name: string;
+};
+
+export type OAuth2GrantRequestDto = {
+    client_id: string;
+    /**
+     * The client's `state`, passed back unchanged.
+     */
+    state?: string;
+};
+
+export type OAuth2GrantResponseDto = {
+    /**
+     * The client's registered redirect URI with `state` and `code`.
+     */
+    redirect_url: string;
 };
 
 /**
@@ -8935,6 +8973,77 @@ export type TriggerJobResponses = {
 
 export type TriggerJobResponse = TriggerJobResponses[keyof TriggerJobResponses];
 
+export type ListOauth2ClientsData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/admin/nextcloud/oauth2-clients';
+};
+
+export type ListOauth2ClientsResponses = {
+    /**
+     * Registered clients
+     */
+    200: Array<OAuth2ClientDto>;
+};
+
+export type ListOauth2ClientsResponse = ListOauth2ClientsResponses[keyof ListOauth2ClientsResponses];
+
+export type CreateOauth2ClientData = {
+    body: CreateOAuth2ClientDto;
+    path?: never;
+    query?: never;
+    url: '/api/admin/nextcloud/oauth2-clients';
+};
+
+export type CreateOauth2ClientErrors = {
+    /**
+     * Bad name or redirect URI
+     */
+    400: ApiErrorBody;
+};
+
+export type CreateOauth2ClientError = CreateOauth2ClientErrors[keyof CreateOauth2ClientErrors];
+
+export type CreateOauth2ClientResponses = {
+    /**
+     * Client registered
+     */
+    201: OAuth2ClientDto;
+};
+
+export type CreateOauth2ClientResponse = CreateOauth2ClientResponses[keyof CreateOauth2ClientResponses];
+
+export type DeleteOauth2ClientData = {
+    body?: never;
+    path: {
+        /**
+         * Client row id
+         */
+        id: number;
+    };
+    query?: never;
+    url: '/api/admin/nextcloud/oauth2-clients/{id}';
+};
+
+export type DeleteOauth2ClientErrors = {
+    /**
+     * No such client
+     */
+    404: ApiErrorBody;
+};
+
+export type DeleteOauth2ClientError = DeleteOauth2ClientErrors[keyof DeleteOauth2ClientErrors];
+
+export type DeleteOauth2ClientResponses = {
+    /**
+     * Client and its grants removed
+     */
+    204: void;
+};
+
+export type DeleteOauth2ClientResponse = DeleteOauth2ClientResponses[keyof DeleteOauth2ClientResponses];
+
 export type GetNotifyInfoData = {
     body?: never;
     path?: never;
@@ -10718,6 +10827,65 @@ export type UpdateProfileResponses = {
 };
 
 export type UpdateProfileResponse = UpdateProfileResponses[keyof UpdateProfileResponses];
+
+export type GetOauth2ClientData = {
+    body?: never;
+    path: {
+        /**
+         * The client's public identifier
+         */
+        client_id: string;
+    };
+    query?: never;
+    url: '/api/auth/oauth2/clients/{client_id}';
+};
+
+export type GetOauth2ClientErrors = {
+    /**
+     * No such client
+     */
+    404: ApiErrorBody;
+};
+
+export type GetOauth2ClientError = GetOauth2ClientErrors[keyof GetOauth2ClientErrors];
+
+export type GetOauth2ClientResponses = {
+    /**
+     * The client
+     */
+    200: OAuth2ClientPublicDto;
+};
+
+export type GetOauth2ClientResponse = GetOauth2ClientResponses[keyof GetOauth2ClientResponses];
+
+export type GrantOauth2Data = {
+    body: OAuth2GrantRequestDto;
+    path?: never;
+    query?: never;
+    url: '/api/auth/oauth2/grant';
+};
+
+export type GrantOauth2Errors = {
+    /**
+     * External users cannot grant
+     */
+    403: ApiErrorBody;
+    /**
+     * No such client
+     */
+    404: ApiErrorBody;
+};
+
+export type GrantOauth2Error = GrantOauth2Errors[keyof GrantOauth2Errors];
+
+export type GrantOauth2Responses = {
+    /**
+     * Where to send the browser
+     */
+    200: OAuth2GrantResponseDto;
+};
+
+export type GrantOauth2Response = GrantOauth2Responses[keyof GrantOauth2Responses];
 
 export type OidcAuthorizeData = {
     body?: never;

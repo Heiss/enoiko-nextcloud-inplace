@@ -297,6 +297,38 @@ const STEPS: &[(i32, &str)] = &[
              PRIMARY KEY (user_id, code_hash)
          );",
     ),
+    (
+        12,
+        // Nextcloud OAuth2 clients (src/inplace/oauth2.rs). `secret_hash`
+        // is "sha512:<hex>" for a client made here, "nc-hmac:<hex>" for one
+        // the importer took over. A grant's `hashed_code` is sha512 of its
+        // code, later of its refresh token (Nextcloud's own hash);
+        // `token_count` 0 = code not exchanged yet. `access_hash` is sha512
+        // of the current access token, which is the plaintext of the app
+        // password `app_password_id`; NULL for a grant the importer carried
+        // over, whose token is found through that app password instead.
+        "CREATE TABLE inplace.nc_oauth_clients (
+             id                BIGSERIAL PRIMARY KEY,
+             name              TEXT NOT NULL,
+             redirect_uri      TEXT NOT NULL,
+             client_identifier TEXT NOT NULL UNIQUE,
+             secret_hash       TEXT NOT NULL,
+             created_at        TIMESTAMPTZ NOT NULL DEFAULT now()
+         );
+         CREATE TABLE inplace.nc_oauth_grants (
+             id                BIGSERIAL PRIMARY KEY,
+             client_id         BIGINT NOT NULL REFERENCES inplace.nc_oauth_clients (id) ON DELETE CASCADE,
+             user_id           UUID NOT NULL REFERENCES auth.users (id) ON DELETE CASCADE,
+             hashed_code       TEXT NOT NULL UNIQUE,
+             token_count       INT NOT NULL DEFAULT 0,
+             code_created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+             app_password_id   UUID REFERENCES auth.app_passwords (id) ON DELETE SET NULL,
+             access_hash       TEXT,
+             access_expires_at TIMESTAMPTZ
+         );
+         CREATE INDEX nc_oauth_grants_access ON inplace.nc_oauth_grants (access_hash);
+         CREATE INDEX nc_oauth_grants_app_password ON inplace.nc_oauth_grants (app_password_id);",
+    ),
     // 100-199: the Nextcloud importer (src/inplace/import/).
     (
         100,

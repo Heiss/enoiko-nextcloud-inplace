@@ -20,6 +20,8 @@ pub mod nc_profile;
 pub mod nc_tokens;
 pub mod nc_uid;
 pub mod notes;
+pub mod oauth2;
+pub mod oauth2_api;
 pub mod ocs_user;
 pub mod photos;
 pub mod props;
@@ -44,6 +46,7 @@ pub fn routes(
         .merge(notes::routes(state.clone()))
         .merge(shares::routes(state))
         .merge(links::routes())
+        .merge(oauth2::routes())
 }
 
 /// Policy declarations for those routes (one seam in
