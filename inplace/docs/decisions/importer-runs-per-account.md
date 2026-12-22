@@ -64,11 +64,11 @@ do not keep the account off.
   the switch.
 * Enoiko has no file dates before 2000. Such a file shows 2000-01-01; its
   true date is kept as creation date, and the report counts these files.
-* The suite runs against MariaDB only. PostgreSQL and SQLite sources use the
-  same queries, whose translation is unit-tested, but were not run yet.
+* CI runs the suite against MariaDB. PostgreSQL and SQLite sources were run by
+  hand (`NC_IMPORT_DB=pgsql|sqlite`); repeat that when a query changes.
 * Refused for now, with a message: S3 primary storage, server-side
   encryption, and uids Enoiko does not allow as user names.
-* Tested by `inplace/tests/nc-import/`: a real Nextcloud 35.0.4 on MariaDB
+* Tested by `inplace/tests/nc-import/`: a real Nextcloud 35.0.4
   is filled over its own APIs, and each imported account must answer clients
   as it did there.
 

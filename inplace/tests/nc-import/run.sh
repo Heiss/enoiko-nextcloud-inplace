@@ -10,6 +10,7 @@
 # over against the same data; every run starts from an empty Enoiko.
 #
 # Knobs: BUILD_TARGET=debug|release|ci (default debug, must be built),
+#        NC_IMPORT_DB=mariadb|pgsql|sqlite, the database under Nextcloud,
 #        NC_IMPORT_KEEP=1 leaves server and databases running.
 #
 # Requires: docker, python3 (>= 3.11)
@@ -28,7 +29,8 @@ die() { echo "[nc-import] ERROR: $*" >&2; exit 1; }
 [[ -x "$BIN" ]] || die "$BIN is not built (cargo build --features dev --bin enoiko)"
 
 if [[ "${1:-}" == "--reseed" || ! -f "$WORK/expected.json" || ! -d "$WORK/source/data" ]] \
-    || ! docker ps --format '{{.Names}}' | grep -qx nc-import-mariadb; then
+    || [[ "$(cat "$WORK/source/engine" 2>/dev/null)" != "${NC_IMPORT_DB:-mariadb}" ]] \
+    || { [[ "${NC_IMPORT_DB:-mariadb}" != sqlite ]] && ! docker ps --format '{{.Names}}' | grep -qx nc-import-db; }; then
     bash "$HERE/source.sh" up
 fi
 
@@ -49,7 +51,7 @@ source "$COMMON/server.env"
 OXICLOUD_SERVER_PORT=$PORT
 OXICLOUD_STORAGE_PATH="$WORK/storage"
 OXICLOUD_NEXTCLOUD_INSTANCE_ID="$(sed -n "s/.*'instanceid' => '\(.*\)'.*/\1/p" "$WORK/source/config/config.php")"
-ENOIKO_NEXTCLOUD_DB_URL="mysql://nextcloud:nextcloud@127.0.0.1:${NC_IMPORT_DB_PORT:-3307}/nextcloud"
+ENOIKO_NEXTCLOUD_DB_URL="$(cat "$WORK/source/db-url")"
 set +a
 rm -rf "$WORK/storage" "$WORK/server.log"
 mkdir -p "$WORK/storage"

@@ -6,6 +6,8 @@
 //! `inplace/docs/progress/seams.md`.
 
 pub mod capabilities;
+#[cfg(all(test, feature = "integration_tests"))]
+mod chunk_order_tests;
 pub mod dav;
 pub mod files;
 pub mod ical;

@@ -382,6 +382,7 @@ impl IngestGuard {
             "INSERT INTO storage.blobs (hash, size, ref_count, orphaned_at, stored_bytes)
              SELECT h, s, 0, now(), b
                FROM UNNEST($1::text[], $2::bigint[], $3::bigint[]) AS t(h, s, b)
+                  ORDER BY h
              ON CONFLICT (hash) DO NOTHING",
         )
         .bind(&hashes)
@@ -2205,6 +2206,7 @@ impl BlobHandler {
                 "INSERT INTO storage.blobs (hash, size, ref_count, orphaned_at, stored_bytes)
                  SELECT h, s, 0, now(), b
                    FROM UNNEST($1::text[], $2::bigint[], $3::bigint[]) AS t(h, s, b)
+                  ORDER BY h
                  ON CONFLICT (hash) DO NOTHING",
             )
             .bind(&hashes)
@@ -2503,6 +2505,7 @@ impl BlobHandler {
                 "INSERT INTO storage.blobs (hash, size, ref_count, stored_bytes)
                  SELECT h, s, 1, b
                    FROM UNNEST($1::text[], $2::bigint[], $3::bigint[]) AS t(h, s, b)
+                  ORDER BY h
                  ON CONFLICT (hash) DO UPDATE
                    SET ref_count = storage.blobs.ref_count + 1, orphaned_at = NULL",
             )

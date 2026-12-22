@@ -319,8 +319,11 @@ class Seeder:
                 "cards": c.objects(books, c.collections(books, "addressbook")), "versions": {}}
 
     def sql(self, stmt: str):
-        subprocess.run(["docker", "exec", "nc-import-mariadb", "mariadb", "-unextcloud", "-pnextcloud",
-                        "nextcloud", "-e", stmt], check=True)
+        # Through Nextcloud's own connection, so it works on every database.
+        subprocess.run(["docker", "exec", "-u", "www-data", self.container, "php", "-r",
+                        "require '/var/www/html/lib/base.php';"
+                        " \\OCP\\Server::get(\\OCP\\IDBConnection::class)->executeStatement($argv[1]);",
+                        stmt], check=True)
 
     def shares(self):
         """Cross-account state, imported by the separate last step."""
@@ -357,12 +360,14 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--base-url", required=True)
     ap.add_argument("--container", required=True)
+    # SQLite has one writer; Nextcloud answers 500 when two requests collide.
+    ap.add_argument("--workers", type=int, default=4)
     ap.add_argument("--out", required=True)
     a = ap.parse_args()
     s = Seeder(a.base_url, a.container)
     for u in ACCOUNTS:  # one at a time: parallel user:add calls collide in Nextcloud
         s.create(u)
-    with ThreadPoolExecutor(4) as pool:
+    with ThreadPoolExecutor(a.workers) as pool:
         active = [u for u in ACCOUNTS if u["uid"] != "eve space"]
         for u, got in zip(active, pool.map(s.fill, active)):
             s.expected["users"][u["uid"]] = got

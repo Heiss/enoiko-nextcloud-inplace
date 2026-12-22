@@ -1,7 +1,7 @@
 # Update Log
 
 ## 2026-12-22
-* **Creation**: Decision [Contacts are read back as they were written](decisions/nc-vcards-as-written.md), a data loss the importer suite found. Calendar events without `DTEND` or `SUMMARY` are accepted (`src/inplace/ical.rs`), found the same way.
+* **Creation**: Decision [Contacts are read back as they were written](decisions/nc-vcards-as-written.md), a data loss the importer suite found. Calendar events without `DTEND` or `SUMMARY` are accepted (`src/inplace/ical.rs`), found the same way. So was a deadlock between parallel uploads of the same content (`ORDER BY h` seam in `blob_handler.rs`).
 * **Creation**: Decisions [Accounts are imported one at a time, whole or not at all](decisions/importer-runs-per-account.md) and [Nextcloud app passwords keep working](decisions/nc-app-passwords-keep-working.md), [playbook](playbooks/import-from-nextcloud.md), and the importer suite `inplace/tests/nc-import/` (a real Nextcloud 35.0.4 on MariaDB, filled over its APIs, imported and compared account by account).
 
 ## 2026-12-21
