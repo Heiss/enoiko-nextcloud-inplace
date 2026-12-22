@@ -318,6 +318,9 @@ def shares(base: str, want: dict):
             break
         time.sleep(1)
     same(shared_albums(), want["shared_albums"], "bob's album for Alice, a group and a link, with a photo of hers")
+    link = next(i for kind, i in want["shared_albums"]["bob"]["people"] if kind == "3")
+    s, page, _ = fetch(f"{base}/apps/photos/public/{link}")
+    check(s == 200 and b"exif.jpg" in page, "the album's public link keeps its address", f"{s} {page[:300]!r}")
 
     print("  recipients reach what was shared with them, and nothing else")
     folder = {p: sql(f"SELECT object_id FROM storage.nextcloud_object_ids WHERE id = {i}")

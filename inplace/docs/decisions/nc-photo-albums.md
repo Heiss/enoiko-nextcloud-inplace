@@ -97,5 +97,5 @@ and its own photos, in the order they were added
 only when it is shared and someone else added them: Nextcloud refuses to add
 a file that is merely shared with the owner. They come with `enoiko nextcloud
 shares`, together with the accounts, groups and public links the album is
-shared with. An album that fills itself by a filter
-arrives with the photos it has. Pinned by `inplace/tests/nc-import`.
+shared with; a link keeps its address. An album that fills itself by a
+filter arrives with the photos it has. Pinned by `inplace/tests/nc-import`.
