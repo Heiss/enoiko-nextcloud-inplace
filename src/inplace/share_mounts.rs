@@ -731,7 +731,7 @@ impl Listing {
         }
         let root = nc_collection_href(&self.session.raw_username, "");
         let folder = Folder { root, etags };
-        map_responses(r, move |block| folder.fold(block))
+        crate::inplace::multistatus::map_responses(r, move |block| folder.fold(block))
     }
 }
 
@@ -797,67 +797,6 @@ fn between<'a>(text: &'a str, open: &str, close: &str) -> Option<&'a str> {
     Some(&text[start..start + len])
 }
 
-/// Apply `f` to each complete `<d:response>…</d:response>` of a streamed
-/// multistatus; everything between responses passes through unchanged.
-fn map_responses(
-    r: Response<Body>,
-    f: impl Fn(Vec<u8>) -> Vec<u8> + Send + 'static,
-) -> Response<Body> {
-    let (mut parts, body) = r.into_parts();
-    parts.headers.remove(header::CONTENT_LENGTH);
-    let mut stream = body.into_data_stream();
-    let out = async_stream::stream! {
-        let mut buf: Vec<u8> = Vec::new();
-        while let Some(chunk) = stream.next().await {
-            match chunk {
-                Ok(c) => {
-                    buf.extend_from_slice(&c);
-                    let out = drain_responses(&mut buf, &f);
-                    if !out.is_empty() {
-                        yield Ok::<Bytes, axum::Error>(Bytes::from(out));
-                    }
-                }
-                Err(e) => {
-                    yield Err(e);
-                    return;
-                }
-            }
-        }
-        if !buf.is_empty() {
-            yield Ok(Bytes::from(buf));
-        }
-    };
-    Response::from_parts(parts, Body::from_stream(out))
-}
-
-/// Emit everything in `buf` up to the last complete response, each
-/// response passed through `f`; keep the rest for the next chunk.
-fn drain_responses(buf: &mut Vec<u8>, f: &impl Fn(Vec<u8>) -> Vec<u8>) -> Vec<u8> {
-    const OPEN: &[u8] = b"<d:response>";
-    const CLOSE: &[u8] = b"</d:response>";
-    let mut out = Vec::new();
-    let mut i = 0;
-    loop {
-        let Some(start) = find_bytes(&buf[i..], OPEN).map(|s| s + i) else {
-            // No response starts here; keep a tail that could begin one.
-            let keep = buf.len().saturating_sub(OPEN.len() - 1).max(i);
-            out.extend_from_slice(&buf[i..keep]);
-            i = keep;
-            break;
-        };
-        let Some(end) = find_bytes(&buf[start..], CLOSE).map(|e| e + start + CLOSE.len()) else {
-            out.extend_from_slice(&buf[i..start]);
-            i = start;
-            break;
-        };
-        out.extend_from_slice(&buf[i..start]);
-        out.extend_from_slice(&f(buf[start..end].to_vec()));
-        i = end;
-    }
-    buf.drain(..i);
-    out
-}
-
 /// A mount root's own `<d:response>`, as a `Depth: 0` PROPFIND inside it
 /// answers it, mapped. `None` when the share is no longer readable.
 async fn mount_entry(
@@ -888,13 +827,9 @@ async fn mount_entry(
     .ok()?;
     let r = rewrite(r, rules_for(&session.raw_username, m));
     let body = axum::body::to_bytes(r.into_body(), 1 << 20).await.ok()?;
-    let start = find_bytes(&body, b"<d:response>")?;
-    let end = find_bytes(&body, b"</d:multistatus>")?;
+    let start = crate::inplace::multistatus::find_bytes(&body, b"<d:response>")?;
+    let end = crate::inplace::multistatus::find_bytes(&body, b"</d:multistatus>")?;
     Some(body[start..end].to_vec())
-}
-
-fn find_bytes(hay: &[u8], needle: &[u8]) -> Option<usize> {
-    hay.windows(needle.len()).position(|w| w == needle)
 }
 
 /// Apply `rules` to a body as it streams. Only XML answers are touched.
@@ -1068,26 +1003,6 @@ mod tests {
         };
         let root2 = String::from_utf8(changed.fold(resp("/remote.php/dav/files/Alice/"))).unwrap();
         assert_ne!(root, root2);
-    }
-
-    #[test]
-    fn responses_are_found_across_chunks() {
-        let mut buf = Vec::new();
-        let f = |b: Vec<u8>| b.to_ascii_uppercase();
-        let mut out = Vec::new();
-        for chunk in [
-            "<ms><d:resp",
-            "onse>a</d:res",
-            "ponse><d:response>b</d:response></ms>",
-        ] {
-            buf.extend_from_slice(chunk.as_bytes());
-            out.extend(drain_responses(&mut buf, &f));
-        }
-        out.extend(buf);
-        assert_eq!(
-            String::from_utf8(out).unwrap(),
-            "<ms><D:RESPONSE>A</D:RESPONSE><D:RESPONSE>B</D:RESPONSE></ms>"
-        );
     }
 
     #[test]

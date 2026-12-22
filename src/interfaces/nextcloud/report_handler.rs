@@ -88,10 +88,21 @@ async fn handle_filter_files(
         None => return Ok(empty_multistatus()),
     };
 
-    let favorites = fav_svc
-        .get_favorites(user.id)
-        .await
-        .map_err(|e| AppError::internal_error(format!("Failed to get favorites: {}", e)))?;
+    // inplace seam: `oc:systemtag` rules (src/inplace/dav/tag_props.rs).
+    let tagged = crate::inplace::dav::tag_props::filter_files(&state, session, _body).await?;
+    let (favorites, favorite_ids) = match tagged {
+        Some(t) => t,
+        None => {
+            let favorites = fav_svc
+                .get_favorites(user.id)
+                .await
+                .map_err(|e| AppError::internal_error(format!("Failed to get favorites: {}", e)))?;
+            // All items in this response are favorites.
+            let favorite_ids: HashSet<String> =
+                favorites.iter().map(|f| f.item_id.clone()).collect();
+            (favorites, favorite_ids)
+        }
+    };
 
     if favorites.is_empty() {
         return Ok(empty_multistatus());
@@ -101,9 +112,6 @@ async fn handle_filter_files(
     let folder_service = &state.applications.folder_service;
     let nc = state.nextcloud.as_ref();
     let file_id_svc = nc.map(|n| &n.file_ids);
-
-    // All items in this response are favorites.
-    let favorite_ids: HashSet<String> = favorites.iter().map(|f| f.item_id.clone()).collect();
 
     // `home_prefix` is unused after the chroot-aware strip
     // (see `strip_home_prefix`); kept as a positional argument in

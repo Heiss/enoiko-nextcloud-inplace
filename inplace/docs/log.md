@@ -1,6 +1,7 @@
 # Update Log
 
 ## 2026-12-22
+* **Update**: [system tags](decisions/nc-system-tags.md) on the files tree. `nc:system-tags` appears in files PROPFIND and REPORT answers, and `REPORT oc:filter-files` accepts `oc:systemtag` rules. Both were measured on the reference and are pinned by `test_tags_in_file_listing_and_filter`.
 * **Update**: [share mounts](decisions/nc-share-mounts.md) for group shares. Every member of a group, nested groups included, gets the share mounted in their own tree. A member who hides it hides it only for themselves. Pinned by `test_group_share_is_mounted_for_each_member`.
 * **Update**: step 1 of [share mounts](decisions/nc-share-mounts.md). Incoming user shares are listed in the recipient's tree with Nextcloud's props, and reads and writes below them reach the owner's folder. `DELETE` or `MOVE` of the mount root changes only the recipient's view. Schema step 10 adds `inplace.nc_share_targets`, shared with the importer. Pinned by `test_share_mounts.py`.
 * **Decision** (draft): [incoming shares mounted into the recipient's tree](decisions/nc-share-mounts.md), measured on the reference. Prompted by a real desktop client deleting the local copies of shared folders after a migration.
