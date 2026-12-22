@@ -19,7 +19,7 @@ their entries is part of the item's PR.
 | 3 | Nextcloud importer: accounts, OIDC links, app passwords, files with fileid and mtime, favourites, shares, calendars, contacts; dry run and delta run; as `enoiko nextcloud …` subcommands ([decision](../decisions/importer-is-an-enoiko-subcommand.md)) | open | importer's own suite (to be designed) |
 | 4 | Trial run on a copy with an unchanged desktop client and an unchanged Android device | open | `tests/nextcloudcmd/` + manual checklist |
 | 5 | Notes API (done, [decision](../decisions/nc-notes-api.md)) and OCS Share API (public links done, [decision](../decisions/nc-share-api.md); user shares next), then notifications and activity; display names (done, [decision](../decisions/nc-display-names.md)); provisioning API, then Nextcloud's Behat suites via `occ_shim.py` | open | `notes.*`, `sharing.*`, `notifications.*` |
-| 6 | File versions ✓, TOTP, OAuth2 clients, system tags | in progress | `files.versions` ✓ + new scenarios |
+| 6 | File versions ✓, system tags (DAV ✓, file-list prop open), TOTP, OAuth2 clients | in progress | `files.versions` ✓ + new scenarios |
 | 7 | Immich import | open | — |
 
 The current numbers per scenario are in the [baseline](compat-baseline.md).

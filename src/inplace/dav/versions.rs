@@ -504,74 +504,13 @@ fn is_restore_destination(dest: &str, uid: &str) -> bool {
 }
 
 /// The text of `nc:version-label` in a PROPPATCH `set`, `""` for `remove`;
-/// `None` when the body does not name the label. Parsed here rather than
-/// with upstream's PROPPATCH parser, which trims text around entity
-/// references (`Final &amp; done` came back as `Final&done`).
+/// `None` when the body does not name the label.
 fn label_of(body: &[u8]) -> Option<String> {
-    use quick_xml::events::Event;
-    let mut reader = quick_xml::NsReader::from_reader(body);
-    let mut buf = Vec::new();
-    let (mut in_remove, mut depth_in_label) = (false, 0u32);
-    let mut found: Option<String> = None;
-    let mut text = String::new();
-    let is_label = |r: &quick_xml::NsReader<&[u8]>, name: quick_xml::name::QName| {
-        let (ns, local) = r.resolver().resolve_element(name);
-        matches!(ns, quick_xml::name::ResolveResult::Bound(n) if n.as_ref() == NC.as_bytes())
-            && local.as_ref() == b"version-label"
-    };
-    loop {
-        match reader.read_event_into(&mut buf).ok()? {
-            Event::Start(e) => {
-                if depth_in_label > 0 {
-                    depth_in_label += 1;
-                } else if is_label(&reader, e.name()) {
-                    depth_in_label = 1;
-                    text.clear();
-                } else if e.local_name().as_ref() == b"remove" {
-                    in_remove = true;
-                }
-            }
-            Event::Empty(e) if depth_in_label == 0 && is_label(&reader, e.name()) => {
-                found = Some(String::new());
-            }
-            Event::Text(t) if depth_in_label > 0 => text.push_str(&t.decode().ok()?),
-            Event::CData(t) if depth_in_label > 0 => {
-                text.push_str(std::str::from_utf8(&t).ok()?);
-            }
-            Event::GeneralRef(r) if depth_in_label > 0 => {
-                if let Ok(Some(c)) = r.resolve_char_ref() {
-                    text.push(c);
-                } else {
-                    text.push(match r.decode().ok()?.as_ref() {
-                        "amp" => '&',
-                        "lt" => '<',
-                        "gt" => '>',
-                        "apos" => '\'',
-                        "quot" => '"',
-                        _ => return None,
-                    });
-                }
-            }
-            Event::End(e) => {
-                if depth_in_label > 0 {
-                    depth_in_label -= 1;
-                    if depth_in_label == 0 {
-                        found = Some(if in_remove {
-                            String::new()
-                        } else {
-                            text.trim().to_owned()
-                        });
-                    }
-                } else if e.local_name().as_ref() == b"remove" {
-                    in_remove = false;
-                }
-            }
-            Event::Eof => break,
-            _ => {}
-        }
-        buf.clear();
-    }
-    found
+    xml::proppatch(body)?
+        .into_iter()
+        .rev()
+        .find(|(n, _)| n.namespace == NC && n.name == "version-label")
+        .map(|(_, v)| v.unwrap_or_default())
 }
 
 fn requested(props: PropFindType) -> Vec<QualifiedName> {
