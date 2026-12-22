@@ -33,6 +33,14 @@ pub fn extend(payload: &mut Value) {
     caps.insert("activity".into(), super::activity::capability());
     caps.insert("downloadlimit".into(), super::download_limit::capability());
     caps.insert("user_status".into(), super::user_status::capability());
+    // System tags are served (`super::dav::systemtags`).
+    caps.insert("systemtags".into(), json!({ "enabled": true }));
+    // Nextcloud's answer when the caller is not being slowed down; the
+    // clients only read it to explain a delay.
+    caps.insert(
+        "bruteforce".into(),
+        json!({ "delay": 0, "allow-listed": false }),
+    );
     if let Some(files) = caps.get_mut("files").and_then(Value::as_object_mut) {
         super::file_locks::extend_files_capability(files);
         // Versions are listed, restored, labelled and deleted
@@ -169,5 +177,6 @@ mod tests {
         );
         assert_eq!(caps["core"]["webdav-root"], "remote.php/webdav");
         assert_eq!(caps["theming"]["name"], "Nextcloud");
+        assert_eq!(caps["systemtags"]["enabled"], true);
     }
 }
