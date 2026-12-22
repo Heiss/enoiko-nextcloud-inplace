@@ -70,9 +70,31 @@ The fork gets native TOTP for **password accounts**, in the layer:
 * **Import without enforcing.** Keep the secrets but do not ask for them.
   This is the same silent downgrade with extra data.
 
+# Settled while building it
+
+* **Key for encryption at rest.** Derived from `ENOIKO_TOTP_KEY` when set,
+  otherwise from the JWT secret, as upstream already derives the WOPI
+  secret. Each row stores the key's fingerprint, so a changed key is
+  logged as `totp.key_mismatch` rather than reported as a wrong code.
+  Rotating the JWT secret without setting `ENOIKO_TOTP_KEY` to the old one
+  therefore turns off every enrolled account's codes, though not their
+  backup codes. The import playbook says so.
+* **The code travels in the login body** (`LoginDto.totp_code`, OPAQUE
+  `totpCode`). A correct password without it answers `401 TotpRequired`
+  and does not count for the lockout. A wrong code answers `401
+  TotpInvalid` and does count.
+* **Enrolment API** `/api/auth/totp` (status, setup, confirm, disable,
+  backup-codes), scope `security` like app passwords, so an app password
+  cannot switch TOTP off. Changes to an enabled setup take a current code.
+
+# Order of work
+
+1. Server: tables, login doors, enrolment API (pinned by
+   `inplace/tests/nc-compat/test_totp.py`).
+2. SPA: code field on the login page, enrolment on the account page.
+3. Importer: secrets and backup codes from Nextcloud.
+
 # Open points
 
-* Key for encryption at rest: derive it from an existing server secret, or
-  add a dedicated one (an extra setting operators must back up).
 * Whether an admin may force TOTP for all accounts (Nextcloud's
   "enforce two-factor"). Not needed for the move, so later.

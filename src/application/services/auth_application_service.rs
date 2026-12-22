@@ -2083,6 +2083,14 @@ impl AuthApplicationService {
         // OPAQUE-migrated branch so a deactivated migrated user is told
         // "deactivated" rather than "use the OPAQUE endpoint". `admit`
         // re-reads it, which is a pure field read and costs nothing.
+        // inplace seam: TOTP second factor (src/inplace/totp.rs).
+        crate::inplace::totp::second_factor(
+            self.user_storage.pool(),
+            user.id(),
+            dto.totp_code.as_deref(),
+            "password",
+        )
+        .await?;
         let admitted = admit(user, self.require_verified_email, "password")?;
 
         // Mint the session — factored so the OPAQUE login handler
@@ -2586,6 +2594,8 @@ impl AuthApplicationService {
         // rule added later cannot miss this door.
         // `admit` rather than `check_account_admission`: this door MINTS,
         // so it needs the proof that `Session::new` now demands.
+        // inplace seam: no login by link for an account with TOTP.
+        crate::inplace::totp::refuse_link(self.user_storage.pool(), user.id()).await?;
         let admitted = admit(user, self.require_verified_email, "magic_link")?;
         let user = admitted.user();
 
@@ -6992,6 +7002,7 @@ mod phase4_gate_integration_tests {
                 username: email.clone(),
                 password: "s3cret-passphrase".to_string(),
                 dpop_jkt: None,
+                totp_code: None,
             },
             None,
             None,
@@ -7014,6 +7025,7 @@ mod phase4_gate_integration_tests {
                     username: email.clone(),
                     password: "s3cret-passphrase".to_string(),
                     dpop_jkt: None,
+                    totp_code: None,
                 },
                 None,
                 None,
@@ -7042,6 +7054,7 @@ mod phase4_gate_integration_tests {
                     username: email.clone(),
                     password: "wrong-password".to_string(),
                     dpop_jkt: None,
+                    totp_code: None,
                 },
                 None,
                 None,
@@ -7063,6 +7076,7 @@ mod phase4_gate_integration_tests {
                 username: email,
                 password: "s3cret-passphrase".to_string(),
                 dpop_jkt: None,
+                totp_code: None,
             },
             None,
             None,

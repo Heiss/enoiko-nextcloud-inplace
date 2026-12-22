@@ -1184,7 +1184,9 @@ impl ApiSubRouters {
             refresh: auth_handler::refresh_route(),
             auth_public: auth_handler::auth_public_routes(),
             auth_protected: auth_handler::auth_protected_routes(),
-            app_passwords: app_password_handler::app_password_routes(),
+            // inplace seam: TOTP enrolment shares the app passwords' stack.
+            app_passwords: app_password_handler::app_password_routes()
+                .merge(crate::inplace::totp_api::routes()),
             opaque_register: opaque_auth_handler::opaque_register_routes(),
             opaque_login: opaque_auth_handler::opaque_login_routes(),
             opaque_params: opaque_auth_handler::opaque_params_routes(),

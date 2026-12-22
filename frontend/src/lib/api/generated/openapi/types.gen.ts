@@ -3916,6 +3916,12 @@ export type LoginDto = {
     dpop_jkt?: string | null;
     password: string;
     /**
+     * inplace seam: the second factor of an account with TOTP enabled — a
+     * 6-digit code or a backup code. Without it such an account gets
+     * `401 TotpRequired` after a correct password.
+     */
+    totp_code?: string | null;
+    /**
      * Identifier the user typed. Accepts BOTH a username (no `@`) and
      * an email address (`@` present). The server dispatches on
      * `@`-in-input: with `@` it looks up by email; without, by
@@ -4343,6 +4349,12 @@ export type OpaqueLoginKe3Dto = {
     dpopJkt?: string | null;
     exchangeId: string;
     finishLoginRequest: string;
+    /**
+     * inplace seam: the second factor of an account with TOTP enabled.
+     * Without it such an account gets `401 TotpRequired` and repeats the
+     * handshake with the code.
+     */
+    totpCode?: string | null;
 };
 
 /**
@@ -6698,6 +6710,43 @@ export type ThumbnailCacheInfoDto = {
      * `(file_id, size, format)` tuple of encoded bytes.
      */
     thumbnails: number;
+};
+
+export type TotpBackupCodesDto = {
+    /**
+     * Single-use codes, shown exactly once.
+     */
+    backup_codes: Array<string>;
+};
+
+export type TotpCodeDto = {
+    /**
+     * A 6-digit code from the authenticator app, or a backup code where
+     * the operation accepts one.
+     */
+    code: string;
+};
+
+export type TotpSetupDto = {
+    /**
+     * `otpauth://` URI for a QR code.
+     */
+    otpauth_uri: string;
+    /**
+     * The shared secret, base32, for manual entry.
+     */
+    secret: string;
+};
+
+export type TotpStatusDto = {
+    /**
+     * Unused backup codes; 0 while TOTP is off.
+     */
+    backup_codes_left: number;
+    /**
+     * TOTP is asked for at password login.
+     */
+    enabled: boolean;
 };
 
 /**
@@ -11306,6 +11355,135 @@ export type RevokeOwnSessionResponses = {
 };
 
 export type RevokeOwnSessionResponse = RevokeOwnSessionResponses[keyof RevokeOwnSessionResponses];
+
+export type GetTotpData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/auth/totp';
+};
+
+export type GetTotpErrors = {
+    /**
+     * Not signed in
+     */
+    401: ApiErrorBody;
+};
+
+export type GetTotpError = GetTotpErrors[keyof GetTotpErrors];
+
+export type GetTotpResponses = {
+    /**
+     * TOTP state of the caller
+     */
+    200: TotpStatusDto;
+};
+
+export type GetTotpResponse = GetTotpResponses[keyof GetTotpResponses];
+
+export type RegenerateTotpBackupCodesData = {
+    body: TotpCodeDto;
+    path?: never;
+    query?: never;
+    url: '/api/auth/totp/backup-codes';
+};
+
+export type RegenerateTotpBackupCodesErrors = {
+    /**
+     * Wrong code (`TotpInvalid`)
+     */
+    403: ApiErrorBody;
+};
+
+export type RegenerateTotpBackupCodesError = RegenerateTotpBackupCodesErrors[keyof RegenerateTotpBackupCodesErrors];
+
+export type RegenerateTotpBackupCodesResponses = {
+    /**
+     * New backup codes, shown once; the old ones stop working
+     */
+    200: TotpBackupCodesDto;
+};
+
+export type RegenerateTotpBackupCodesResponse = RegenerateTotpBackupCodesResponses[keyof RegenerateTotpBackupCodesResponses];
+
+export type ConfirmTotpData = {
+    body: TotpCodeDto;
+    path?: never;
+    query?: never;
+    url: '/api/auth/totp/confirm';
+};
+
+export type ConfirmTotpErrors = {
+    /**
+     * Wrong code (`TotpInvalid`) or external user
+     */
+    403: ApiErrorBody;
+};
+
+export type ConfirmTotpError = ConfirmTotpErrors[keyof ConfirmTotpErrors];
+
+export type ConfirmTotpResponses = {
+    /**
+     * TOTP enabled; backup codes shown once
+     */
+    200: TotpBackupCodesDto;
+};
+
+export type ConfirmTotpResponse = ConfirmTotpResponses[keyof ConfirmTotpResponses];
+
+export type DisableTotpData = {
+    body: TotpCodeDto;
+    path?: never;
+    query?: never;
+    url: '/api/auth/totp/disable';
+};
+
+export type DisableTotpErrors = {
+    /**
+     * Wrong code (`TotpInvalid`)
+     */
+    403: ApiErrorBody;
+};
+
+export type DisableTotpError = DisableTotpErrors[keyof DisableTotpErrors];
+
+export type DisableTotpResponses = {
+    /**
+     * TOTP disabled, backup codes removed
+     */
+    204: void;
+};
+
+export type DisableTotpResponse = DisableTotpResponses[keyof DisableTotpResponses];
+
+export type SetupTotpData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/auth/totp/setup';
+};
+
+export type SetupTotpErrors = {
+    /**
+     * External users cannot enrol
+     */
+    403: ApiErrorBody;
+    /**
+     * TOTP is already enabled; disable it first
+     */
+    409: ApiErrorBody;
+};
+
+export type SetupTotpError = SetupTotpErrors[keyof SetupTotpErrors];
+
+export type SetupTotpResponses = {
+    /**
+     * New secret; TOTP stays off until confirmed
+     */
+    200: TotpSetupDto;
+};
+
+export type SetupTotpResponse = SetupTotpResponses[keyof SetupTotpResponses];
 
 export type UpgradeToInternalData = {
     body: UpgradeToInternalDto;

@@ -273,6 +273,30 @@ const STEPS: &[(i32, &str)] = &[
          CREATE INDEX IF NOT EXISTS nc_share_targets_target
              ON inplace.nc_share_targets (recipient_id, target);",
     ),
+    (
+        11,
+        // TOTP second factor (src/inplace/totp.rs). `secret_enc` is
+        // AES-256-GCM under a key derived from ENOIKO_TOTP_KEY or the JWT
+        // secret; `key_id` is that key's fingerprint. `last_step` is the
+        // newest 30 s step used, so a code works once. Backup codes are
+        // stored as hashes ("sha256:…"; the importer may write Nextcloud's
+        // own hash format) and spent by setting `used_at`.
+        "CREATE TABLE inplace.nc_totp (
+             user_id    UUID PRIMARY KEY REFERENCES auth.users (id) ON DELETE CASCADE,
+             secret_enc BYTEA NOT NULL,
+             nonce      BYTEA NOT NULL,
+             key_id     TEXT NOT NULL,
+             enabled    BOOLEAN NOT NULL DEFAULT FALSE,
+             last_step  BIGINT,
+             created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+         );
+         CREATE TABLE inplace.nc_totp_backup_codes (
+             user_id   UUID NOT NULL REFERENCES auth.users (id) ON DELETE CASCADE,
+             code_hash TEXT NOT NULL,
+             used_at   TIMESTAMPTZ,
+             PRIMARY KEY (user_id, code_hash)
+         );",
+    ),
     // 100-199: the Nextcloud importer (src/inplace/import/).
     (
         100,

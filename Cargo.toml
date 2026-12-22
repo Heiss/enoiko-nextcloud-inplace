@@ -312,6 +312,8 @@ rustix = { version = "1", features = ["fs"] }
 maxminddb = { version = "0.33.0", features = ["mmap"] }
 # Nextcloud in-place layer: text previews (src/inplace/text_preview.rs).
 font8x8 = "0.3.1"
+hmac = "0.13.0"
+sha1 = "0.11.0"
 
 [features]
 default = []

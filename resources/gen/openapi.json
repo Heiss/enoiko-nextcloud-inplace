@@ -6,7 +6,7 @@
     "license": {
       "name": "MIT"
     },
-    "version": "0.10.2-test1"
+    "version": "0.11.0"
   },
   "paths": {
     "/api/address-books": {
@@ -7813,6 +7813,254 @@
           },
           "404": {
             "description": "No such session for this caller",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-enoiko-policy": {
+          "principal": "user",
+          "role": null,
+          "scope": [
+            "security:rw"
+          ]
+        }
+      }
+    },
+    "/api/auth/totp": {
+      "get": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "GET /api/auth/totp — whether TOTP is on, and backup codes left.",
+        "operationId": "get_totp",
+        "responses": {
+          "200": {
+            "description": "TOTP state of the caller",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TotpStatusDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-enoiko-policy": {
+          "principal": "user",
+          "role": null,
+          "scope": [
+            "security:ro"
+          ]
+        }
+      }
+    },
+    "/api/auth/totp/backup-codes": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "POST /api/auth/totp/backup-codes — replace all backup codes.",
+        "operationId": "regenerate_totp_backup_codes",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TotpCodeDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "New backup codes, shown once; the old ones stop working",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TotpBackupCodesDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Wrong code (`TotpInvalid`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-enoiko-policy": {
+          "principal": "user",
+          "role": null,
+          "scope": [
+            "security:rw"
+          ]
+        }
+      }
+    },
+    "/api/auth/totp/confirm": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "POST /api/auth/totp/confirm — turn TOTP on with a first code.",
+        "operationId": "confirm_totp",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TotpCodeDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "TOTP enabled; backup codes shown once",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TotpBackupCodesDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Wrong code (`TotpInvalid`) or external user",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-enoiko-policy": {
+          "principal": "user",
+          "role": null,
+          "scope": [
+            "security:rw"
+          ]
+        }
+      }
+    },
+    "/api/auth/totp/disable": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "POST /api/auth/totp/disable — turn TOTP off; takes a TOTP or backup code.",
+        "operationId": "disable_totp",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TotpCodeDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "TOTP disabled, backup codes removed"
+          },
+          "403": {
+            "description": "Wrong code (`TotpInvalid`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-enoiko-policy": {
+          "principal": "user",
+          "role": null,
+          "scope": [
+            "security:rw"
+          ]
+        }
+      }
+    },
+    "/api/auth/totp/setup": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "POST /api/auth/totp/setup — a new secret, enforced once confirmed.",
+        "operationId": "setup_totp",
+        "responses": {
+          "200": {
+            "description": "New secret; TOTP stays off until confirmed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TotpSetupDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "External users cannot enrol",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "TOTP is already enabled; disable it first",
             "content": {
               "application/json": {
                 "schema": {
@@ -23122,6 +23370,13 @@
           "password": {
             "type": "string"
           },
+          "totp_code": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "inplace seam: the second factor of an account with TOTP enabled — a\n6-digit code or a backup code. Without it such an account gets\n`401 TotpRequired` after a correct password."
+          },
           "username": {
             "type": "string",
             "description": "Identifier the user typed. Accepts BOTH a username (no `@`) and\nan email address (`@` present). The server dispatches on\n`@`-in-input: with `@` it looks up by email; without, by\nusername. The two namespaces are provably disjoint (PR 16\nforbids `@` in usernames), so a single field handles both\nwithout ambiguity. The frontend submits whatever the user\ntyped in the \"Username or email\" field as-is."
@@ -23716,6 +23971,13 @@
           },
           "finishLoginRequest": {
             "type": "string"
+          },
+          "totpCode": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "inplace seam: the second factor of an account with TOTP enabled.\nWithout it such an account gets `401 TotpRequired` and repeats the\nhandshake with the code."
           }
         }
       },
@@ -26705,6 +26967,68 @@
             "format": "int64",
             "description": "Number of cached thumbnail payloads. Each entry = one\n`(file_id, size, format)` tuple of encoded bytes.",
             "minimum": 0
+          }
+        }
+      },
+      "TotpBackupCodesDto": {
+        "type": "object",
+        "required": [
+          "backup_codes"
+        ],
+        "properties": {
+          "backup_codes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Single-use codes, shown exactly once."
+          }
+        }
+      },
+      "TotpCodeDto": {
+        "type": "object",
+        "required": [
+          "code"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "A 6-digit code from the authenticator app, or a backup code where\nthe operation accepts one."
+          }
+        }
+      },
+      "TotpSetupDto": {
+        "type": "object",
+        "required": [
+          "secret",
+          "otpauth_uri"
+        ],
+        "properties": {
+          "otpauth_uri": {
+            "type": "string",
+            "description": "`otpauth://` URI for a QR code."
+          },
+          "secret": {
+            "type": "string",
+            "description": "The shared secret, base32, for manual entry."
+          }
+        }
+      },
+      "TotpStatusDto": {
+        "type": "object",
+        "required": [
+          "enabled",
+          "backup_codes_left"
+        ],
+        "properties": {
+          "backup_codes_left": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Unused backup codes; 0 while TOTP is off."
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "TOTP is asked for at password login."
           }
         }
       },

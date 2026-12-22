@@ -26,6 +26,8 @@ pub mod schema;
 pub mod share_mounts;
 pub mod shares;
 pub mod text_preview;
+pub mod totp;
+pub mod totp_api;
 pub mod trash;
 
 use std::sync::Arc;
