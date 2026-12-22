@@ -237,6 +237,7 @@ pub async fn grant(
     .execute(pool)
     .await
     .map_err(db)?;
+    GRANTS_SEEN.store(true, std::sync::atomic::Ordering::Relaxed);
     Ok(with_query(
         &client.redirect_uri,
         &[("state", state), ("code", &code)],
@@ -433,74 +434,144 @@ async fn revoke_app_password(state: &AppState, user_id: Uuid, id: Uuid) {
     }
 }
 
-/// Seam (Nextcloud Basic auth middleware): an `Authorization: Bearer`
-/// header becomes the `(username, app password)` pair behind it, which the
-/// middleware then verifies as usual. `None` for anything that is not a
-/// live Bearer token of a grant.
-pub async fn bearer_credentials(state: &AppState, header: &str) -> Option<(String, String)> {
-    let (scheme, token) = header.split_once(' ')?;
-    if !scheme.eq_ignore_ascii_case("bearer") {
+/// Seam (Nextcloud Basic auth middleware): the `(username, password)` pair
+/// to verify, from either header form.
+///
+/// * `Bearer <access token>` becomes the user and app password behind the
+///   grant, while the access token is live.
+/// * `Basic` is parsed as before, but an app password that backs a grant
+///   is refused once its access token has expired. Nextcloud expires the
+///   token itself, so it stops working both ways; an `expires_at` on the
+///   app password would not do, as the cleanup job deletes expired rows
+///   and the grant with them.
+///
+/// `None` refuses the request.
+pub async fn credentials(state: &AppState, header: &str) -> Option<(String, String)> {
+    let pool = state.db_pool.as_deref();
+    if let Some((scheme, token)) = header.split_once(' ')
+        && scheme.eq_ignore_ascii_case("bearer")
+    {
+        let token = token.trim();
+        let Some((username, user_id, live)) = grant_of(pool?, token).await else {
+            tracing::info!(
+                target: "audit",
+                event = "auth.login_rejected",
+                reason = "unknown_bearer",
+                protocol = "nextcloud",
+                "👮🏻‍♂️ Bearer token matches no OAuth2 grant",
+            );
+            return None;
+        };
+        if !live {
+            expired(user_id, "bearer_expired");
+            return None;
+        }
+        return Some((username, token.to_string()));
+    }
+    let (username, password) =
+        crate::interfaces::nextcloud::basic_auth_middleware::parse_basic_auth(header)?;
+    if let Some(pool) = pool
+        && any_grants(pool).await
+        && let Some((_, user_id, false)) = grant_of(pool, &password).await
+    {
+        expired(user_id, "basic_oauth_expired");
         return None;
     }
-    let token = token.trim();
-    let pool = state.db_pool.as_deref()?;
-    let found: Option<(String, Uuid, bool)> = sqlx::query_as(
-        "SELECT u.username, u.id, g.access_expires_at > now()
-           FROM inplace.nc_oauth_grants g JOIN auth.users u ON u.id = g.user_id
-          WHERE g.access_hash = $1",
-    )
-    .bind(sha512_hex(token))
-    .fetch_optional(pool)
-    .await
-    .ok()?;
-    let found = match found {
-        Some(f) => Some(f),
-        None => imported_bearer(pool, token).await,
-    };
-    let Some((username, user_id, live)) = found else {
-        tracing::info!(
-            target: "audit",
-            event = "auth.login_rejected",
-            reason = "unknown_bearer",
-            protocol = "nextcloud",
-            "👮🏻‍♂️ Bearer token matches no OAuth2 grant",
-        );
-        return None;
-    };
-    if !live {
-        tracing::info!(
-            target: "audit",
-            event = "auth.login_rejected",
-            reason = "bearer_expired",
-            protocol = "nextcloud",
-            user_id = %user_id,
-            "👮🏻‍♂️ OAuth2 access token has expired",
-        );
-        return None;
-    }
-    Some((username, token.to_string()))
+    Some((username, password))
 }
 
-/// A grant the importer carried over keeps Nextcloud's app token, whose
-/// plaintext was never stored: find it the way `nc_tokens` does.
-async fn imported_bearer(pool: &PgPool, token: &str) -> Option<(String, Uuid, bool)> {
-    let secret = instance_secret(pool).await?;
-    let (hash, prefix) = crate::inplace::nc_tokens::row_for_digest(
-        &crate::inplace::nc_tokens::digest(token, &secret),
+fn expired(user_id: Uuid, reason: &'static str) {
+    tracing::info!(
+        target: "audit",
+        event = "auth.login_rejected",
+        reason = reason,
+        protocol = "nextcloud",
+        user_id = %user_id,
+        "👮🏻‍♂️ OAuth2 access token has expired",
     );
+}
+
+/// The grant whose current access token is `token`: `(username, user id,
+/// live)`. A grant made here is found by `access_hash`; one the importer
+/// carried over keeps Nextcloud's app token, whose plaintext was never
+/// stored, so it is found through its app password the way `nc_tokens`
+/// does. One indexed query either way.
+async fn grant_of(pool: &PgPool, token: &str) -> Option<(String, Uuid, bool)> {
+    let nc = cached_instance_secret(pool).await.map(|secret| {
+        crate::inplace::nc_tokens::row_for_digest(&crate::inplace::nc_tokens::digest(
+            token, &secret,
+        ))
+    });
+    let (nc_hash, nc_prefix) = nc.unzip();
     sqlx::query_as(
-        "SELECT u.username, u.id, g.access_expires_at > now()
-           FROM auth.app_passwords a
-           JOIN inplace.nc_oauth_grants g ON g.app_password_id = a.id
-           JOIN auth.users u ON u.id = a.user_id
-          WHERE a.prefix = $1 AND a.password_hash = $2",
+        "SELECT u.username, u.id, COALESCE(g.access_expires_at > now(), FALSE)
+           FROM inplace.nc_oauth_grants g JOIN auth.users u ON u.id = g.user_id
+          WHERE g.access_hash = $1
+             OR g.app_password_id = (SELECT a.id FROM auth.app_passwords a
+                                      WHERE a.prefix = $2 AND a.password_hash = $3)
+          LIMIT 1",
     )
-    .bind(prefix)
-    .bind(hash)
+    .bind(sha512_hex(token))
+    .bind(nc_prefix)
+    .bind(nc_hash)
     .fetch_optional(pool)
     .await
     .ok()
     .flatten()
+}
+
+/// How long a "no" from [`any_grants`] or [`cached_instance_secret`] is
+/// trusted. A grant made in this process is seen at once; one made by
+/// another instance or the importer within this window.
+const NEGATIVE_TTL: std::time::Duration = std::time::Duration::from_secs(30);
+
+static GRANTS_SEEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static GRANTS_CHECKED: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+
+/// Whether any grant exists, so that an instance without OAuth2 clients
+/// pays nothing per Basic request. Once true, it stays true.
+async fn any_grants(pool: &PgPool) -> bool {
+    use std::sync::atomic::Ordering;
+    if GRANTS_SEEN.load(Ordering::Relaxed) {
+        return true;
+    }
+    if let Ok(at) = GRANTS_CHECKED.lock()
+        && at.is_some_and(|t| t.elapsed() < NEGATIVE_TTL)
+    {
+        return false;
+    }
+    // An error counts as "there may be grants": the check runs, and fails
+    // closed there.
+    let any =
+        sqlx::query_scalar::<_, bool>("SELECT EXISTS (SELECT 1 FROM inplace.nc_oauth_grants)")
+            .fetch_one(pool)
+            .await
+            .unwrap_or(true);
+    if any {
+        GRANTS_SEEN.store(true, Ordering::Relaxed);
+    } else if let Ok(mut at) = GRANTS_CHECKED.lock() {
+        *at = Some(std::time::Instant::now());
+    }
+    any
+}
+
+static SECRET: std::sync::Mutex<(Option<String>, Option<std::time::Instant>)> =
+    std::sync::Mutex::new((None, None));
+
+/// `inplace.nc_instance.secret`, which never changes once written.
+async fn cached_instance_secret(pool: &PgPool) -> Option<String> {
+    if let Ok(c) = SECRET.lock() {
+        match &*c {
+            (Some(s), _) => return Some(s.clone()),
+            (None, Some(t)) if t.elapsed() < NEGATIVE_TTL => return None,
+            _ => {}
+        }
+    }
+    let found = instance_secret(pool).await;
+    if let Ok(mut c) = SECRET.lock() {
+        *c = (found.clone(), Some(std::time::Instant::now()));
+    }
+    found
 }
 
 // ───────────────────────────── routes ──────────────────────────────
