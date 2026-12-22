@@ -480,15 +480,16 @@ class Seeder:
         self.expected["shared_reminder"] = [documents, bob.reminder(documents, "2097-03-04T05:06:07+00:00")]
         # He lets her into an album, and she adds a photo. Only so does an
         # album hold files of others: Nextcloud refuses those shared with him.
-        self.sql("INSERT INTO oc_photos_albums_collabs (album_id, collaborator_id, collaborator_type)"
-                 " SELECT album_id, 'Alice', 0 FROM oc_photos_albums a WHERE a.name = 'Family' AND a.user = 'bob'")
+        bob.share_album("Family", (0, "Alice"), (1, "family"), (3, ""))
         alice.request("COPY", f"{alice.files}/Photos/2020/exif.jpg", ok=(201,), headers={
             "Destination": f"{self.base}/remote.php/dav/photos/Alice/sharedalbums/Family%20%28bob%29/exif.jpg"})
-        self.expected["shared_album"] = bob.albums()["Family"]
+        carol = Client(self.base, "Carol.Smith", users["Carol.Smith"]["app_passwords"][0])
+        self.expected["shared_albums"] = {
+            "bob": bob.albums()["Family"], "Alice": alice.albums("sharedalbums"),
+            "Carol.Smith": carol.albums("sharedalbums")}
         renamed = next(p for p in bob.tree() if p.startswith("Empty folder ("))
         share(f"/{renamed}", by=bob, shareType=0, shareWith="Carol.Smith", permissions=17)
         # Carol removes the group's folder from her tree.
-        carol = Client(self.base, "Carol.Smith", users["Carol.Smith"]["app_passwords"][0])
         carol.delete_file(next(p for p in carol.tree() if p.startswith("Photos (")))
         # Visitors may only upload: must not become a link that shows it.
         share("/dup", shareType=3, permissions=4)

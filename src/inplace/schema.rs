@@ -819,6 +819,14 @@ const STEPS: &[(i32, &str)] = &[
             user_id  UUID NOT NULL REFERENCES auth.users (id) ON DELETE CASCADE
          );",
     ),
+    (
+        107,
+        // Whom an album is shared with (src/inplace/import/shares.rs).
+        "ALTER TABLE inplace.nc_import_shared
+            DROP CONSTRAINT nc_import_shared_kind_check,
+            ADD CONSTRAINT nc_import_shared_kind_check
+                CHECK (kind IN ('member', 'share', 'dav', 'reminder', 'photo', 'album'));",
+    ),
     // 200-299: the photo catalogue (src/inplace/photos/).
     (
         200,

@@ -271,10 +271,23 @@ class Client:
                 f"<d:set><d:prop><nc:location>{location}</nc:location></d:prop></d:set>"
                 "</d:propertyupdate>").encode())
 
-    def albums(self) -> dict[str, dict]:
-        """Album → its location, newest photo, and photos as `<fileid>-<name>`."""
-        home = f"/remote.php/dav/photos/{q(self.uid)}/albums/"
-        body = propfind_body("nc:location", "nc:last-photo")
+    def share_album(self, name: str, *collaborators: tuple[int, str]):
+        """Kinds: 0 an account, 1 a group, 3 a new public link."""
+        self.request("PROPPATCH", f"/remote.php/dav/photos/{q(self.uid)}/albums/{q(name)}", ok=(207,), body=(
+            '<?xml version="1.0"?><d:propertyupdate xmlns:d="DAV:" xmlns:nc="http://nextcloud.org/ns">'
+            f"<d:set><d:prop><nc:collaborators>{json.dumps([{'id': i, 'type': k} for k, i in collaborators])}"
+            "</nc:collaborators></d:prop></d:set></d:propertyupdate>").encode())
+
+    def albums(self, which: str = "albums") -> dict[str, dict]:
+        """Album → its location, newest photo, photos as `<fileid>-<name>`,
+        and whom it is shared with (or, in `sharedalbums`, whose it is)."""
+        home = f"/remote.php/dav/photos/{q(self.uid)}/{which}/"
+        body = propfind_body("nc:location", "nc:last-photo", "nc:collaborators")
+
+        def people(props):
+            found = props.get(f"{{{NS['nc']}}}collaborators")
+            return sorted([c.findtext("type"), c.findtext("id")]
+                          for c in (() if found is None else found))
 
         def children(url):
             answer = multistatus(self.request("PROPFIND", url, body=body, headers={"Depth": "1"}, ok=(207,))[1])
@@ -282,7 +295,7 @@ class Client:
             return {h.rstrip("/").rsplit("/", 1)[-1]: p for h, p in answer.items() if h.rstrip("/") != top}
 
         return {name: {"location": prop(props, "nc:location") or "",
-                       "last": prop(props, "nc:last-photo"),
+                       "last": prop(props, "nc:last-photo"), "people": people(props),
                        "photos": sorted(children(f"{home}{q(name)}/"))}
                 for name, props in children(home).items()}
 
