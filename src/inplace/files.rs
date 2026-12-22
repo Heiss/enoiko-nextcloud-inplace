@@ -15,20 +15,88 @@
 
 use std::sync::Arc;
 
-use axum::{body::Body, extract::Request, http::StatusCode, response::Response};
+use axum::{
+    body::Body,
+    extract::Request,
+    http::{Method, StatusCode},
+    response::Response,
+};
 
 use super::dav::delegate::{self, Upstream};
 use crate::common::di::AppState;
 use crate::interfaces::errors::AppError;
-use crate::interfaces::nextcloud::session::NcSession;
+use crate::interfaces::nextcloud::session::{NcSession, SharedNcSession};
 use crate::interfaces::nextcloud::webdav_handler::{
-    extract_nc_subpath_from_dest, nc_resolve_or_fallback, nc_to_internal_path,
+    extract_nc_subpath_from_dest, handle_nc_webdav, nc_resolve_or_fallback, nc_to_internal_path,
 };
 
 /// `DAV` and `Allow` of OPTIONS on the Nextcloud files surface (seam in
 /// upstream's `handle_options`).
 pub const NC_DAV_CLASSES: &str = "1, 2, 3";
 pub const NC_ALLOW: &str = "OPTIONS, GET, HEAD, PUT, PATCH, DELETE, MKCOL, COPY, MOVE, LOCK, UNLOCK, PROPFIND, PROPPATCH, REPORT, SEARCH";
+
+/// A request to the caller's own files tree, shares mounted into it
+/// included, as a client would send it to `/remote.php/dav/files/<uid>/`.
+pub async fn own_dav(
+    state: &Arc<AppState>,
+    session: &SharedNcSession,
+    method: &str,
+    subpath: &str,
+    headers: &[(&str, String)],
+    body: Body,
+) -> Result<Response<Body>, AppError> {
+    let uri = format!(
+        "/remote.php/dav/files/{}/{}",
+        urlencoding::encode(&session.raw_username),
+        delegate::encode_path(subpath)
+    );
+    let mut req = Request::builder()
+        .method(Method::from_bytes(method.as_bytes()).unwrap_or(Method::GET))
+        .uri(uri);
+    for (k, v) in headers {
+        req = req.header(*k, v);
+    }
+    let req = req
+        .body(body)
+        .map_err(|_| AppError::bad_request("invalid path"))?;
+    handle_nc_webdav(state.clone(), req, session.clone(), subpath.to_owned()).await
+}
+
+/// Create the folder `path` in the caller's tree, and its parents, where
+/// missing.
+pub async fn ensure_folders(
+    state: &Arc<AppState>,
+    session: &SharedNcSession,
+    path: &[&str],
+) -> Result<(), AppError> {
+    let mut sub = String::new();
+    for seg in path {
+        if !sub.is_empty() {
+            sub.push('/');
+        }
+        sub.push_str(seg);
+        match own_dav(state, session, "MKCOL", &sub, &[], Body::empty()).await {
+            // 405: exists already.
+            Ok(r) if r.status().is_success() || r.status() == StatusCode::METHOD_NOT_ALLOWED => {}
+            Ok(r) => return Err(write_refused(r.status())),
+            Err(e) if e.status_code == StatusCode::METHOD_NOT_ALLOWED => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(())
+}
+
+/// The error for a write to the tree that was answered with `status`.
+pub fn write_refused(status: StatusCode) -> AppError {
+    let kind = match status {
+        StatusCode::LOCKED => "Locked",
+        StatusCode::INSUFFICIENT_STORAGE => "QuotaExceeded",
+        StatusCode::PRECONDITION_FAILED => "PreconditionFailed",
+        StatusCode::NOT_FOUND => "NotFound",
+        _ => "WriteFailed",
+    };
+    AppError::new(status, format!("write failed ({status})"), kind)
+}
 
 /// The answer to a write that an active lock forbids, if any: 423 when the
 /// resource (or a depth-infinity ancestor) is locked and the `If` header

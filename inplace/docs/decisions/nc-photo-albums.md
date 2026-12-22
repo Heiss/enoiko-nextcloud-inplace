@@ -68,6 +68,12 @@ Two differences to DAV: a rename never replaces an album that has the name
 A photo's content comes from the files handler, with ranges and
 conditional requests.
 
+**`PUT albums/<name>/<file>` uploads into an album.** The file goes to the
+folder `Photos` of whoever uploads, created when missing, and into the
+album. A taken name gets a number (`a (2).jpg`). Only the exact name the
+album lists a photo under replaces that photo, and only for whoever added
+it. `X-OC-Mtime` has no effect, as on the reference.
+
 `inplace/tests/nc-compat/test_photo_albums.py` pins the answers and passes
 against the 35.0.4 reference and against Enoiko.
 
@@ -85,6 +91,7 @@ against the 35.0.4 reference and against Enoiko.
 * External accounts cannot create albums.
 * An unknown collaborator is a 400 and changes nothing. The reference
   answers 500, and changes nothing either.
+* Replacing a photo someone else added is a 403, a 500 on the reference.
 
 # Not yet
 
@@ -93,8 +100,6 @@ against the 35.0.4 reference and against Enoiko.
   flow carry it.
 * **Places**. The collection is empty. Nextcloud derives place names from
   a GeoNames file it downloads.
-* **`PUT` into an album.** Nextcloud stores the file in the account's
-  upload folder and adds it.
 
 # Import
 

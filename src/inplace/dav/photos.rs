@@ -9,6 +9,7 @@
 //! | `PROPFIND albums/<name>/` | an album's files, named `<fileid>-<name>` |
 //! | `MKCOL`, `MOVE`, `DELETE albums/<name>` | create, rename, delete |
 //! | `PROPPATCH albums/<name>` `nc:location` | where it was |
+//! | `PUT albums/<name>/<file>` | upload into it, see [`super::album_upload`] |
 //! | `COPY files/<uid>/…` to `albums/<name>/…` | add a file |
 //! | `GET`, `PROPPATCH oc:favorite`, `DELETE albums/<name>/<item>` | one photo |
 //!
@@ -35,6 +36,7 @@ use axum::{
 use sqlx::PgPool;
 use uuid::Uuid;
 
+use super::album_upload;
 use super::albums::{Album, Albums, Collaborator, GROUP, Photo, USER, VISITOR, Via, Wanted};
 use super::collection;
 use super::xml::{self, DAV, NC, OC, Value, qn};
@@ -215,7 +217,7 @@ async fn dispatch(state: &Arc<AppState>, req: Request) -> Result<Response, AppEr
     let method = req.method().as_str().to_owned();
     match (method.as_str(), target(rest)) {
         ("OPTIONS", _) => Ok(super::options_response(
-            "OPTIONS, GET, HEAD, DELETE, PROPFIND, PROPPATCH, COPY, MOVE, MKCOL",
+            "OPTIONS, GET, HEAD, PUT, DELETE, PROPFIND, PROPPATCH, COPY, MOVE, MKCOL",
             "1, 3",
         )),
         (_, Target::Nowhere) if method != "MKCOL" => Err(AppError::not_found("not found")),
@@ -271,6 +273,11 @@ async fn dispatch(state: &Arc<AppState>, req: Request) -> Result<Response, AppEr
             let photo = albums.photo(&album, &item).await?;
             let by = acting_as(&session.user, photo.by);
             content(state, req, by, &photo).await
+        }
+        ("PUT", Target::Item(place, name, file)) => {
+            let album = place.find(&albums, &name).await?;
+            let session = SharedNcSession::from_arc(session.clone());
+            album_upload::put(state, &session, &albums, &album, &file, req).await
         }
         ("PROPPATCH", Target::Album(Place::Own, name)) => {
             let album = albums.find(&name).await?.ok_or_else(no_album)?;
@@ -575,6 +582,27 @@ pub async fn public_preview(
     render_preview(state, contributor(&photo), id, &size, req).await
 }
 
+/// The photo's folder as `by`'s files tree, with the photo at its name.
+pub(super) async fn tree_of(
+    state: &Arc<AppState>,
+    by: Arc<CurrentCaller>,
+    photo: &Photo,
+) -> Result<SharedNcSession, AppError> {
+    let gone = || AppError::not_found("photo not found");
+    let parent = photo.file.folder_id.clone().ok_or_else(gone)?;
+    let folder = state
+        .applications
+        .folder_service
+        .get_folder(&parent)
+        .await
+        .map_err(|_| gone())?;
+    Ok(SharedNcSession::from_arc(Arc::new(NcSession {
+        raw_username: by.username.to_string(),
+        user: by,
+        chroot: Some(Arc::new(folder)),
+    })))
+}
+
 /// The file itself, ranges and conditions included, from the files handler:
 /// the photo's folder as the tree and its name as the path. The handler
 /// authorizes the file again, for `by`, who added it: the album shows it on
@@ -585,19 +613,7 @@ async fn content(
     by: Arc<CurrentCaller>,
     photo: &Photo,
 ) -> Result<Response, AppError> {
-    let gone = || AppError::not_found("photo not found");
-    let parent = photo.file.folder_id.clone().ok_or_else(gone)?;
-    let folder = state
-        .applications
-        .folder_service
-        .get_folder(&parent)
-        .await
-        .map_err(|_| gone())?;
-    let session = SharedNcSession::from_arc(Arc::new(NcSession {
-        raw_username: by.username.to_string(),
-        user: by,
-        chroot: Some(Arc::new(folder)),
-    }));
+    let session = tree_of(state, by, photo).await?;
     let (parts, _) = req.into_parts();
     let req = Request::from_parts(parts, Body::empty());
     let mut r = handle_nc_webdav_own(state.clone(), req, session, photo.file.name.clone()).await?;
@@ -798,9 +814,7 @@ fn photo_response(
         (NC, "photos-album-file-origin") => text("user"),
         (NC, "file-name") => text(&p.file.name),
         // Where the caller's own photo is in their files.
-        (NC, "photos-collection-file-original-filename")
-            if album.via != Via::Own && p.by == caller =>
-        {
+        (NC, "photos-collection-file-original-filename") if p.by == caller => {
             let (_, path) = p.file.path.trim_start_matches('/').split_once('/')?;
             text(format!("/{path}"))
         }
