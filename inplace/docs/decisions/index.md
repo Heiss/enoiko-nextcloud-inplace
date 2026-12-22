@@ -34,3 +34,12 @@
 * [Incoming shares are mounted into the recipient's Nextcloud tree](nc-share-mounts.md) - per-recipient target paths (inplace.nc_share_targets); requests below a mount run against the owner's folder; DELETE of the mount root never reaches the owner's data.
 * [Accounts that had TOTP in Nextcloud keep a second factor](nc-totp.md) - native TOTP for password accounts: login second step, enrolment, backup codes; the importer keeps the secrets; app passwords and OIDC unaffected.
 * [Nextcloud OAuth2 clients keep working against the fork](nc-oauth2.md) - authorize and token endpoints of the oauth2 app, measured on the reference; every grant is backed by an Enoiko app password.
+* [App passwords may create shares and public links, as on Nextcloud](nc-app-password-sharing.md) - Nextcloud pairings carry sharing:rw; hand-made app passwords keep sharing:ro.
+* [Activity app, recorded from the file tables](nc-activity.md) - the activity API, filled from triggers on the file tables and fanned out per user.
+* [File locks like Nextcloud's files_lock](nc-files-lock.md) - user locks over WebDAV and OCS, nc:lock properties, 423 for everyone but the owner.
+* [Download limits of public links over files_downloadlimit](nc-download-limit.md) - Nextcloud's download-limit API over Enoiko's per-link cap.
+* [Shares by mail as upstream links that remember their recipient](nc-share-by-mail.md) - sharebymail (shareType 4) over Enoiko's links.
+* [The share sheet's recipient search answers like Nextcloud's](nc-sharees.md) - sharees with Nextcloud uids, display names, groups and addresses.
+* [Comments on files in the layer, as Nextcloud's comments app](nc-comments.md) - /remote.php/dav/comments, oc:comments-* props, mention notifications.
+* [Online status in the layer, as Nextcloud's user_status app](nc-user-status.md) - heartbeat, status, messages, others' status.
+* [Provisioning API in the layer, with the login password for administrators](nc-provisioning.md) - cloud/users and cloud/groups, and the password door.

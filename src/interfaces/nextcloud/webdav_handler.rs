@@ -305,7 +305,10 @@ pub(crate) async fn handle_nc_webdav_own(
     // handler.
     session.require_chroot()?;
     // inplace seam: lock checks upstream's arms below skip.
-    if let Some(locked) = crate::inplace::files::lock_refusal(&state, &req, &session, &subpath)? {
+    if let Some(locked) = crate::inplace::files::lock_refusal(&state, &req, &session, &subpath)?
+        .check(&state, &session)
+        .await?
+    {
         return Ok(locked);
     }
     let method = req.method().clone();

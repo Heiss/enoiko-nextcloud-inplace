@@ -21,5 +21,7 @@ difference. The person chose the reference's value on 2026-12-21.
 
 # Consequences
 
-Clients show "Nextcloud" for this server. The upstream Hurl assertion on
-the name is changed at a registered seam.
+Clients show "Nextcloud" for this server. The same name goes into the
+capabilities' `theming.name` and `theming.productName` (2026-12-22),
+which the apps show too (`src/inplace/capabilities.rs`). The upstream
+Hurl assertions on the name are changed at a registered seam.
