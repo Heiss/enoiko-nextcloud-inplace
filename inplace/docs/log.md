@@ -1,6 +1,7 @@
 # Update Log
 
 ## 2026-12-22
+* **Update**: `enoiko nextcloud shares` brings whom [photo albums](decisions/nc-photo-albums.md) are shared with and who added which photo (schema step 107).
 * **Update**: The importer's connections set `inplace.no_activity`, so the coming activity stream does not call every imported file one the account created.
 * **Update**: The importer brings [photo albums](decisions/nc-photo-albums.md) (schema step 106). Photos others added to a shared album come with `enoiko nextcloud shares`.
 * **Update**: An imported app password without file access no longer sees shares either ([decision](decisions/nc-app-passwords-keep-working.md)), as measured on the reference.

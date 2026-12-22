@@ -307,13 +307,17 @@ def shares(base: str, want: dict):
     fileid, due = want["shared_reminder"]
     bob = Client(base, "bob", users["bob"]["app_passwords"][0])
     same(bob.reminder(fileid), due, "bob's reminder on a folder of Alice's")
-    # The running server remembers bob's groups for up to 30 s, and the import
-    # is another process.
+    # The running server remembers an account's groups for up to 30 s, and the
+    # import is another process.
+    def shared_albums():
+        c = {u: Client(base, u, users[u]["app_passwords"][0]) for u in want["shared_albums"]}
+        return {u: x.albums()["Family"] if u == "bob" else x.albums("sharedalbums") for u, x in c.items()}
+
     for _ in range(40):
-        if bob.albums()["Family"] == want["shared_album"]:
+        if shared_albums() == want["shared_albums"]:
             break
         time.sleep(1)
-    same(bob.albums()["Family"], want["shared_album"], "a photo of Alice's in bob's album")
+    same(shared_albums(), want["shared_albums"], "bob's album for Alice, a group and a link, with a photo of hers")
 
     print("  recipients reach what was shared with them, and nothing else")
     folder = {p: sql(f"SELECT object_id FROM storage.nextcloud_object_ids WHERE id = {i}")
@@ -430,7 +434,7 @@ def scenario(server: Server, want: dict):
 
     print("the rest")
     code, out = imports("--all")
-    check("1 albums are shared in Nextcloud" in out, "the report names shared albums", out)
+    check("3 people, groups and links" in out, "the report counts album shares", out)
     same(code, 1, "--all reports the account that cannot come over")
     for uid, w in users.items():
         if not w.get("disabled"):

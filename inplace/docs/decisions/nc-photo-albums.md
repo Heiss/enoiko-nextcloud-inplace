@@ -57,8 +57,6 @@ and its own photos, in the order they were added
 (`src/inplace/import/albums.rs`). Photos of other accounts are in an album
 only when it is shared and someone else added them: Nextcloud refuses to add
 a file that is merely shared with the owner. They come with `enoiko nextcloud
-shares`, and the album shows them if its owner may read them.
-
-Until Enoiko can share albums, the people an album is shared with do not see
-it; the report counts such albums. An album that fills itself by a filter
+shares`, together with the accounts, groups and public links the album is
+shared with. An album that fills itself by a filter
 arrives with the photos it has. Pinned by `inplace/tests/nc-import`.
