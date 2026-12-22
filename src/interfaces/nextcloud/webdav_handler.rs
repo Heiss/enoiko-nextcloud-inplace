@@ -266,6 +266,32 @@ pub async fn handle_nc_webdav(
     session: crate::interfaces::nextcloud::session::SharedNcSession,
     subpath: String,
 ) -> Result<Response<Body>, AppError> {
+    // inplace seam: incoming shares mounted into the tree (src/inplace/share_mounts.rs).
+    use crate::inplace::share_mounts::Entered;
+    session.require_chroot()?;
+    match crate::inplace::share_mounts::enter(&state, req, session, subpath).await? {
+        Entered::Done(r) => Ok(r),
+        Entered::Inside(req, session, subpath, inside) => {
+            Ok(inside.map(Box::pin(handle_nc_webdav_own(state, req, session, subpath)).await?))
+        }
+        Entered::Own(req, session, subpath, listing) => {
+            let r = handle_nc_webdav_own(state.clone(), req, session, subpath).await?;
+            Ok(match listing {
+                Some(l) => l.append(&state, r).await,
+                None => r,
+            })
+        }
+    }
+}
+
+/// Upstream's dispatch, on the caller's own tree or (inplace) on the tree
+/// of a share mount `handle_nc_webdav` entered.
+pub(crate) async fn handle_nc_webdav_own(
+    state: Arc<AppState>,
+    req: Request<Body>,
+    session: crate::interfaces::nextcloud::session::SharedNcSession,
+    subpath: String,
+) -> Result<Response<Body>, AppError> {
     // Validate up-front that we have a chroot — every method below is
     // path-scoped, so a missing chroot is a route-wiring bug we want to
     // surface as a 500 immediately rather than re-checking inside each

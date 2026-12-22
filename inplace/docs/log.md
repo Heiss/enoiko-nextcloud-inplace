@@ -1,6 +1,8 @@
 # Update Log
 
 ## 2026-12-22
+* **Update**: step 1 of [share mounts](decisions/nc-share-mounts.md). Incoming user shares are listed in the recipient's tree with Nextcloud's props, and reads and writes below them reach the owner's folder. `DELETE` or `MOVE` of the mount root changes only the recipient's view. Schema step 10 adds `inplace.nc_share_targets`, shared with the importer. Pinned by `test_share_mounts.py`.
+* **Decision** (draft): [incoming shares mounted into the recipient's tree](decisions/nc-share-mounts.md), measured on the reference. Prompted by a real desktop client deleting the local copies of shared folders after a migration.
 * **Decision** (draft): [system tags](decisions/nc-system-tags.md). `/remote.php/dav/systemtags/` and `systemtags-relations/` are served from two layer tables (schema step 9), with rules measured on the reference and pinned by `test_systemtags.py`.
 * **Update**: upstream's WebDAV dedup test asserted that an overwrite drops the old blob to one reference. With versions it stays at two (the kept version) until the file is purged; the test now pins both counts (seam registered).
 * **Update**: `/remote.php/dav/files/` is WebDAV class 2 like Nextcloud: LOCK and UNLOCK are forwarded to native WebDAV (lock root rewritten to the Nextcloud URL), and DELETE, MOVE (both ends), PROPPATCH and MKCOL check the shared lock store, as PUT and PATCH already did. litmus `locks` expected to match; pinned by `test_locks.py`.
