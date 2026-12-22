@@ -241,7 +241,12 @@ class EnoikoOcc:
         token = self._login(uid, password)["access_token"]
         status, body = http("POST", f"{self.base_url}/api/auth/app-passwords",
                             headers={"Authorization": f"Bearer {token}"},
-                            json_body={"label": "nc-compat"})
+                            # What a Nextcloud token can do: files, calendars,
+                            # contacts and creating shares (decision
+                            # nc-app-password-sharing.md).
+                            json_body={"label": "nc-compat",
+                                       "scopes": "enoiko:files:rw,enoiko:calendar:rw,"
+                                                 "enoiko:contacts:rw,enoiko:sharing:rw"})
         if status not in (200, 201):
             raise OccError(f"app password {uid} → {status}: {body[:300]!r}")
         return json.loads(body)["password"]

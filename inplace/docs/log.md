@@ -1,6 +1,7 @@
 # Update Log
 
 ## 2026-12-22
+* **Decision** (draft): [file locks](decisions/nc-files-lock.md), measured on the reference and implemented: layer schema step 15, `src/inplace/file_locks.rs`, `X-User-Lock` LOCK/UNLOCK, OCS lock API, `nc:lock*` in PROPFIND, the `files.locking` capability. `test_file_locks.py` passes on both targets.
 * **Progress**: share mounts step 3. MOVE and COPY across a mount boundary are measured on the reference and implemented (`src/inplace/mount_transfer.rs`); `test_move_and_copy_across_a_share_boundary` passes on both targets. Chunked uploads into a mount are written there too (`test_chunked_upload_into_a_share`). `shared_with_me=true` in the OCS share API lists the mounts (`test_shared_with_me_lists_mounts`), and `oc:owner-id` carries the Nextcloud uid as spelled (`Alice`), not the stored lowercase name.
 * **Update**: The importer's connections set `inplace.no_activity`, so the coming activity stream does not call every imported file one the account created.
 * **Update**: The importer brings [photo albums](decisions/nc-photo-albums.md) (schema step 106). Photos others added to a shared album come with `enoiko nextcloud shares`.
@@ -8,6 +9,9 @@
 * **Update**: The importer brings TOTP secrets, backup codes, OAuth2 clients and their grants ([TOTP](decisions/nc-totp.md), [OAuth2](decisions/nc-oauth2.md)). `src/inplace/import/icrypto.rs` reads what Nextcloud encrypted with its instance secret, checked against the reference.
 * **Update**: Enoiko's photo view has a tab "Search" (`GET /api/photos/search`). Words like "on" and "von" no longer count in a photo search, and a photo must match most of the others.
 * **Decision** (draft): [photo albums](decisions/nc-photo-albums.md) under `/remote.php/dav/photos/<uid>/albums/` in two layer tables (schema step 201), measured on the reference and pinned by `test_photo_albums.py`. Shared albums, places and `PUT` into an album are open.
+* **Decision** (draft, Peter chose "like Nextcloud"): [app passwords may create shares and links](decisions/nc-app-password-sharing.md). Ceiling up to `sharing:rw`, pairings ask for it, earlier pairings widened by layer schema step 13; `sharing.public-link` leaves the known gaps.
+* OAuth2 clients get an admin card next to the OIDC settings (register, secret shown once, delete revokes grants), like Nextcloud's Security > OAuth 2.0 clients.
+* **Decision** (draft): [activity](decisions/nc-activity.md), measured on the reference. Steps 1 and 2 implemented: layer schema step 14 queues file, folder and share changes from triggers, a worker fans them out to the owner and everyone the item is shared with, `/ocs/v2.php/apps/activity/api/v2/activity` answers with paging and filters, and the capability is advertised. `test_activity.py` passes on the reference and on Enoiko.
 * **Decision** (draft): [OAuth2 clients](decisions/nc-oauth2.md). The reference's authorize, token and Bearer behaviour is measured, and every grant is proposed to be backed by an app password.
 * **Progress**: OAuth2 clients implemented (layer schema step 12, `src/inplace/oauth2.rs`, consent page `/oauth2/authorize`, Bearer seam in the Nextcloud auth middleware); `test_oauth2.py` passes on the reference and on Enoiko.
 * **Update**: [TOTP](decisions/nc-totp.md) step 2, the SPA. The login page asks for the code after `TotpRequired`, and the account page enrols and disables TOTP and shows the backup codes. Layer code of the SPA lives in `frontend/src/lib/inplace/`, which the seam check treats like `src/inplace/`.

@@ -30,6 +30,10 @@ pub fn extend(payload: &mut Value) {
     };
     caps.insert("notes".into(), notes());
     caps.insert("files_sharing".into(), files_sharing());
+    caps.insert("activity".into(), super::activity::capability());
+    if let Some(files) = caps.get_mut("files").and_then(Value::as_object_mut) {
+        super::file_locks::extend_files_capability(files);
+    }
 }
 
 fn notes() -> Value {
@@ -103,5 +107,8 @@ mod tests {
         let caps = &p["ocs"]["data"]["capabilities"];
         assert_eq!(caps["files_sharing"]["api_enabled"], true);
         assert_eq!(caps["notes"]["api_version"][0], NOTES_API_VERSION);
+        // The activity stream answers (decision nc-activity.md), so the
+        // desktop client shows its activity tab.
+        assert_eq!(caps["activity"]["apiv2"][0], "filters");
     }
 }
