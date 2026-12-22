@@ -228,7 +228,7 @@ class Client:
         kind = {"statusType": "/status", "message": "/message/custom", "messageId": "/message/predefined"}
         for key, value in change.items():
             self.request("PUT", url + kind[key], ok=(200,), headers={"Content-Type": "application/json"},
-                         body=json.dumps({key: value, "statusIcon": "🎄", "clearAt": 4_000_000_000}
+                         body=json.dumps({key: value, "statusIcon": "🎄", "clearAt": 2_100_000_000}
                                          if key == "message" else {key: value}).encode())
         status, data = self.request("GET", f"{url}?format=json", ok=(200, 404))
         return json.loads(data)["ocs"]["data"] if status == 200 else None
