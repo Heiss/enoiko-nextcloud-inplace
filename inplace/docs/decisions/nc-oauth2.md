@@ -98,5 +98,4 @@ server of its own.
    page. Pinned on both targets by `test_oauth2.py`. Done.
 2. The importer's part (`src/inplace/import/oauth.rs`), pinned by
    `inplace/tests/nc-import`. Done.
-3. Admin page in the SPA.
-2. The importer's part (clients and grants).
+3. Admin page in the SPA. Done (`OAuth2ClientsCard.svelte`, admin OIDC tab).

@@ -343,6 +343,8 @@ const STEPS: &[(i32, &str)] = &[
             SET scopes = replace(scopes, 'enoiko:sharing:ro', 'enoiko:sharing:rw')
           WHERE origin = 'nextcloud' AND scopes LIKE '%enoiko:sharing:ro%'
             AND scopes LIKE '%enoiko:files:rw%';",
+    ),
+    (
         14,
         // Activity (decision nc-activity.md). The triggers note what
         // happened in the same transaction as the change, so every door
