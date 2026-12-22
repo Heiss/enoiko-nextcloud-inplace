@@ -16,7 +16,7 @@ use uuid::Uuid;
 
 use super::albums;
 use super::reminders;
-use super::report::Report;
+use super::report::{Progress, Report};
 use super::source::{Arg, Rec, Source};
 use super::store::Store;
 use super::tags::{self, Item};
@@ -32,8 +32,9 @@ use crate::inplace::dav::versions::insert_version;
 use crate::inplace::files::NC_MTIME_FLOOR_EXCLUSIVE;
 use crate::inplace::nc_etags;
 
-/// Files read and stored at the same time.
-const PARALLEL: usize = 4;
+/// Files read and stored at the same time. Small ones mostly wait for the
+/// databases.
+const PARALLEL: usize = 8;
 /// Bytes of a file's start handed to content sniffing.
 const SNIFF: usize = 8192;
 /// Distance kept above Nextcloud's highest fileid. Accounts still on
@@ -77,6 +78,13 @@ impl Node {
     fn is_dir(&self) -> bool {
         self.mime == "httpd/unix-directory"
     }
+    /// A file or an old version, in place or in the trash.
+    fn is_content(&self) -> bool {
+        !self.is_dir()
+            && (self.path.starts_with("files/")
+                || self.path.starts_with("files_trashbin/files/")
+                || version_of(&self.path).is_some())
+    }
 }
 
 /// A file or folder that now exists in Enoiko.
@@ -106,21 +114,19 @@ pub async fn import(
 ) -> Result<(), String> {
     reserve_ids(src, dst).await?;
     let root = drive.root_folder_id;
-    let nodes: Vec<Node> = src
-        .rows(
-            "SELECT int(f.fileid) AS fileid, f.path, m.mimetype AS mime, int(f.size) AS size, \
+    let mut nodes: Vec<Node> = Vec::new();
+    src.each(
+        "SELECT int(f.fileid) AS fileid, f.path, m.mimetype AS mime, int(f.size) AS size, \
                     int(f.mtime) AS mtime, f.etag, int(f.encrypted) AS encrypted, \
                     int(e.creation_time) AS creation_time, int(e.upload_time) AS upload_time \
              FROM {filecache} f JOIN {storages} s ON s.numeric_id = f.storage \
              JOIN {mimetypes} m ON m.id = f.mimetype \
              LEFT JOIN {filecache_extended} e ON e.fileid = f.fileid \
              WHERE s.id = ? AND f.path <> '' ORDER BY f.path",
-            &[Arg::S(&src.storage_key(uid))],
-        )
-        .await?
-        .iter()
-        .map(Node::from)
-        .collect();
+        &[Arg::S(&src.storage_key(uid))],
+        |r| nodes.push(Node::from(&r)),
+    )
+    .await?;
     if nodes.is_empty() {
         rep.note("the account has never signed in to Nextcloud: no files");
         return Ok(());
@@ -148,6 +154,7 @@ pub async fn import(
         store: &store,
         bytes: AtomicU64::new(0),
         reused: AtomicU64::new(0),
+        progress: Progress::new(nodes.iter().filter(|n| n.is_content()).map(|n| n.size)),
     };
 
     // ── the live tree ────────────────────────────────────────────────
@@ -292,6 +299,7 @@ struct Run<'a> {
     store: &'a Store,
     bytes: AtomicU64,
     reused: AtomicU64,
+    progress: Progress,
 }
 
 impl Run<'_> {
@@ -336,6 +344,7 @@ impl Run<'_> {
                     Some(p) => self.file(n, *p).await,
                     None => Err("its folder was not imported".into()),
                 };
+                self.progress.step(n.size);
                 (*n, r)
             })
             .buffer_unordered(PARALLEL);
@@ -454,6 +463,39 @@ impl Run<'_> {
             .map_err(|_| "file id is not a UUID".to_string())
     }
 
+    /// Store `n`, the version `ts` of `file`, which is `id` in Enoiko.
+    async fn version(
+        &self,
+        n: &Node,
+        file: &Node,
+        id: Uuid,
+        ts: i64,
+        label: &str,
+    ) -> Result<(), String> {
+        let (_, name) = split(&file.path);
+        let (hash, size, mime) = self.content(n, name, &file.mime).await?;
+        // The owner is the author of nearly every version; Nextcloud's name
+        // for another one says nothing before that account is here, too.
+        let kept = insert_version(
+            &self.dst.pool,
+            id,
+            &hash,
+            size as i64,
+            &mime,
+            ts,
+            Some(self.user),
+            label,
+        )
+        .await;
+        // The version holds its own reference now, or there is none.
+        self.dst.blobs.release_uncommitted(&hash).await;
+        if kept.map_err(db)? {
+            Ok(())
+        } else {
+            Err("its content was not stored".into())
+        }
+    }
+
     /// Content an earlier run stored for this very state of the file, with
     /// a reference taken on it.
     async fn stored_before(&self, n: &Node, on_disk: u64) -> Result<Option<String>, String> {
@@ -552,6 +594,7 @@ async fn versions(
         .collect();
     let labels = version_labels(src, run.user_uid).await?;
     let mut orphaned = 0;
+    let mut wanted = Vec::new();
     for n in nodes.iter().filter(|n| !n.is_dir()) {
         let Some((owner, ts)) = version_of(&n.path) else {
             continue;
@@ -559,39 +602,28 @@ async fn versions(
         let found = files
             .get(owner.as_str())
             .and_then(|f| Some((*f, *ids.get(&f.fileid)?)));
-        let Some((file, id)) = found else {
-            orphaned += 1;
-            continue;
-        };
-        let (_, name) = split(&file.path);
-        let (hash, size, mime) = match run.content(n, name, &file.mime).await {
-            Ok(c) => c,
-            Err(e) => {
-                rep.problem(format!("{}: {e}", n.path));
-                continue;
+        match found {
+            Some((file, id)) => wanted.push((n, file, id, ts)),
+            None => {
+                orphaned += 1;
+                run.progress.step(n.size);
             }
-        };
-        let label = labels.get(&(file.fileid, ts)).map_or("", String::as_str);
-        // The owner is the author of nearly every version; Nextcloud's name
-        // for another one says nothing before that account is here, too.
-        let kept = insert_version(
-            &run.dst.pool,
-            id,
-            &hash,
-            size as i64,
-            &mime,
-            ts,
-            Some(run.user),
-            label,
-        )
-        .await;
-        // The version holds its own reference now, or there is none.
-        run.dst.blobs.release_uncommitted(&hash).await;
-        if !kept.map_err(db)? {
-            rep.problem(format!("{}: its content was not stored", n.path));
-            continue;
         }
-        rep.versions += 1;
+    }
+    let labels = &labels;
+    let mut done = stream::iter(wanted)
+        .map(|(n, file, id, ts)| async move {
+            let label = labels.get(&(file.fileid, ts)).map_or("", String::as_str);
+            let r = run.version(n, file, id, ts, label).await;
+            run.progress.step(n.size);
+            (n, r)
+        })
+        .buffer_unordered(PARALLEL);
+    while let Some((n, r)) = done.next().await {
+        match r {
+            Ok(()) => rep.versions += 1,
+            Err(e) => rep.problem(format!("{}: {e}", n.path)),
+        }
     }
     rep.left_behind(
         orphaned,

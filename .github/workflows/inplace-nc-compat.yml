@@ -64,7 +64,15 @@ jobs:
         run: bash inplace/tests/nc-import/run.sh
         env:
           BUILD_TARGET: ci
-      # Goes on with the Nextcloud the step before has built.
+      # Small enough for every PR; by hand it takes any size.
+      - name: Import a generated account, killing the importer twice
+        if: ${{ !cancelled() }}
+        run: >-
+          bash inplace/tests/nc-import/run.sh bulk --files 5000 --versions 1000
+          --large 1 --large-mib 128 --activities 5000 --events 200 --contacts 100
+        env:
+          BUILD_TARGET: ci
+      # Goes on with the Nextcloud the steps before have built.
       - name: Rehearse the whole move with a Nextcloud in use
         if: ${{ !cancelled() }}
         run: bash inplace/tests/nc-import/run.sh rehearsal

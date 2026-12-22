@@ -66,13 +66,20 @@ both servers has to send them to the right one.
 `check` lists every account and whether it can come over. `import` prints
 what arrived, *notes* (things Enoiko has no place for yet) and *problems*.
 
+While it copies files it says every 30 seconds how far it is. On a test
+machine with four cores a generated account of 100,000 files and 20,000 old
+versions, 6 GB together, took five minutes and up to 550 MB of memory; the run
+at the switch, with nothing changed, took about as long, because it writes
+every entry again. With large files the disks decide.
+
 What changes in Nextcloud after the start of the import comes over when the
 account is imported again (`--replace`).
 
 # When it is incomplete
 
 The account stays switched off. Fix what the PROBLEM lines name and run the
-same command again; content already copied is not read a second time.
+same command again; content already copied is not read a second time. That is
+also the way on after a crash, a power cut or Ctrl-C.
 
 While Nextcloud is in use, a file may change just as it is read ("changed
 while it was read"). The run at the switch takes care of it.
@@ -130,3 +137,4 @@ report. That account signs in without it.
     just inplace nc-import            # reuses the prepared Nextcloud
     just inplace nc-import --reseed   # builds it from scratch
     just inplace nc-import rehearsal  # the whole move, in the order above
+    just inplace nc-import bulk --files 100000   # speed, memory, being killed
