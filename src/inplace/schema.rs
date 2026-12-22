@@ -211,6 +211,19 @@ const STEPS: &[(i32, &str)] = &[
                    AND OLD.blob_hash <> '0000000000000000000000000000000000000000000000000000000000000000')
              EXECUTE FUNCTION inplace.nc_keep_version();"#,
     ),
+    (
+        8,
+        // Nextcloud accepts a client mtime after 1970-01-02 (src/inplace/
+        // files.rs); upstream's CHECK floors content_modified_at at 2000.
+        // Same constraint name, so upstream migrations that drop it still
+        // do. NOT VALID: every existing row already meets the stricter old
+        // bound, so no table scan or long lock at 10k-user scale; new and
+        // updated rows are checked.
+        "ALTER TABLE storage.files DROP CONSTRAINT IF EXISTS files_content_modified_at_floor;
+         ALTER TABLE storage.files
+             ADD CONSTRAINT files_content_modified_at_floor
+             CHECK (content_modified_at > '1970-01-02Z') NOT VALID;",
+    ),
 ];
 
 /// Arbitrary, fixed: the advisory-lock key of the layer's migrator.

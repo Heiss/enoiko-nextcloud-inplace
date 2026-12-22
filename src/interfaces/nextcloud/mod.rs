@@ -15,7 +15,6 @@ use std::collections::HashMap;
 
 use axum::http::HeaderMap;
 
-use crate::application::dtos::timestamp_helpers::validate_client_mtime;
 use crate::infrastructure::repositories::pg::file_metadata_repository::{
     FileMetadataRepository, StoredMetadata,
 };
@@ -204,7 +203,12 @@ pub(crate) fn parse_client_mtime(
 
     // `to_str` fails on non-UTF-8 header bytes; that is malformed in the
     // same sense as a non-integer and takes the same branch.
-    let parsed = raw.to_str().ok().and_then(|v| v.parse::<i64>().ok());
+    // inplace seam: Nextcloud's parse (integer or decimal seconds) and its
+    // bounds (after the first day of 1970), not upstream's 2000 floor.
+    let parsed = raw
+        .to_str()
+        .ok()
+        .and_then(crate::inplace::files::parse_nc_mtime);
 
     let Some(secs) = parsed else {
         tracing::warn!(
@@ -217,7 +221,7 @@ pub(crate) fn parse_client_mtime(
         return Ok(None);
     };
 
-    match validate_client_mtime(secs, chrono::Utc::now().timestamp()) {
+    match crate::inplace::files::validate_nc_mtime(secs, chrono::Utc::now().timestamp()) {
         Ok(valid) => Ok(Some(valid)),
         Err(rejection) => {
             tracing::info!(

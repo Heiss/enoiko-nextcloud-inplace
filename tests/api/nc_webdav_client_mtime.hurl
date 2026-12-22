@@ -326,12 +326,13 @@ xpath "string(//*[local-name()='getlastmodified'])" matches "^Sat, 0?1 Jan 2000 
 # ═════════════════════════════════════════════════════════════
 # Part D — Implausible mtimes are refused, never clamped
 # ═════════════════════════════════════════════════════════════
-# D1 — 946684799 = 1999-12-31T23:59:59Z, one second below the floor.
-# Catches zero, negative and uninitialised clocks, which would
-# otherwise sort to the start of every timeline forever.
+# D1 — inplace seam: Nextcloud's floor, not upstream's 2000. 86400 =
+# 1970-01-02T00:00:00Z, the last value Nextcloud 35 refuses ("greater
+# than one day"). Catches zero, negative and uninitialised clocks, which
+# would otherwise sort to the start of every timeline forever.
 PUT {{base_url}}/remote.php/dav/files/{{username}}/nc-mtime-too-old.txt
 Content-Type: text/plain
-X-OC-Mtime: 946684799
+X-OC-Mtime: 86400
 [BasicAuth]
 {{nc_username}}: {{nc_password}}
 ```
@@ -339,6 +340,20 @@ should be refused
 ```
 
 HTTP 400
+
+
+# D1b — inplace seam: 946684799 = 1999-12-31T23:59:59Z, refused by
+# upstream, accepted by Nextcloud: an old file must sync.
+PUT {{base_url}}/remote.php/dav/files/{{username}}/nc-mtime-1999.txt
+Content-Type: text/plain
+X-OC-Mtime: 946684799
+[BasicAuth]
+{{nc_username}}: {{nc_password}}
+```
+an old file
+```
+
+HTTP 201
 
 
 # D2 — 4102444800 = 2100-01-01T00:00:00Z, far beyond the one-hour
@@ -483,6 +498,14 @@ HTTP 204
 
 
 DELETE {{base_url}}/remote.php/dav/files/{{username}}/nc-mtime-floor.txt
+[BasicAuth]
+{{nc_username}}: {{nc_password}}
+
+HTTP 204
+
+
+# inplace seam: D1b's 1999 probe was created.
+DELETE {{base_url}}/remote.php/dav/files/{{username}}/nc-mtime-1999.txt
 [BasicAuth]
 {{nc_username}}: {{nc_password}}
 

@@ -21,3 +21,4 @@
 * [Fork releases are tagged v<upstream>-nc.<n>](release-tags.md) - e.g. v0.11.0-nc.1, created on main as a GitHub release; approved by the person.
 * [Calendar objects keep the VCALENDAR header their client sent](nc-calendar-headers.md) - header lines stored per object and restored on GET/REPORT on the Nextcloud DAV front.
 * [File versions are kept by a trigger and counted as blob references](nc-file-versions.md) - /remote.php/dav/versions/ over inplace.nc_file_versions; the old content becomes a version in the overwrite's transaction; the reference registry counts the table.
+* [X-OC-Mtime follows Nextcloud's lower bound on the Nextcloud surface](nc-client-mtime.md) - mtimes after 1970-01-02, integer or decimal, accepted on /remote.php/dav; upstream's 2000 floor stays on REST.

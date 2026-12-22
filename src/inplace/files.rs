@@ -112,6 +112,78 @@ fn status(code: StatusCode) -> Response<Body> {
     resp
 }
 
+/// Nextcloud refuses a modification time within the first day of the epoch
+/// ("must be a valid positive unix timestamp greater than one day").
+pub const NC_MTIME_FLOOR_EXCLUSIVE: i64 = 86_400;
+
+/// `X-OC-Mtime` as Nextcloud reads it: integer seconds, or decimal seconds
+/// rounded down. `None` for anything else (upstream then ignores the
+/// header).
+pub fn parse_nc_mtime(raw: &str) -> Option<i64> {
+    let raw = raw.trim();
+    if let Ok(secs) = raw.parse::<i64>() {
+        return Some(secs);
+    }
+    let (int, frac) = raw.split_once('.')?;
+    if int.is_empty() || !frac.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let secs = int.parse::<i64>().ok()?;
+    // Rounded toward negative infinity, as PHP's (int) of a positive float
+    // truncates and anything not positive is refused anyway.
+    Some(if secs < 0 && frac.bytes().any(|b| b != b'0') {
+        secs - 1
+    } else {
+        secs
+    })
+}
+
+/// Why a Nextcloud-surface mtime is refused. `reason` keys are stable.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NcMtimeRejection {
+    /// Not after 1970-01-02T00:00:00Z: zero, negative or uninitialised
+    /// clocks, refused by Nextcloud too.
+    WithinFirstDay,
+    /// Upstream's one-hour future slack, kept (Nextcloud has none).
+    TooFarFuture,
+}
+
+impl NcMtimeRejection {
+    pub fn reason(self) -> &'static str {
+        match self {
+            Self::WithinFirstDay => "mtime_within_first_day",
+            Self::TooFarFuture => {
+                crate::application::dtos::timestamp_helpers::ClientMtimeRejection::TooFarFuture
+                    .reason()
+            }
+        }
+    }
+
+    pub fn message(self) -> &'static str {
+        match self {
+            Self::WithinFirstDay => {
+                "X-OC-Mtime must be a valid positive unix timestamp greater than one day"
+            }
+            Self::TooFarFuture => {
+                crate::application::dtos::timestamp_helpers::ClientMtimeRejection::TooFarFuture
+                    .message()
+            }
+        }
+    }
+}
+
+/// Nextcloud's lower bound, upstream's upper bound.
+pub fn validate_nc_mtime(secs: i64, now_secs: i64) -> Result<i64, NcMtimeRejection> {
+    use crate::application::dtos::timestamp_helpers::CLIENT_MTIME_FUTURE_SLACK_SECS;
+    if secs <= NC_MTIME_FLOOR_EXCLUSIVE {
+        return Err(NcMtimeRejection::WithinFirstDay);
+    }
+    if secs > now_secs + CLIENT_MTIME_FUTURE_SLACK_SECS {
+        return Err(NcMtimeRejection::TooFarFuture);
+    }
+    Ok(secs)
+}
+
 /// Mirror `ETag` into `OC-ETag` where upstream set only the former.
 ///
 /// Nextcloud sends `OC-ETag` on every file GET and HEAD, and its desktop
@@ -127,4 +199,42 @@ pub async fn oc_etag(mut resp: Response) -> Response {
         headers.insert("oc-etag", etag);
     }
     resp
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const NOW: i64 = 1_797_897_600;
+
+    /// Regression: upstream refused every mtime before 2000 with 400, so an
+    /// old file could not be synced; Nextcloud 35 takes anything after the
+    /// first day of 1970 and refuses the rest.
+    #[test]
+    fn nc_mtime_bounds_follow_nextcloud() {
+        assert_eq!(validate_nc_mtime(631_152_000, NOW), Ok(631_152_000)); // 1990
+        assert_eq!(validate_nc_mtime(86_401, NOW), Ok(86_401));
+        for bad in [86_400, 1, 0, -5] {
+            assert_eq!(
+                validate_nc_mtime(bad, NOW),
+                Err(NcMtimeRejection::WithinFirstDay)
+            );
+        }
+        assert_eq!(validate_nc_mtime(NOW + 3_600, NOW), Ok(NOW + 3_600));
+        assert_eq!(
+            validate_nc_mtime(NOW + 3_601, NOW),
+            Err(NcMtimeRejection::TooFarFuture)
+        );
+    }
+
+    #[test]
+    fn nc_mtime_parses_integers_and_decimals() {
+        assert_eq!(parse_nc_mtime("1767225600"), Some(1_767_225_600));
+        assert_eq!(parse_nc_mtime("1767225600.7"), Some(1_767_225_600));
+        assert_eq!(parse_nc_mtime(" 42 "), Some(42));
+        assert_eq!(parse_nc_mtime("-5.5"), Some(-6));
+        for bad in ["abc", "", ".5", "1.x", "1e9"] {
+            assert_eq!(parse_nc_mtime(bad), None, "{bad}");
+        }
+    }
 }
