@@ -30,6 +30,7 @@ explains why seams are kept this small.
 | `src/interfaces/nextcloud/trashbin_handler.rs` | dispatch maps `trash/<name>.d<ts>` through `inplace::trash::resolve_subpath`; the PROPFIND writers take an `inplace::trash::Extras` (one extra parameter each) for the href segment and the size | keep upstream's side, re-add the resolve call, the `extras` parameter and its three uses |
 | `src/interfaces/nextcloud/status_handler.rs` | `productname` is `Nextcloud` and `extendedSupport: false` is added to the status.php body | keep upstream's side, change the name and re-add the key |
 | `tests/api/nc_status_capabilities.hurl` | asserts `productname == "Nextcloud"` | keep upstream's side, change the one assertion |
+| `tests/webdav/test_dedup_webdav_ref_count.sh` | step 6 expects ref_count 2 after an overwrite (file A + B's kept Nextcloud version); new step 6b purges B and expects 1, proving the version's reference is released | keep upstream's side, re-apply steps 6/6b and the A-only cleanup loop |
 | `tests/webdav/test_nc_move_copy_delete_trash.sh` | G7 pins COPY working (201, Overwrite: F → 412) instead of upstream's 405 | keep upstream's side, re-apply the G7 block |
 | `Cargo.toml`, `Cargo.lock` | `font8x8` dependency (text previews) | take upstream's side, re-run `cargo add font8x8@0.3.1` |
 | `src/interfaces/nextcloud/ocs_handler.rs` | the cached capabilities bodies are passed through `inplace::capabilities::extend` (notes and files_sharing blocks) | keep upstream's side, re-insert the one call before serialisation |

@@ -9,7 +9,8 @@
 #   3. GET /api/admin/dedup/check/{hash} → assert ref_count == 2
 #   4. Overwrite file B via WebDAV PUT with different content
 #      → file B now references a new blob; original ref_count drops
-#   5. GET /api/admin/dedup/check/{hash} → assert ref_count == 1
+#   5. GET /api/admin/dedup/check/{hash} → assert ref_count == 2
+#      (A + B's kept Nextcloud version), then purge B → ref_count == 1
 #
 # BLAKE3 hash of dedup-test.jpg (== dedup-test-2.jpg — same content):
 #   cde1ca663a2e62e0dadb41c3194e11ecb7d971d84c7451db17063b55c09e8066
@@ -208,21 +209,42 @@ FILE_B_HASH_AFTER=$(jq -r --arg n "$FILE_B" '.[] | select(.name == $n) | .conten
     || fail "File B has empty content_hash after overwrite — server didn't compute a new blob"
 pass "post-overwrite: A still on $BLOB_HASH, B flipped to $FILE_B_HASH_AFTER"
 
-# ── Step 6: Dedup check → ref_count == 1 ─────────────────────────────────────
+# ── Step 6: Dedup check → ref_count == 2 ─────────────────────────────────────
 # File B now references a different blob; file A still holds the original.
+# Nextcloud keeps the overwritten content as a file version
+# (inplace/docs/decisions/nc-file-versions.md), and that version holds
+# its own reference, so the count stays 2 until B is purged. The upstream
+# assertion of 1 failed here on the in-place fork's PR 9 — this is the
+# Nextcloud behaviour, not a leak; step 6b proves the reference is freed.
 
 echo "  step 6: GET /api/admin/dedup/check/$BLOB_HASH..."
 RESP=$(dedup_check "$BLOB_HASH")
 RC=$(jq -r '.ref_count' <<< "$RESP")
 
+[[ "$RC" == "2" ]] \
+    || fail "dedup/check: expected ref_count=2 (file A + B's kept version) after overwriting file B, got $RC (full response: $RESP)"
+pass "ref_count == 2: file A and file B's previous version reference the original blob"
+
+# ── Step 6b: purge B → its version's reference is released ───────────────────
+# Deleting B and purging it from trash removes the file row; the version
+# row cascades and its trigger decrements the blob. A missed decrement
+# would leave the count at 2 forever (a leak the orphan sweep never sees).
+
+ST=$(webdav_delete "$FILE_B")
+[[ "$ST" == "204" ]] || fail "WebDAV DELETE $FILE_B expected 204, got $ST"
+TRASH_B=$(rest_get "/api/trash/resources" \
+    | jq -r --arg n "$FILE_B" 'first(.items[] | select(.resource.name == $n) | .resource.id) // empty')
+[[ -n "$TRASH_B" ]] && rest_delete "/api/trash/$TRASH_B" > /dev/null
+RESP=$(dedup_check "$BLOB_HASH")
+RC=$(jq -r '.ref_count' <<< "$RESP")
 [[ "$RC" == "1" ]] \
-    || fail "dedup/check: expected ref_count=1 after overwriting file B, got $RC (full response: $RESP)"
+    || fail "dedup/check: expected ref_count=1 after purging file B, got $RC (full response: $RESP)"
 pass "ref_count == 1: only file A still references the original blob"
 
 # ── cleanup ───────────────────────────────────────────────────────────────────
 
 echo "  cleanup..."
-for REMOTE in "$FILE_A" "$FILE_B"; do
+for REMOTE in "$FILE_A"; do
     ST=$(webdav_delete "$REMOTE")
     [[ "$ST" == "204" ]] || fail "WebDAV DELETE $REMOTE expected 204, got $ST"
     TRASH_ITEM=$(rest_get "/api/trash/resources" \
