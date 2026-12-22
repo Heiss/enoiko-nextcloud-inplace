@@ -30,5 +30,4 @@
 * [System tags live in the layer's own tables, measured against the reference](nc-system-tags.md) - /remote.php/dav/systemtags and systemtags-relations; assignments cascade with their file or folder; admin-only edits.
 * [File reminders end in an Enoiko notification that Nextcloud clients read too](nc-file-reminders.md) - The files_reminders API, how due reminders are sent, and the Nextcloud notification list.
 * [A subscribed web calendar is an Enoiko calendar the server keeps up to date](nc-calendar-subscriptions.md) - Creating calendars and webcal subscriptions over DAV; feeds are fetched from public addresses only.
-||||||| 6e09be9
 * [Incoming shares are mounted into the recipient's Nextcloud tree](nc-share-mounts.md) - per-recipient target paths (inplace.nc_share_targets); requests below a mount run against the owner's folder; DELETE of the mount root never reaches the owner's data.
