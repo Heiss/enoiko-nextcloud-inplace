@@ -64,6 +64,8 @@ const V2_SHARE: &str = "/ocs/v2.php/apps/files_sharing/api/v1/shares/{id}";
 const SHARE_TYPE_LINK: i64 = 3;
 /// `shareType` of a share with one user.
 const SHARE_TYPE_USER: i64 = 0;
+/// A share with a group (`shareType=1`); only listed here, as incoming.
+const SHARE_TYPE_GROUP: i64 = 1;
 /// Nextcloud permission bits: read and share, what a read-only link carries.
 const PERM_READ_SHARE: i64 = 1 | 16;
 /// The owner's permissions on a file (no create) and on a folder.
@@ -412,9 +414,18 @@ impl Ctx {
     }
 
     async fn item_from(&self, r: ResolvedResource) -> Option<Item> {
+        self.item_from_at(r, None).await
+    }
+
+    /// As [`Self::item_from`], at `at` instead of the item's own path: an
+    /// incoming share sits at its mount target, outside the session root.
+    async fn item_from_at(&self, r: ResolvedResource, at: Option<String>) -> Option<Item> {
         match r {
             ResolvedResource::File(f) => {
-                let path = self.relative(&f.path)?;
+                let path = match at {
+                    Some(p) => p,
+                    None => self.relative(&f.path)?,
+                };
                 let parent = f.folder_id.clone().unwrap_or_default();
                 let (id, parents) = self.nc_ids(Some(&f.id), &[parent.as_str()]).await;
                 Some(Item {
@@ -429,7 +440,10 @@ impl Ctx {
                 })
             }
             ResolvedResource::Folder(d) => {
-                let path = self.relative(&d.path)?;
+                let path = match at {
+                    Some(p) => p,
+                    None => self.relative(&d.path)?,
+                };
                 let parent = d.parent_id.clone().unwrap_or_default();
                 let (_, ids) = self.nc_ids(None, &[d.id.as_str(), parent.as_str()]).await;
                 Some(Item {
@@ -472,6 +486,10 @@ impl Ctx {
 
     /// The item with upstream id `id`, read with the caller's permissions.
     async fn item_by(&self, is_folder: bool, id: &str) -> Option<Item> {
+        self.item_by_at(is_folder, id, None).await
+    }
+
+    async fn item_by_at(&self, is_folder: bool, id: &str, at: Option<String>) -> Option<Item> {
         let caller = Subject::User(self.session.user.id);
         let r = if is_folder {
             self.state
@@ -491,7 +509,54 @@ impl Ctx {
                 .ok()
                 .map(ResolvedResource::File)?
         };
-        self.item_from(r).await
+        self.item_from_at(r, at).await
+    }
+
+    /// An incoming share, as `shared_with_me=true` lists it: at the
+    /// recipient's mount target, owned by the sharer.
+    async fn render_incoming(&self, m: &super::share_mounts::Mount) -> Option<Value> {
+        let item = self
+            .item_by_at(
+                m.is_folder,
+                &m.resource_id.to_string(),
+                Some(m.target.clone()),
+            )
+            .await?;
+        let share_type = if m.group_name.is_some() {
+            SHARE_TYPE_GROUP
+        } else {
+            SHARE_TYPE_USER
+        };
+        let mut v = self.base(&m.grant_id.to_string(), share_type, m.stime, &item);
+        let (owner_uid, owner_name) = self.person(m.owner_id, None).await;
+        let bits = i64::from(m.share_bits(m.is_folder));
+        let (with, with_name) = match &m.group_name {
+            Some(g) => (g.clone(), g.clone()),
+            None => (self.uid.clone(), self.display_name.clone()),
+        };
+        let extra = json!({
+            "uid_owner": owner_uid,
+            "displayname_owner": owner_name,
+            "uid_file_owner": owner_uid,
+            "displayname_file_owner": owner_name,
+            "can_edit": false,
+            "can_delete": true,
+            "permissions": bits,
+            "item_permissions": bits,
+            "is-mount-root": true,
+            "mount-type": "shared",
+            "storage_id": format!("shared::{}", m.target),
+            "file_target": m.target,
+            "expiration": null,
+            "token": null,
+            "share_with": with,
+            "share_with_displayname": with_name,
+            "share_with_displayname_unique": with,
+        });
+        if let Value::Object(e) = extra {
+            v.extend(e);
+        }
+        Some(Value::Object(v))
     }
 
     /// The fields every share type carries, for `item`.
@@ -1016,8 +1081,8 @@ fn share_id(uri: &Uri, id: &str) -> Result<Uuid, Response> {
 
 /// `GET shares` — the caller's links; `path` narrows to one item,
 /// `subfiles=true` to the items directly inside the folder at `path`.
-/// `shared_with_me=true` lists shares from others; those are not part of
-/// the Nextcloud file tree here yet (see the decision), so none.
+/// `shared_with_me=true` lists shares from others, at the targets they are
+/// mounted at in the caller's tree (`share_mounts`); `path` narrows to one.
 async fn list(
     State(state): State<Arc<AppState>>,
     session: SharedNcSession,
@@ -1026,7 +1091,21 @@ async fn list(
 ) -> Response {
     let ctx = Ctx::new(state, session).await;
     if flag(&q, "shared_with_me") {
-        return ocs(&uri, StatusCode::OK, "", json!([]));
+        let mounts = match super::share_mounts::mounts(&ctx.state, &ctx.session).await {
+            Ok(m) => m,
+            Err(e) => return ocs_from(&uri, e),
+        };
+        let want = q.get("path").map(|p| format!("/{}", p.trim_matches('/')));
+        let mut out = Vec::new();
+        for m in mounts
+            .iter()
+            .filter(|m| want.as_ref().is_none_or(|w| *w == m.target))
+        {
+            if let Some(v) = ctx.render_incoming(m).await {
+                out.push(v);
+            }
+        }
+        return ocs(&uri, StatusCode::OK, "", Value::Array(out));
     }
     let links = match ctx.all_links().await {
         Ok(l) => l,
