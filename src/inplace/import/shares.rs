@@ -32,6 +32,7 @@ use crate::domain::services::authorization::{Resource, Role, Subject};
 use crate::inplace::dav::calendar_settings;
 use crate::inplace::dav::shared as collections;
 use crate::inplace::dav::systemtags::Object;
+use crate::inplace::federation::outgoing;
 use crate::inplace::link_rights;
 use crate::inplace::reshare;
 use crate::inplace::share_mail::{self, Sent};
@@ -45,6 +46,8 @@ mod kind {
     pub const USER_OF_GROUP: i64 = 2;
     pub const LINK: i64 = 3;
     pub const EMAIL: i64 = 4;
+    /// An account on another server.
+    pub const REMOTE: i64 = 6;
 }
 
 /// Nextcloud's permission bits.
@@ -65,6 +68,7 @@ struct Shared {
     members: u64,
     shares: u64,
     links: u64,
+    remote: u64,
     calendars: u64,
     address_books: u64,
     reminders: u64,
@@ -89,13 +93,15 @@ impl Shared {
 
     fn print(&self) {
         println!(
-            "{} groups with {} members, {} shares, {} public links, {} shared calendars, \
+            "{} groups with {} members, {} shares, {} public links, \
+             {} shares with other servers, {} shared calendars, \
              {} shared address books, {} file reminders, {} file locks, {} rules for tags, \
              {} photos in albums, {} album shares, {} activities ({} imported earlier)",
             self.groups,
             self.members,
             self.shares,
             self.links,
+            self.remote,
             self.calendars,
             self.address_books,
             self.reminders,
@@ -218,7 +224,6 @@ pub async fn import(src: &Source, dst: &Target) -> Result<u8, String> {
     run.tag_rules().await?;
     run.albums().await?;
     run.activities().await?;
-    run.unsupported().await?;
     run.out.print();
     Ok(u8::from(!run.out.problems.is_empty()))
 }
@@ -439,9 +444,13 @@ impl Run<'_> {
                     let made = self.link(&r, &id, limit).await;
                     self.settle(&what, made, |o| &mut o.links);
                 }
+                kind::REMOTE => {
+                    let made = self.link(&r, &id, None).await;
+                    self.settle(&what, made, |o| &mut o.remote);
+                }
                 _ => self
                     .out
-                    .leave("shares with other servers, teams or chats: Enoiko has none"),
+                    .leave("shares with teams, chats or groups on other servers: Enoiko has none"),
             }
         }
         Ok(())
@@ -688,6 +697,20 @@ impl Run<'_> {
                 // One Enoiko would not send to; it was sent long ago.
                 None => share_mail::write(pool, share.id(), &to).await,
             }
+            .map_err(db)?;
+        }
+        // To another server a share is a link, too: its token is the secret
+        // that server mounts it with.
+        if r.int("share_type") == kind::REMOTE {
+            let accepted = r.int("accepted") == 1;
+            outgoing::adopt(
+                &self.dst.pool,
+                share.id(),
+                &r.text("share_with"),
+                id,
+                accepted,
+            )
+            .await
             .map_err(db)?;
         }
         // One that only takes uploads never has a grant on the folder, not even
@@ -1093,24 +1116,6 @@ impl Run<'_> {
             "file" => Object::File(id),
             _ => Object::Folder(id),
         }))
-    }
-
-    /// Shares other servers made with accounts here.
-    async fn unsupported(&mut self) -> Result<(), String> {
-        if self.src.has_table("share_external").await? {
-            let rows = self
-                .src
-                .rows("SELECT COUNT(*) AS n FROM {share_external}", &[])
-                .await?;
-            let n = rows.first().map_or(0, |r| r.int("n"));
-            if n > 0 {
-                self.out.left.insert(
-                    "shares received from other servers: Enoiko has none",
-                    n as u64,
-                );
-            }
-        }
-        Ok(())
     }
 }
 
