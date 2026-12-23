@@ -1,7 +1,7 @@
 <script lang="ts">
 	/**
 	 * What the visitors of a link may do: look, also upload and change, or
-	 * only upload (inplace layer, decision
+	 * only upload, with or without saying who they are (inplace layer, decision
 	 * `inplace/docs/decisions/nc-resharing-and-link-uploads.md`).
 	 */
 	import { t } from '$lib/i18n/index.svelte';
@@ -23,6 +23,7 @@
 		read: t('share.link_access_read', 'View only'),
 		edit: t('share.link_access_edit', 'View and edit'),
 		drop: t('share.link_access_drop', 'Upload only'),
+		request: t('share.link_access_request', 'Request files, a folder for each name'),
 		custom: t('share.link_access_custom', 'Set by another app')
 	});
 

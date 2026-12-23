@@ -148,7 +148,8 @@ impl TreeEtagFlushService {
     /// Drain the dirty queue and bump the ancestor closure. Returns
     /// `(queue rows drained, folder rows bumped)` summed over the batches
     /// processed this tick.
-    async fn flush(pool: &PgPool) -> Result<(i64, i64), sqlx::Error> {
+    // inplace seam: also for `inplace::files::set_date`.
+    pub(crate) async fn flush(pool: &PgPool) -> Result<(i64, i64), sqlx::Error> {
         let mut total_drained = 0i64;
         let mut total_bumped = 0i64;
 

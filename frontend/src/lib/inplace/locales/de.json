@@ -143,5 +143,7 @@
 	"theming.background": "Hintergrundbild",
 	"theming.default": "Standard verwenden",
 	"theming.save": "Name und Farben speichern",
-	"theming.saved": "Gespeichert. Die Apps zeigen es, sobald sie sich das nächste Mal verbinden."
+	"theming.saved": "Gespeichert. Die Apps zeigen es, sobald sie sich das nächste Mal verbinden.",
+	"share.link_access_request": "Dateien anfragen, ein Ordner je Name",
+	"share.drop_name_needed": "Dein Name"
 }

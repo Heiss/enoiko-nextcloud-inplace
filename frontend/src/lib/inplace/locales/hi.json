@@ -143,5 +143,7 @@
 	"theming.background": "पृष्ठभूमि चित्र",
 	"theming.default": "डिफ़ॉल्ट का उपयोग करें",
 	"theming.save": "नाम और रंग सहेजें",
-	"theming.saved": "सहेजा गया। ऐप्स अगली बार कनेक्ट होने पर इसे दिखाएँगे।"
+	"theming.saved": "सहेजा गया। ऐप्स अगली बार कनेक्ट होने पर इसे दिखाएँगे।",
+	"share.link_access_request": "फ़ाइलें माँगें, हर नाम के लिए एक फ़ोल्डर",
+	"share.drop_name_needed": "आपका नाम"
 }

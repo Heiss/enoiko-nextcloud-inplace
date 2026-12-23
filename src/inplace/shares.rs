@@ -350,38 +350,34 @@ pub(crate) async fn new_expiry(
 
 // ───────────────────────────── extra metadata ──────────────────────
 
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, sqlx::FromRow)]
 pub(crate) struct Meta {
     pub(crate) label: String,
     pub(crate) note: String,
     pub(crate) hide_download: bool,
+    /// A file request (`link_rights::is_request`).
+    pub(crate) file_request: bool,
 }
 
 async fn load_meta(state: &AppState, ids: &[Uuid]) -> HashMap<Uuid, Meta> {
     let Some(pool) = state.db_pool.as_deref() else {
         return HashMap::new();
     };
-    let rows: Result<Vec<(Uuid, String, String, bool)>, sqlx::Error> = sqlx::query_as(
-        "SELECT share_id, label, note, hide_download FROM inplace.nc_share_meta
+    #[derive(sqlx::FromRow)]
+    struct Row {
+        share_id: Uuid,
+        #[sqlx(flatten)]
+        meta: Meta,
+    }
+    let rows: Result<Vec<Row>, sqlx::Error> = sqlx::query_as(
+        "SELECT share_id, label, note, hide_download, file_request FROM inplace.nc_share_meta
           WHERE share_id = ANY($1)",
     )
     .bind(ids)
     .fetch_all(pool)
     .await;
     match rows {
-        Ok(rows) => rows
-            .into_iter()
-            .map(|(id, label, note, hide_download)| {
-                (
-                    id,
-                    Meta {
-                        label,
-                        note,
-                        hide_download,
-                    },
-                )
-            })
-            .collect(),
+        Ok(rows) => rows.into_iter().map(|r| (r.share_id, r.meta)).collect(),
         Err(e) => {
             tracing::warn!(target: "oxicloud::inplace", error = %e, "share metadata lookup failed");
             HashMap::new()
@@ -406,23 +402,48 @@ pub(crate) async fn write_meta(
     meta: &Meta,
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
-        "INSERT INTO inplace.nc_share_meta (share_id, label, note, hide_download)
-         VALUES ($1, $2, $3, $4)
+        "INSERT INTO inplace.nc_share_meta (share_id, label, note, hide_download, file_request)
+         VALUES ($1, $2, $3, $4, $5)
          ON CONFLICT (share_id) DO UPDATE
             SET label = EXCLUDED.label, note = EXCLUDED.note,
-                hide_download = EXCLUDED.hide_download",
+                hide_download = EXCLUDED.hide_download,
+                file_request = EXCLUDED.file_request",
     )
     .bind(id)
     .bind(&meta.label)
     .bind(&meta.note)
     .bind(meta.hide_download)
+    .bind(meta.file_request)
     .execute(pool)
     .await?;
     Ok(())
 }
 
-/// Apply `label`, `note`, `hideDownload` from the request; `true` when any
-/// was present.
+/// The `attributes` of a file request.
+const FILE_REQUEST: &str = r#"[{"scope":"fileRequest","key":"enabled","value":true}]"#;
+
+/// `attributes` that are not a list.
+fn unreadable_attributes(p: &HashMap<String, String>) -> Option<&str> {
+    let sent = p.get("attributes").filter(|a| !a.is_empty())?;
+    asks_for_files(sent).is_none().then_some(sent)
+}
+
+fn refuse_attributes(uri: &Uri, sent: &str) -> Response {
+    let message = format!("Invalid share attributes provided: \"{sent}\"");
+    ocs_error(uri, StatusCode::BAD_REQUEST, &message)
+}
+
+/// Whether the `attributes` of a share make it a file request; `None` when
+/// they are not a list.
+pub(crate) fn asks_for_files(attributes: &str) -> Option<bool> {
+    let list: Vec<Value> = serde_json::from_str(attributes).ok()?;
+    Some(list.iter().any(|a| {
+        a["scope"] == "fileRequest" && a["key"] == "enabled" && a["value"] == Value::Bool(true)
+    }))
+}
+
+/// Apply `label`, `note`, `hideDownload` and `attributes` from the request;
+/// `true` when any was present.
 fn apply_meta(meta: &mut Meta, p: &HashMap<String, String>) -> bool {
     let mut touched = false;
     if let Some(l) = p.get("label") {
@@ -435,6 +456,10 @@ fn apply_meta(meta: &mut Meta, p: &HashMap<String, String>) -> bool {
     }
     if p.contains_key("hideDownload") {
         meta.hide_download = flag(p, "hideDownload");
+        touched = true;
+    }
+    if let Some(on) = p.get("attributes").and_then(|a| asks_for_files(a)) {
+        meta.file_request = on;
         touched = true;
     }
     touched
@@ -965,6 +990,7 @@ impl Ctx {
             "share_with_displayname": "",
             "url": share.url,
             "hide_download": i64::from(meta.hide_download),
+            "attributes": meta.file_request.then(|| FILE_REQUEST.to_owned()),
         });
         if let Value::Object(e) = extra {
             m.extend(e);
@@ -1982,6 +2008,9 @@ async fn create(
     {
         return reshare_remotely(&ctx, &uri, &p, &m).await;
     }
+    if let Some(sent) = unreadable_attributes(&p) {
+        return refuse_attributes(&uri, sent);
+    }
     let (item_id, item) = match ctx.resolve(path).await {
         Ok(r) => r,
         Err(e) => return ocs_from(&uri, e),
@@ -2025,7 +2054,9 @@ async fn create(
     // A share by mail is a link that remembers its recipient.
     let mail = if share_type == share_mail::SHARE_TYPE_MAIL {
         let to = p.get("shareWith").map(|s| s.trim()).unwrap_or_default();
-        if to.is_empty() {
+        // Whom a file request goes to is told afterwards.
+        let request = p.get("attributes").and_then(|a| asks_for_files(a)) == Some(true);
+        if to.is_empty() && !request {
             return ocs_error(
                 &uri,
                 StatusCode::FORBIDDEN,
@@ -2039,7 +2070,9 @@ async fn create(
                 "Please specify a valid email address",
             );
         };
-        if share_mail::already_sent(&ctx.state, ctx.session.user.id, &item_id, to).await {
+        if !to.is_empty()
+            && share_mail::already_sent(&ctx.state, ctx.session.user.id, &item_id, to).await
+        {
             return ocs_error(&uri, StatusCode::FORBIDDEN, "Failed to create share.");
         }
         Some(sent)
@@ -2512,6 +2545,9 @@ async fn update(
         Err(r) => return r,
     };
     let p = params(&uri, &headers, &body);
+    if let Some(sent) = unreadable_attributes(&p) {
+        return refuse_attributes(&uri, sent);
+    }
     let ctx = Ctx::new(state, session).await;
     let maker = ctx.maker(id).await;
     let svc = match ctx.shares() {
@@ -2634,7 +2670,20 @@ async fn update(
     match ctx.item_of(&share).await {
         Some(item) => {
             let mut v = ctx.render(&share, &item, &meta, bits).await;
-            if let Some(to) = share_mail::load(&ctx.state, &[id]).await.get(&id) {
+            if let Some(mut to) = share_mail::load(&ctx.state, &[id]).await.remove(&id) {
+                if p.contains_key("attributes") {
+                    let Some(sent) = share_mail::Sent::read(&to.email, p.get("attributes")) else {
+                        return ocs_error(
+                            &uri,
+                            StatusCode::NOT_FOUND,
+                            "Please specify a valid email address",
+                        );
+                    };
+                    if let Err(e) = share_mail::save(&ctx.state, id, &sent).await {
+                        return ocs_from(&uri, e);
+                    }
+                    to = sent;
+                }
                 let mut mails = Vec::new();
                 if let Some(password) = p.get("password").filter(|s| !s.is_empty()) {
                     mails.push(share_mail::Mail::Password(password));
@@ -2643,8 +2692,8 @@ async fn update(
                     mails.push(share_mail::Mail::Note);
                 }
                 // The change stands without its mail; `send-email` repeats it.
-                let _ = ctx.mail(&share, &item, &meta, to, &mails).await;
-                share_mail::mark(&mut v, to);
+                let _ = ctx.mail(&share, &item, &meta, &to, &mails).await;
+                share_mail::mark(&mut v, &to);
             } else if let Some(to) = outgoing::load(&ctx.state, &[id]).await.get(&id) {
                 // Nextcloud tells the other server nothing of a change.
                 outgoing::mark(&mut v, to);

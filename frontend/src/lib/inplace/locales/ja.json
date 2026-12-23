@@ -143,5 +143,7 @@
 	"theming.background": "背景画像",
 	"theming.default": "既定値を使用",
 	"theming.save": "名前と色を保存",
-	"theming.saved": "保存しました。アプリが次に接続したときに表示されます。"
+	"theming.saved": "保存しました。アプリが次に接続したときに表示されます。",
+	"share.link_access_request": "ファイルをリクエスト(名前ごとにフォルダー)",
+	"share.drop_name_needed": "お名前"
 }

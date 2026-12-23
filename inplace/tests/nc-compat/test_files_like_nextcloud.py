@@ -108,6 +108,17 @@ def test_set_the_date(tree, path, value):
         assert tree.ask("GET", path).content == b"12345"
 
 
+def test_the_date_of_a_folder_stays(tree):
+    # Enoiko moves a folder's date a moment after an upload into it, and did
+    # so to a date set in between.
+    for n in range(3):
+        assert tree.ask("PUT", f"/sub/{n}.txt", b"x").status_code == 201
+        assert tree.set("/sub", "<d:lastmodified>1500000000</d:lastmodified>").status_code == 207
+        time.sleep(0.7)
+        date = tree.props("/sub", "d:getlastmodified")["sub"][D + "getlastmodified"]
+        assert date.startswith("Fri, 14 Jul 2017 02:40:00")
+
+
 @pytest.mark.parametrize("value", ["abc", "5"])
 def test_no_date(tree, value):
     r = tree.set("/a.txt", f"<d:lastmodified>{value}</d:lastmodified>")

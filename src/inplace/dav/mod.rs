@@ -18,8 +18,10 @@ mod album_page;
 mod album_upload;
 pub(in crate::inplace) mod albums;
 pub mod archive;
+pub mod calendar_page;
+mod calendar_query;
 pub(in crate::inplace) mod calendar_settings;
-mod calendars;
+pub(in crate::inplace) mod calendars;
 pub mod checksums;
 mod collection;
 pub mod comments;
@@ -34,6 +36,8 @@ mod photo_props;
 pub(in crate::inplace) mod photos;
 mod places;
 mod principal;
+mod principal_search;
+pub mod public_calendars;
 pub(in crate::inplace) mod search;
 mod share_props;
 pub(in crate::inplace) mod shared;
@@ -81,6 +85,22 @@ pub fn routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
         ));
 
     let protected = Router::new()
+        .route(
+            "/remote.php/dav/principals/users",
+            any(principal_search::handle),
+        )
+        .route(
+            "/remote.php/dav/principals/users/",
+            any(principal_search::handle),
+        )
+        .route(
+            "/remote.php/dav/principals/groups",
+            any(principal_search::handle),
+        )
+        .route(
+            "/remote.php/dav/principals/groups/",
+            any(principal_search::handle),
+        )
         .route(
             "/remote.php/dav/principals/users/{user}",
             any(principal::handle_principal),
@@ -146,7 +166,24 @@ pub fn routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
         .route(
             "/remote.php/dav/photospublic/{token}/{*rest}",
             any(photos::handle_public),
+        )
+        .route(
+            "/remote.php/dav/public-calendars/{token}",
+            any(public_calendars::handle),
+        )
+        .route(
+            "/remote.php/dav/public-calendars/{token}/",
+            any(public_calendars::handle),
+        )
+        .route(
+            "/remote.php/dav/public-calendars/{token}/{object}",
+            any(public_calendars::handle),
         );
+    for path in calendar_page::PATHS {
+        public = public
+            .route(path, get(calendar_page::page))
+            .route(&format!("/index.php{path}"), get(calendar_page::page));
+    }
     for base in ["/index.php/apps/photos", "/apps/photos"] {
         public = public
             .route(&format!("{base}/public/{{token}}"), get(album_page::page))
@@ -155,6 +192,8 @@ pub fn routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
                 get(photos::public_preview),
             );
     }
+
+    public = public.merge(super::scheduling::links::routes());
 
     Router::new().merge(root).merge(protected).merge(public)
 }
@@ -212,7 +251,7 @@ fn system_principal_href() -> String {
     format!("{}/remote.php/dav/principals/system/system/", base())
 }
 
-fn principal_href(uid: &str) -> String {
+pub(in crate::inplace) fn principal_href(uid: &str) -> String {
     format!("{}/remote.php/dav/principals/users/{}/", base(), seg(uid))
 }
 
@@ -234,7 +273,7 @@ fn multistatus_response(body: String) -> Response {
     r
 }
 
-fn status(code: StatusCode) -> Response {
+pub(in crate::inplace) fn status(code: StatusCode) -> Response {
     code.into_response()
 }
 
@@ -297,6 +336,13 @@ pub fn declare_policies(reg: &mut crate::application::services::scope_table::Pol
             vec![Condition::scopeless()],
         );
     }
+    for path in PRINCIPAL_SEARCH {
+        // It names other people, as the share sheet's search does.
+        reg.declare(
+            Site::Exact(Op::Rest("REPORT", path)),
+            vec![Condition::scope(Scope::Calendar, Access::ReadOnly)],
+        );
+    }
     for path in ROOT_PATHS {
         // The files search reads file names and contents' types.
         reg.declare(
@@ -332,6 +378,18 @@ pub const DISCOVERY_PATHS: [&str; 4] = [
     "/remote.php/dav/principals/users/{user}/",
 ];
 
+/// Where people are looked for.
+const PRINCIPAL_SEARCH: [&str; 8] = [
+    "/remote.php/dav",
+    "/remote.php/dav/",
+    "/remote.php/dav/principals/users",
+    "/remote.php/dav/principals/users/",
+    "/remote.php/dav/principals/groups",
+    "/remote.php/dav/principals/groups/",
+    "/remote.php/dav/principals/users/{user}",
+    "/remote.php/dav/principals/users/{user}/",
+];
+
 /// The operations of [`declare_policies`], for upstream's declaration tests,
 /// which must be told about every operation that appears in no spec.
 pub fn non_spec_ops() -> Vec<crate::application::ports::scope_ports::Op> {
@@ -339,6 +397,7 @@ pub fn non_spec_ops() -> Vec<crate::application::ports::scope_ports::Op> {
     DISCOVERY_PATHS
         .iter()
         .map(|p| Op::Rest("PROPFIND", p))
+        .chain(PRINCIPAL_SEARCH.iter().map(|p| Op::Rest("REPORT", p)))
         .chain(PHOTO_PREVIEW.iter().map(|p| Op::Rest("GET", p)))
         .chain(ROOT_PATHS.iter().flat_map(|p| {
             std::iter::once(Op::Rest("SEARCH", p))
