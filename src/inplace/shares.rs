@@ -57,6 +57,7 @@ use crate::interfaces::nextcloud::basic_auth_middleware::basic_auth_middleware;
 use crate::interfaces::nextcloud::session::SharedNcSession;
 use crate::interfaces::nextcloud::webdav_handler::{nc_resolve_or_fallback, nc_to_internal_path};
 
+use super::federation::outgoing;
 use super::share_mounts::{self, Mount};
 use super::{link_rights, reshare, share_mail};
 
@@ -870,10 +871,10 @@ impl Ctx {
         };
         let bits = bits.unwrap_or(link_rights::READ_ONLY);
         let mut v = self.render(share, &item, &meta, bits).await;
-        if let Ok(id) = Uuid::parse_str(&share.id)
-            && let Some(to) = share_mail::load(&self.state, &[id]).await.get(&id)
-        {
-            share_mail::mark(&mut v, to);
+        if let Ok(id) = Uuid::parse_str(&share.id) {
+            Recipients::load(&self.state, &[id])
+                .await
+                .mark(&mut v, Some(id));
         }
         Ok(v)
     }
@@ -1643,7 +1644,7 @@ async fn list(
         .filter_map(|s| Uuid::parse_str(&s.id).ok())
         .collect();
     let metas = load_meta(&ctx.state, &ids).await;
-    let mails = share_mail::load(&ctx.state, &ids).await;
+    let sent = Recipients::load(&ctx.state, &ids).await;
     let rights = ctx.rights(&ids).await;
     let wanted = |item: &Item| match &want_path {
         None => true,
@@ -1668,9 +1669,7 @@ async fn list(
         let bits = id.and_then(|id| rights.get(&id).copied());
         let bits = bits.unwrap_or(link_rights::READ_ONLY);
         let mut v = ctx.render(share, &item, &meta, bits).await;
-        if let Some(to) = id.and_then(|id| mails.get(&id)) {
-            share_mail::mark(&mut v, to);
-        }
+        sent.mark(&mut v, id);
         out.push((share.created_at.timestamp(), v));
     }
     let users = match ctx.all_user_shares().await {
@@ -1725,6 +1724,7 @@ async fn create(
         SHARE_TYPE_USER,
         SHARE_TYPE_GROUP,
         share_mail::SHARE_TYPE_MAIL,
+        outgoing::SHARE_TYPE_REMOTE,
     ]
     .contains(&share_type)
     {
@@ -1744,8 +1744,19 @@ async fn create(
     if share_type == SHARE_TYPE_GROUP {
         return create_group_share(&ctx, auth, &uri, &p, &item_id, &item).await;
     }
+    let remote = share_type == outgoing::SHARE_TYPE_REMOTE;
+    if remote && let Err(r) = may_share_remotely(&ctx, &uri, &p, &item_id).await {
+        return r;
+    }
     let bits = match link_rights::asked(&p, !item.is_file) {
-        Ok(b) => b.unwrap_or(link_rights::READ_ONLY),
+        Ok(Some(b)) => b,
+        // A federated share grants everything unless told otherwise, as on
+        // Nextcloud (31 on a folder, 19 on a file).
+        Ok(None) if remote && item.is_file => link_rights::READ_ONLY | link_rights::UPDATE,
+        Ok(None) if remote => {
+            link_rights::READ_ONLY | link_rights::UPDATE | link_rights::CREATE | link_rights::DELETE
+        }
+        Ok(None) => link_rights::READ_ONLY,
         Err(e) => return ocs_error(&uri, StatusCode::BAD_REQUEST, e),
     };
     let Some(resource) = resource_of(!item.is_file, &item_id) else {
@@ -1837,6 +1848,18 @@ async fn create(
         return ocs_from(&uri, e);
     }
     let mut out = ctx.render(&share, &item, &meta, bits).await;
+    if remote {
+        let to = p.get("shareWith").map(|s| s.trim()).unwrap_or_default();
+        if let Err(r) = offer_remotely(&ctx, &uri, &share, &item, to).await {
+            return r;
+        }
+        outgoing::mark(
+            &mut out,
+            &outgoing::Remote {
+                share_with: to.to_owned(),
+            },
+        );
+    }
     if let Some(to) = &mail {
         if let Err(r) = send_by_mail(&ctx, &uri, &share, &item, &meta, to, &p).await {
             return r;
@@ -1844,6 +1867,112 @@ async fn create(
         share_mail::mark(&mut out, to);
     }
     ocs(&uri, StatusCode::OK, "", out)
+}
+
+/// The checks before a share with another server, with the reference's
+/// answers.
+async fn may_share_remotely(
+    ctx: &Ctx,
+    uri: &Uri,
+    p: &HashMap<String, String>,
+    item_id: &str,
+) -> Result<(), Response> {
+    let Some(to) = p.get("shareWith") else {
+        return Err(ocs_error(
+            uri,
+            StatusCode::NOT_FOUND,
+            "Please specify a valid federated account ID",
+        ));
+    };
+    if outgoing::recipient(to).is_none() {
+        return Err(ocs_error(uri, StatusCode::FORBIDDEN, "Invalid cloud id"));
+    }
+    if !super::federation::outgoing() {
+        tracing::info!(
+            target: "audit",
+            event = "federation.share_rejected",
+            reason = "outgoing_disabled",
+            caller_id = %ctx.session.user.id,
+            "👮🏻‍♂️ federated share refused: sharing with other servers is switched off",
+        );
+        return Err(ocs_error(
+            uri,
+            StatusCode::FORBIDDEN,
+            "Failed to create share.",
+        ));
+    }
+    if outgoing::already_shared(&ctx.state, ctx.session.user.id, item_id, to).await {
+        return Err(ocs_error(
+            uri,
+            StatusCode::FORBIDDEN,
+            "Failed to create share.",
+        ));
+    }
+    Ok(())
+}
+
+/// Offer a new link to the recipient's server. Like Nextcloud, a share the
+/// other server did not take is withdrawn again.
+async fn offer_remotely(
+    ctx: &Ctx,
+    uri: &Uri,
+    share: &ShareDto,
+    item: &Item,
+    to: &str,
+) -> Result<(), Response> {
+    let failed = || ocs_error(uri, StatusCode::FORBIDDEN, "Failed to create share.");
+    let id = Uuid::parse_str(&share.id).map_err(|_| failed())?;
+    let (owner_uid, owner_name) = match item.owner {
+        Some(o) => ctx.person(o, None).await,
+        None => (ctx.uid.to_string(), ctx.display_name.to_string()),
+    };
+    let offer = outgoing::Offer {
+        share_id: id,
+        token: &share.token,
+        name: &item.name,
+        owner_uid: &owner_uid,
+        owner_name: &owner_name,
+        sender_uid: &ctx.uid,
+        sender_name: &ctx.display_name,
+    };
+    match outgoing::offer(&ctx.state, &offer, to).await {
+        Ok(()) => Ok(()),
+        Err(e) => {
+            tracing::warn!(target: "oxicloud::nc", "federated share to {to} not delivered: {e}");
+            if let Ok(svc) = ctx.shares()
+                && let Err(e) = svc.delete_shared_link(id, ctx.session.user.id).await
+            {
+                tracing::warn!(target: "oxicloud::inplace", error = %e, "could not withdraw undelivered federated share");
+            }
+            Err(failed())
+        }
+    }
+}
+
+/// Whom links that were sent somewhere went to: by mail, or to another
+/// server. Either makes a rendered link look like the reference's share
+/// of that type.
+struct Recipients {
+    mails: HashMap<Uuid, share_mail::Sent>,
+    remotes: HashMap<Uuid, outgoing::Remote>,
+}
+
+impl Recipients {
+    async fn load(state: &AppState, ids: &[Uuid]) -> Self {
+        Self {
+            mails: share_mail::load(state, ids).await,
+            remotes: outgoing::load(state, ids).await,
+        }
+    }
+
+    fn mark(&self, v: &mut Value, id: Option<Uuid>) {
+        let Some(id) = id else { return };
+        if let Some(to) = self.mails.get(&id) {
+            share_mail::mark(v, to);
+        } else if let Some(to) = self.remotes.get(&id) {
+            outgoing::mark(v, to);
+        }
+    }
 }
 
 /// Record and mail a new share by mail. Like Nextcloud, a share whose mail
@@ -2109,6 +2238,9 @@ async fn update(
                 // The change stands without its mail; `send-email` repeats it.
                 let _ = ctx.mail(&share, &item, &meta, to, &mails).await;
                 share_mail::mark(&mut v, to);
+            } else if let Some(to) = outgoing::load(&ctx.state, &[id]).await.get(&id) {
+                // Nextcloud tells the other server nothing of a change.
+                outgoing::mark(&mut v, to);
             }
             ocs(&uri, StatusCode::OK, "", v)
         }
@@ -2226,9 +2358,15 @@ async fn remove(
             ocs_refusal(&uri, status, &body)
         };
     }
+    let remote = outgoing::before_removal(&ctx.state, id).await;
     match svc.delete_shared_link(id, maker).await {
         // The metadata row goes with the share (foreign key cascade).
-        Ok(()) => ocs(&uri, StatusCode::OK, "", json!([])),
+        Ok(()) => {
+            if let Some((endpoint, token)) = remote {
+                outgoing::removed(&ctx.state, id, &endpoint, &token).await;
+            }
+            ocs(&uri, StatusCode::OK, "", json!([]))
+        }
         Err(e) => ocs_from(&uri, e.into()),
     }
 }

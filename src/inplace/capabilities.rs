@@ -270,9 +270,10 @@ fn files_sharing() -> Value {
         // User and group shares take an expiry date.
         "user": { "send_mail": false, "expire_date": { "enabled": true } },
         "group": { "enabled": true, "expire_date": { "enabled": true } },
+        // Nextcloud's two switches (src/inplace/federation/mod.rs).
         "federation": {
-            "outgoing": false,
-            "incoming": false,
+            "outgoing": super::federation::outgoing(),
+            "incoming": super::federation::incoming(),
             "expire_date": off(),
             "expire_date_supported": off(),
         },

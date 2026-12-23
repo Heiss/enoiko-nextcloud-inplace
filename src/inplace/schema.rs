@@ -880,6 +880,65 @@ const STEPS: &[(i32, &str)] = &[
             UNIQUE (collection, upstream)
          );",
     ),
+    (
+        27,
+        // The instance's federation key pair (src/inplace/federation/keys.rs):
+        // one row, the private half sealed like TOTP secrets.
+        "CREATE TABLE inplace.nc_federation_key (
+            one         BOOLEAN PRIMARY KEY DEFAULT true CHECK (one),
+            public_key  TEXT NOT NULL,
+            nonce       BYTEA NOT NULL,
+            private_key BYTEA NOT NULL,
+            key_id      TEXT NOT NULL
+         );",
+    ),
+    (
+        28,
+        // Shares other servers made with an account here
+        // (src/inplace/federation/incoming.rs), Nextcloud's `share_external`.
+        // `endpoint` is the sender's OCM endpoint from its discovery, where
+        // accept/decline notifications go; `secret` is the shared secret, the
+        // credential for the sender's public WebDAV.
+        "CREATE TABLE inplace.nc_remote_shares (
+            id            BIGSERIAL PRIMARY KEY,
+            user_id       UUID NOT NULL REFERENCES auth.users (id) ON DELETE CASCADE,
+            remote        TEXT NOT NULL,
+            endpoint      TEXT NOT NULL,
+            remote_id     TEXT NOT NULL,
+            secret        TEXT NOT NULL,
+            name          TEXT NOT NULL,
+            owner         TEXT NOT NULL,
+            owner_name    TEXT NOT NULL,
+            sender        TEXT NOT NULL,
+            sender_name   TEXT NOT NULL,
+            resource_type TEXT NOT NULL,
+            mountpoint    TEXT,
+            accepted      BOOLEAN NOT NULL DEFAULT false,
+            file_id       BIGINT,
+            mimetype      TEXT,
+            permissions   INTEGER,
+            mtime         BIGINT,
+            item_type     TEXT,
+            item_size     BIGINT,
+            created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+            UNIQUE (remote, remote_id, user_id)
+         );
+         CREATE INDEX nc_remote_shares_user ON inplace.nc_remote_shares (user_id, accepted);",
+    ),
+    (
+        29,
+        // nc_federated_shares: shares made here with an account on another
+        // server (src/inplace/federation/outgoing.rs). Each is a link (its
+        // token is the shared secret) plus whom it went to and where that
+        // server's OCM endpoint is; gone with the link.
+        "CREATE TABLE inplace.nc_federated_shares (
+            share_id   UUID PRIMARY KEY REFERENCES storage.shares (id) ON DELETE CASCADE,
+            share_with TEXT NOT NULL,
+            endpoint   TEXT NOT NULL,
+            accepted   BOOLEAN NOT NULL DEFAULT false,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+         );",
+    ),
     // 100-199: the Nextcloud importer (src/inplace/import/).
     (
         100,

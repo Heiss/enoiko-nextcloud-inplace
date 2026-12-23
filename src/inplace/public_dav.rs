@@ -92,7 +92,7 @@ async fn files_below(
 }
 
 /// The older address, where the token is the user name.
-async fn webdav(State(state): State<Arc<AppState>>, req: Request) -> Response {
+pub(crate) async fn webdav(State(state): State<Arc<AppState>>, req: Request) -> Response {
     let token = basic(req.headers()).map(|(user, _)| user);
     let token = token.unwrap_or_default();
     answer(state, token, WEBDAV.into(), Door::Webdav, req).await

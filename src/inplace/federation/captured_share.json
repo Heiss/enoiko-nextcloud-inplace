@@ -1,0 +1,14 @@
+{
+ "headers": {
+  "host": "172.17.0.1:9123",
+  "content-type": "application/json",
+  "date": "Wed, 23 Dec 2026 06:19:17 GMT",
+  "digest": "SHA-512=fBzeJLitzrJBv8yCyx1aocgG/JMXB+NHRV0xLzPGweFqWVewEckGL3EUkQDbW/Wh4tvMUigUqehQ1+T0LHOxIw==",
+  "signature": "keyId=\"https://localhost:8095/ocm#signature\",algorithm=\"rsa-sha512\",headers=\"(request-target) content-length date digest host\",signature=\"Juvk/+5T7AfJfjt6Z+HL0sWVSTYpKgeLmItfPcJu+wxtK/j9+HemhNWleBkFYB12n1S5pmonN2h83/Bqynjf7kBh5jJKeGpCgE0g8TQ8vQEcB4bi2jpPs58bYdFNtCHCnWdQjKptcauUzpIOjw4yf1Xote5MsjBnUWfYYnYPk8dPmfjkFSbxGudo8KuA9M3TlguGjIyGwJASUWopD9QnX1h5iC5lwWMURn7Z2rE2nlU+Ok+CHiYPL8levEjjJLfQOD+4oPC3LFcn/7+LSbWYJmjNNyqQ1ZbmmMufzRH7sBmS3vIg4nreejsaocJEU9goTo5P3JKlvJDOJGkliefFOw==\"",
+  "user-agent": "Nextcloud-Server-Crawler/35.0.4",
+  "accept-encoding": "br, gzip",
+  "content-length": "488"
+ },
+ "body": "{\"shareWith\":\"bob@http:\\/\\/172.17.0.1:9123\",\"shareType\":\"user\",\"name\":\"fedtest\",\"resourceType\":\"file\",\"description\":\"\",\"providerId\":\"39\",\"owner\":\"Alice@http:\\/\\/localhost:8095\",\"ownerDisplayName\":\"Alice\",\"sharedBy\":\"Alice@http:\\/\\/localhost:8095\",\"sharedByDisplayName\":\"Alice\",\"sender\":\"Alice@http:\\/\\/localhost:8095\",\"senderDisplayName\":\"Alice\",\"protocol\":{\"name\":\"webdav\",\"options\":{\"sharedSecret\":\"Bu6gYhhj8Ay9UFU\",\"permissions\":\"{http:\\/\\/open-cloud-mesh.org\\/ns}share-permissions\"}}}",
+ "pem": "-----BEGIN PUBLIC KEY-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAo9IelsTZm2CD1TPZwFA+\nk7f9kMmAKyE5NZpdlQaxfuFDl1OlQ6gxWt+Coex17T7WmjWgEIayjQWd3c7fcXBY\nrju3rHKXyI109aESpFL6GuR3rL9djfw6G/HWS8RCr2AYgFXEq+/u1zhqqjVidi/f\nFR2pPVDGkzLlTwrTJM0s6im/4iNhlJXUB7fXPKMOl7oYgFky8juenhO8KBltvGVh\nv6lqECOdpw2oMlWNOcndWYeS1YVJ6hb/nYkvQ8/yWzCbAKGuf9yurSEIcciP6EgL\nQ/t29yQYjZpWMXgSMYyLSQP1GmtniabG8gRcskJaINfG2r0e5J0eKZ2kDMC23BGD\nXQIDAQAB\n-----END PUBLIC KEY-----\n"
+}
