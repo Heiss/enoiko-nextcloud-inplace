@@ -2433,7 +2433,9 @@ impl Default for NextcloudConfig {
         Self {
             enabled: false,
             instance_id: "ocnca".to_string(),
-            emulated_version: (28, 0, 4),
+            // inplace seam: the fork replaces Nextcloud 35.0.4 and says so;
+            // clients enable features by this version (decision nc-version).
+            emulated_version: (35, 0, 4),
             login_flow_ttl_secs: 600,
         }
     }

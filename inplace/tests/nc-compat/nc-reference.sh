@@ -35,6 +35,8 @@ APPS=(
   "notes    v6.1.2  f5ecc32c73f2f2ec9fff9e6246aea23a1b426dbd6436d22955d38e849a40ba59"
   "calendar v6.7.1  8fcbbf54ef7a7965e28f090bb2e3605f9f130e5714d1f15c3d85745ddda2fe3c"
   "contacts v8.10.2 6f38ac5ab51bcab300def212b9cf71d72cdc99e83282ce928b15f812a7922e0e"
+  "impersonate v6.0.0 03fe448867e07bf4e6e3dd95f3550f8a07b5c89683a2baf1382b1cd5cf0a17bd"
+  "integration_paperless v1.0.14 293f57dda0afc91e4222c38adb51b0bc846ec9409730a979ba0751e371872ea4"
   "files_automatedtagging v6.0.1 1e0f3a86b44be79a0dba7a6ab94f219244e14b7135f731f74fdb4b4344d0f489"
   "workflow_script v6.1.0 aca2e61b7e30a05a6b2998592de17ca39f7b2f9764cfd4ed3b5786dd15719a2e"
 )

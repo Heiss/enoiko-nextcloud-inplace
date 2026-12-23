@@ -79,6 +79,7 @@
 	import { createDrive } from '$lib/api/endpoints/drives';
 	import { seedUser } from '$lib/api/endpoints/users';
 	import OAuth2ClientsCard from '$lib/inplace/OAuth2ClientsCard.svelte';
+	import { impersonateAction } from '$lib/inplace/impersonateAction';
 	import TagRulesCard from '$lib/inplace/TagRulesCard.svelte';
 	import { resolveOwnerName } from '$lib/utils/ownerName';
 	import { useOwnerCache } from '$lib/composables/useOwnerCache.svelte';
@@ -1636,6 +1637,9 @@
 				run: () => void transferOwnershipTo(u)
 			});
 		}
+
+		// inplace seam: Nextcloud's impersonate (src/inplace/impersonate.rs).
+		actions.push(impersonateAction(u, isSelf(u), showConfirm, reportError));
 
 		actions.push({
 			key: 'toggle-active',

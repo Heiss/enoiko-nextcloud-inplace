@@ -333,3 +333,38 @@ def test_comment_reaches_both_sides(target):
     assert [e["message"] for e in r.json()["ocs"]["data"]] == [""]
     bob.request("DELETE", bob_dir)
     alice.delete(f"{base}/ocs/v2.php/apps/notifications/api/v2/notifications", headers=OCS)
+
+
+def test_an_entry_of_a_deleted_account_does_not_stop_the_stream(target):
+    """Regression: a queued change whose actor was deleted before the worker
+    ran broke the whole batch on ``nc_activity_actor_fkey``, and since the
+    worker retried the same batch, nobody got activity any more (seen in
+    CI as "activity not fanned out" every few seconds). Enoiko only: the
+    queue is the layer's."""
+    import os
+    import shlex
+    import subprocess
+
+    if target.get("target") != "enoiko" or not os.environ.get("NC_COMPAT_PSQL"):
+        pytest.skip("plants a row in the layer's queue (NC_COMPAT_PSQL, Enoiko)")
+    base = target["base_url"]
+    uid = target["users"]["bob"]["login"]
+    s = _session(target, "bob")
+    since = _newest(s, base)
+    sql = f"""INSERT INTO inplace.nc_activity_queue
+                  (object_kind, object_id, kind, actor, drive_id, name, dir, parent)
+              SELECT 'folder', d.root_folder_id, 'created', gen_random_uuid(), d.id,
+                     'gone', '', d.root_folder_id
+                FROM storage.drives d JOIN auth.users u ON u.id = d.default_for_user
+               WHERE lower(u.username) = lower('{uid}');"""
+    subprocess.run([*shlex.split(os.environ["NC_COMPAT_PSQL"]), "-v", "ON_ERROR_STOP=1", "-q"],
+                   input=sql, text=True, check=True, capture_output=True)
+    name = f"act-{uuid.uuid4().hex[:8]}.txt"
+    assert s.put(f"{base}/remote.php/dav/files/{uid}/{name}", data=b"x").status_code == 201
+    import json
+    for _ in range(40):
+        r = _stream(s, base, since=since, sort="asc", limit=50)
+        if r.status_code == 200 and name in json.dumps(r.json()["ocs"]["data"]):
+            return
+        time.sleep(0.5)
+    raise AssertionError(f"no activity for {name}")

@@ -445,6 +445,14 @@ use crate::interfaces::middleware::server_status::{HeaderPayload, ProgressHeader
         crate::inplace::oauth2_api::list_oauth2_clients,
         crate::inplace::oauth2_api::create_oauth2_client,
         crate::inplace::oauth2_api::delete_oauth2_client,
+        // inplace seam: Nextcloud impersonation (src/inplace/impersonate.rs).
+        crate::inplace::impersonate::impersonate,
+        crate::inplace::impersonate::get_impersonation,
+        crate::inplace::impersonate::end_impersonation,
+        // inplace seam: Nextcloud's integration_paperless (src/inplace/paperless.rs).
+        crate::inplace::paperless::get_paperless,
+        crate::inplace::paperless::set_paperless,
+        crate::inplace::paperless::send_to_paperless,
         // inplace seam: rules that tag files (src/inplace/flow/web.rs).
         crate::inplace::flow::web::list_tag_rules,
         crate::inplace::flow::web::create_tag_rule,
@@ -613,6 +621,11 @@ use crate::interfaces::middleware::server_status::{HeaderPayload, ProgressHeader
             crate::inplace::oauth2_api::OAuth2GrantResponseDto,
             crate::inplace::oauth2_api::OAuth2ClientDto,
             crate::inplace::oauth2_api::CreateOAuth2ClientDto,
+            crate::inplace::impersonate::ImpersonateRequestDto,
+            crate::inplace::impersonate::ImpersonationDto,
+            crate::inplace::impersonate::ImpersonatorDto,
+            crate::inplace::paperless::PaperlessConfigDto,
+            crate::inplace::paperless::SetPaperlessConfigDto,
             crate::inplace::flow::web::TagRulesDto,
             crate::inplace::flow::web::TagRuleDto,
             crate::inplace::flow::web::TagRuleCheckDto,

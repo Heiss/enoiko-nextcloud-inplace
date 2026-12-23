@@ -101,6 +101,7 @@
 	import { dateBucket, sizeBucket, typeLabel } from '$lib/stores/files.svelte';
 	import { replaceSet } from '$lib/utils/sets';
 	import ContextMenu, { type ContextMenuEntry } from '$lib/components/ContextMenu.svelte';
+	import { paperlessEntry } from '$lib/inplace/paperlessAction';
 
 	// Message-bus logger. Users can tune with
 	//   oxi.setLogLevel('oxi:message-bus', 'debug')
@@ -2163,6 +2164,9 @@
 					}
 				});
 			}
+			// inplace seam: Nextcloud's integration_paperless (src/inplace/paperless.rs).
+			const toPaperless = paperlessEntry(tg.id, closeContext);
+			if (toPaperless) entries.push(toPaperless);
 		}
 		if (serverConfig.features.sharing) {
 			entries.push({

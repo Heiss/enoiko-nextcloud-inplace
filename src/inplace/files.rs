@@ -62,6 +62,35 @@ pub async fn own_dav(
     handle_nc_webdav(state.clone(), req, session.clone(), subpath.to_owned()).await
 }
 
+/// The Nextcloud number of the item at `path` in the caller's tree, as
+/// its clients see it (share mounts included), and whether it is a folder.
+pub async fn number_at(
+    state: &Arc<AppState>,
+    session: &SharedNcSession,
+    path: &str,
+) -> Option<(i64, bool)> {
+    let body = r#"<?xml version="1.0"?><d:propfind xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns"><d:prop><oc:fileid/><d:resourcetype/></d:prop></d:propfind>"#;
+    let r = own_dav(
+        state,
+        session,
+        "PROPFIND",
+        path.trim_start_matches('/'),
+        &[("depth", "0".to_owned())],
+        Body::from(body),
+    )
+    .await
+    .ok()?;
+    if r.status() != StatusCode::MULTI_STATUS {
+        return None;
+    }
+    let bytes = axum::body::to_bytes(r.into_body(), 64 * 1024).await.ok()?;
+    let xml = String::from_utf8_lossy(&bytes);
+    let start = xml.find("fileid>")? + "fileid>".len();
+    let end = xml[start..].find('<')?;
+    let n = xml[start..start + end].trim().parse().ok()?;
+    Some((n, xml.contains("collection")))
+}
+
 /// Create the folder `path` in the caller's tree, and its parents, where
 /// missing.
 pub async fn ensure_folders(

@@ -8,6 +8,7 @@
 pub mod account_removal;
 pub mod activity;
 mod admin_password;
+pub mod avatars;
 mod bulk_upload;
 pub mod capabilities;
 #[cfg(all(test, feature = "integration_tests"))]
@@ -21,6 +22,7 @@ pub mod file_locks;
 pub mod files;
 pub mod flow;
 pub mod ical;
+pub mod impersonate;
 pub mod import;
 pub mod legacy_webdav;
 pub mod links;
@@ -36,6 +38,7 @@ pub mod oauth2;
 pub mod oauth2_api;
 pub mod ocs_user;
 mod outbound;
+pub mod paperless;
 mod password_policy;
 pub mod photos;
 pub mod previews;
@@ -51,6 +54,7 @@ pub mod sharees;
 pub mod shares;
 pub mod sso;
 pub mod subscriptions;
+pub mod suspicious_login;
 pub mod text_preview;
 pub mod totp;
 pub mod totp_api;
@@ -73,19 +77,22 @@ pub fn routes(
         .merge(bulk_upload::routes(state.clone()))
         .merge(dashboard::routes(state.clone()))
         .merge(dav::routes(state.clone()))
+        .merge(dav::contacts_import::routes(state.clone()))
         .merge(direct_editing::routes(state.clone()))
         .merge(file_locks::routes(state.clone()))
         .merge(download_limit::routes(state.clone()))
         .merge(notes::routes(state.clone()))
         .merge(notifications::routes(state.clone()))
+        .merge(paperless::routes(state.clone()))
         .merge(previews::routes(state.clone()))
         .merge(profile::ocs::routes(state.clone()))
         .merge(reminders::routes(state.clone()))
         .merge(user_status::routes(state.clone()))
         .merge(password_policy::routes(state.clone()))
         .merge(provisioning::routes(state.clone()))
-        .merge(shares::routes(state))
+        .merge(shares::routes(state.clone()))
         .merge(links::routes())
+        .merge(avatars::routes(state))
         .merge(previews::public_routes())
         .merge(profile::ocs::public_routes())
         .merge(oauth2::routes())
@@ -99,12 +106,15 @@ pub fn declare_policies(reg: &mut crate::application::services::scope_table::Pol
     bulk_upload::declare_policies(reg);
     dashboard::declare_policies(reg);
     dav::declare_policies(reg);
+    dav::contacts_import::declare_policies(reg);
     direct_editing::declare_policies(reg);
     file_locks::declare_policies(reg);
     flow::ocs::declare_policies(reg);
     download_limit::declare_policies(reg);
     notes::declare_policies(reg);
     notifications::declare_policies(reg);
+    paperless::declare_policies(reg);
+    avatars::declare_policies(reg);
     reminders::declare_policies(reg);
     shares::declare_policies(reg);
     user_status::declare_policies(reg);
@@ -118,6 +128,7 @@ pub fn declare_policies(reg: &mut crate::application::services::scope_table::Pol
 /// The operations of [`declare_policies`], which appear in no spec.
 pub fn non_spec_ops() -> Vec<crate::application::ports::scope_ports::Op> {
     let mut ops = dav::non_spec_ops();
+    ops.extend(dav::contacts_import::non_spec_ops());
     ops.extend(activity::non_spec_ops());
     ops.extend(bulk_upload::non_spec_ops());
     ops.extend(dashboard::non_spec_ops());
@@ -127,6 +138,8 @@ pub fn non_spec_ops() -> Vec<crate::application::ports::scope_ports::Op> {
     ops.extend(download_limit::non_spec_ops());
     ops.extend(notes::non_spec_ops());
     ops.extend(notifications::non_spec_ops());
+    ops.extend(paperless::non_spec_ops());
+    ops.extend(avatars::non_spec_ops());
     ops.extend(reminders::non_spec_ops());
     ops.extend(shares::non_spec_ops());
     ops.extend(user_status::non_spec_ops());
@@ -149,8 +162,8 @@ const PUSH_TICK: std::time::Duration = std::time::Duration::from_secs(2);
 const ACTIVITY_EXPIRY: std::time::Duration = std::time::Duration::from_secs(24 * 3600);
 
 /// Start the layer's background work (one seam in `main.rs`): sending due
-/// reminders, fanning out activity and refreshing calendar subscriptions.
-/// Loops of their own
+/// reminders, fanning out activity, judging sign-ins and refreshing calendar
+/// subscriptions. Loops of their own
 /// rather than jobs of upstream's scheduler, which runs one job at a time: a
 /// reminder must not wait for hours of maintenance, or for a slow feed.
 pub fn start_background(state: Arc<crate::common::di::AppState>) {
@@ -184,6 +197,26 @@ pub fn start_background(state: Arc<crate::common::di::AppState>) {
                 last_expiry = std::time::Instant::now();
                 if let Err(e) = activity::expire(&p).await {
                     tracing::warn!(target: "oxicloud::inplace", error = %e, "activity not expired");
+                }
+            }
+            tokio::time::sleep(ACTIVITY_TICK).await;
+        }
+    });
+    let (s, p) = (state.clone(), pool.clone());
+    tokio::spawn(async move {
+        let mut last_expiry = std::time::Instant::now() - ACTIVITY_EXPIRY;
+        loop {
+            match suspicious_login::drain(&s, &p).await {
+                Ok(n) if n > 0 => continue,
+                Ok(_) => {}
+                Err(e) => tracing::warn!(target: "oxicloud::inplace", error = %e,
+                    "sign-ins not judged"),
+            }
+            if last_expiry.elapsed() >= ACTIVITY_EXPIRY {
+                last_expiry = std::time::Instant::now();
+                if let Err(e) = suspicious_login::expire(&p).await {
+                    tracing::warn!(target: "oxicloud::inplace", error = %e,
+                        "sign-in history not expired");
                 }
             }
             tokio::time::sleep(ACTIVITY_TICK).await;
