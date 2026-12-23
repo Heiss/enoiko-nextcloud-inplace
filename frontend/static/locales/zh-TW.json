@@ -97,6 +97,18 @@
     "calendars": "行事曆",
     "profile_sections": "個人資料分區"
   },
+  "reminders": {
+    "set": "設定提醒",
+    "later_today": "今天稍晚",
+    "tomorrow": "明天",
+    "weekend": "本週末",
+    "next_week": "下週",
+    "custom": "自訂日期和時間",
+    "is_set": "將提醒您 {{name}}：{{when}}。",
+    "due": "已設定提醒：{{when}}",
+    "clear": "清除提醒",
+    "cleared": "{{name}} 不再有提醒。"
+  },
   "photos": {
     "empty_state": "還沒有照片",
     "empty_hint": "上傳圖片或影片即可在此檢視",

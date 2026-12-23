@@ -14,6 +14,7 @@ mod activity;
 mod albums;
 mod comments;
 mod files;
+mod flow;
 mod icrypto;
 mod oauth;
 mod php_config;
@@ -268,6 +269,11 @@ async fn import(
             }
         }
     }
+    let rules = flow::import(src, &dst, flow::Owner::Everyone, None).await?;
+    if rules.rules > 0 {
+        println!("{} rules for tags that count for everybody", rules.rules);
+    }
+    report::list("note", &rules.notes);
     Ok(failed)
 }
 

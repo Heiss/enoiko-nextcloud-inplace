@@ -645,7 +645,12 @@ pub fn create_api_routes(app_state: &Arc<AppState>) -> GatedRouter<Arc<AppState>
         .nest("/recent", recent_router.policy(FILES))
         // inplace seam: one's own rules that tag files (src/inplace/flow/web.rs).
         .nest("/tag-rules", crate::inplace::flow::web::routes())
-        .nest("/notifications", notifications_router.policy(ACCOUNT));
+        .nest("/notifications", notifications_router.policy(ACCOUNT))
+        // inplace seam: Nextcloud's file links and reminders (src/inplace/file_api.rs).
+        .nest(
+            "/nextcloud",
+            crate::inplace::file_api::routes().with_state(app_state.clone()),
+        );
 
     // Photos timeline endpoint — lists all image/video files sorted by capture date.
     // Top-level gate on `features.enable_photos`: when the operator sets

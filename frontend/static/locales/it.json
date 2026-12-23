@@ -97,6 +97,18 @@
     "calendars": "Calendari",
     "profile_sections": "Sezioni del profilo"
   },
+  "reminders": {
+    "set": "Imposta promemoria",
+    "later_today": "Più tardi oggi",
+    "tomorrow": "Domani",
+    "weekend": "Questo fine settimana",
+    "next_week": "La prossima settimana",
+    "custom": "Data e ora personalizzate",
+    "is_set": "Promemoria per {{name}}: {{when}}.",
+    "due": "Promemoria impostato: {{when}}",
+    "clear": "Cancella promemoria",
+    "cleared": "Nessun promemoria per {{name}}."
+  },
   "photos": {
     "empty_state": "Nessuna foto ancora",
     "empty_hint": "Carica immagini o video per vederli qui",

@@ -18,6 +18,8 @@ pub mod rule;
 mod store;
 pub mod web;
 
+pub use store::ADMIN_GROUP;
+
 use std::sync::Arc;
 use std::time::Duration;
 

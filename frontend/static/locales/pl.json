@@ -97,6 +97,18 @@
     "calendars": "Kalendarze",
     "profile_sections": "Sekcje profilu"
   },
+  "reminders": {
+    "set": "Ustaw przypomnienie",
+    "later_today": "Później dzisiaj",
+    "tomorrow": "Jutro",
+    "weekend": "W ten weekend",
+    "next_week": "W przyszłym tygodniu",
+    "custom": "Własna data i godzina",
+    "is_set": "Przypomnienie o {{name}}: {{when}}.",
+    "due": "Ustawiono przypomnienie: {{when}}",
+    "clear": "Usuń przypomnienie",
+    "cleared": "Brak przypomnienia o {{name}}."
+  },
   "photos": {
     "empty_state": "Brak zdjęć",
     "empty_hint": "Prześlij obrazy lub filmy, aby zobaczyć je tutaj",

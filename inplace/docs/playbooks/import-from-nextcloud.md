@@ -114,6 +114,14 @@ waits for. Run it again after those. It imports each share once, so what users
 change in Enoiko stays. What it leaves out and why:
 [decision](../decisions/importer-shares-last.md).
 
+# Rules that tag files
+
+The rules for everybody come with the first import, an account's own with the
+account, and those that ask for a group with the last step. A rule for
+everybody that is changed in Nextcloud after that stays here as it was: change
+it here too, or delete it here and make it again
+([why](../decisions/nc-flow.md)).
+
 # Subscribed web calendars
 
 Only the address and the settings come over. The server fetches the events

@@ -97,6 +97,18 @@
     "calendars": "Kalender",
     "profile_sections": "Profilbereiche"
   },
+  "reminders": {
+    "set": "Erinnerung setzen",
+    "later_today": "Später heute",
+    "tomorrow": "Morgen",
+    "weekend": "Dieses Wochenende",
+    "next_week": "Nächste Woche",
+    "custom": "Eigenes Datum und eigene Uhrzeit",
+    "is_set": "Sie werden an {{name}} erinnert: {{when}}.",
+    "due": "Erinnerung gesetzt: {{when}}",
+    "clear": "Erinnerung löschen",
+    "cleared": "Keine Erinnerung mehr für {{name}}."
+  },
   "photos": {
     "empty_state": "Noch keine Fotos",
     "empty_hint": "Laden Sie Bilder oder Videos hoch, um sie hier zu sehen",
