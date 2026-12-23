@@ -17,6 +17,7 @@
 //! Not yet: moving or copying a FOLDER across the mount's edge (files
 //! work, as a download and an upload), locks inside a mount.
 
+use std::collections::HashSet;
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
@@ -26,6 +27,7 @@ use futures::TryStreamExt;
 use sqlx::PgPool;
 use uuid::Uuid;
 
+use super::mount_props;
 use crate::application::adapters::webdav_adapter::{PropFindType, QualifiedName};
 use crate::common::di::AppState;
 use crate::inplace::dav::delegate::encode_path;
@@ -85,7 +87,7 @@ impl Mount {
     }
 
     /// The sender's WebDAV URL for `rest` (a path inside the share).
-    fn url(&self, rest: &str) -> Option<reqwest::Url> {
+    pub(super) fn url(&self, rest: &str) -> Option<reqwest::Url> {
         let base = format!("{}/public.php/webdav", self.remote.trim_end_matches('/'));
         let url = if rest.is_empty() {
             format!("{base}/")
@@ -449,6 +451,7 @@ fn render(
     e: &Entry,
     number: Option<i64>,
     asked: &[QualifiedName],
+    favorites: &HashSet<String>,
 ) -> xml::Response {
     let local = if e.path.is_empty() {
         m.mountpoint.clone()
@@ -493,7 +496,14 @@ fn render(
                 )),
                 false => text(&e.size).or_else(|| text(&e.length)),
             },
-            (OC, "favorite") => Some(Value::Text("0".into())),
+            (OC, "favorite") => Some(Value::Text(
+                if favorites.contains(&e.path) {
+                    "1"
+                } else {
+                    "0"
+                }
+                .into(),
+            )),
             (OC, "comments-unread") | (OC, "comments-count") => Some(Value::Text("0".into())),
             (NC, "has-preview") => Some(Value::Text("false".into())),
             _ => None,
@@ -542,6 +552,15 @@ pub async fn handle(
         .map(|d| d.trim_matches('/').to_owned());
     let here = find(&mounts, &path);
     let there = dest.as_deref().and_then(|d| find(&mounts, d));
+    // A lock taken inside a mount holds against the caller's writes there.
+    if mount_props::writes(req.method().as_str()) {
+        let moved = matches!(req.method().as_str(), "MOVE");
+        for (m, rest) in here.into_iter().chain(there.filter(|_| moved)) {
+            if let Some(refused) = mount_props::refusal(&state, &req, m, rest) {
+                return Ok(refused);
+            }
+        }
+    }
     match (here, there) {
         (Some((m, rest)), Some((dm, drest))) if m.id == dm.id && !rest.is_empty() => {
             forward(&state, &session, m, rest, req, Some(drest)).await
@@ -600,7 +619,17 @@ pub async fn handle(
                 for m in listed {
                     let Some(root) = root(m).await else { continue };
                     let n = numbers(&state, m, std::slice::from_ref(&root)).await;
-                    let one = render(&state, &session, m, root.granted(), &root, n[0], &asked);
+                    let fav = mount_props::favorites(&state, session.user.id, m.id).await;
+                    let one = render(
+                        &state,
+                        &session,
+                        m,
+                        root.granted(),
+                        &root,
+                        n[0],
+                        &asked,
+                        &fav,
+                    );
                     entries.extend_from_slice(one.to_xml().as_bytes());
                 }
             }
@@ -654,10 +683,11 @@ async fn propfind(
     };
     let numbers = numbers(state, m, &entries).await;
     let granted = root.granted();
+    let fav = mount_props::favorites(state, session.user.id, m.id).await;
     let out: Vec<xml::Response> = entries
         .iter()
         .zip(numbers)
-        .map(|(e, n)| render(state, session, m, granted, e, n, &asked))
+        .map(|(e, n)| render(state, session, m, granted, e, n, &asked, &fav))
         .collect();
     let mut r = Response::new(Body::from(xml::multistatus(&out)));
     *r.status_mut() = StatusCode::MULTI_STATUS;
@@ -698,6 +728,23 @@ fn copy_headers(from: &HeaderMap, names: &[&str]) -> Vec<(String, HeaderValue)> 
         .collect()
 }
 
+/// LOCK, UNLOCK and PROPPATCH, which the reference keeps (mostly) at the
+/// recipient's server (`mount_props`).
+async fn local_request(
+    state: &AppState,
+    session: &SharedNcSession,
+    m: &Mount,
+    rest: &str,
+    is_dir: bool,
+    req: Request<Body>,
+) -> Result<Response<Body>, AppError> {
+    match req.method().as_str() {
+        "LOCK" => mount_props::lock(state, session, m, rest, is_dir, req).await,
+        "UNLOCK" => mount_props::unlock(state, session, m, rest, &req),
+        _ => mount_props::proppatch(state, session, m, rest, is_dir, req).await,
+    }
+}
+
 /// Any other request inside a mount: sent to the sender as it is, with
 /// a destination inside the same share mapped onto the sender's tree.
 async fn forward(
@@ -713,12 +760,14 @@ async fn forward(
     }
     let local = format!("{}/{rest}", m.mountpoint);
     if matches!(req.method().as_str(), "LOCK" | "UNLOCK" | "PROPPATCH") {
-        // Not carried to the sender yet (decision `nc-federation.md`).
-        return Ok(sabre_error(
-            StatusCode::NOT_IMPLEMENTED,
-            "Sabre\\DAV\\Exception\\NotImplemented",
-            &format!("{} is not supported inside a federated share", req.method()),
-        ));
+        let is_dir = match rest.is_empty() {
+            true => true,
+            false => remote_propfind(m, rest, "0")
+                .await
+                .and_then(|e| e.first().map(|e| e.is_dir))
+                .unwrap_or(false),
+        };
+        return local_request(state, session, m, rest, is_dir, req).await;
     }
     let Some(url) = m.url(rest) else {
         return Ok(not_located(&local));
@@ -826,7 +875,9 @@ async fn root_request(
             .map_err(|e| AppError::internal_error(format!("rename remote mount: {e}")))?;
             Ok(status(StatusCode::CREATED))
         }
-        "GET" | "HEAD" | "OPTIONS" => forward(state, session, m, "", req, None).await,
+        "GET" | "HEAD" | "OPTIONS" | "LOCK" | "UNLOCK" | "PROPPATCH" => {
+            forward(state, session, m, "", req, None).await
+        }
         "MKCOL" | "PUT" => Ok(sabre_error(
             StatusCode::METHOD_NOT_ALLOWED,
             "Sabre\\DAV\\Exception\\MethodNotAllowed",

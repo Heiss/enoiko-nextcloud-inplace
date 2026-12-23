@@ -114,7 +114,7 @@ the capability turning true only at the end:
    notice changes at the sender. Deleting the mount point leaves the share
    (`SHARE_DECLINED`), moving it renames the mount. A file moved across the
    mount's edge is a download and an upload (folders since step 4); LOCK
-   and PROPPATCH inside a mount are refused with 501. Incoming federation
+   and PROPPATCH inside a mount since step 4. Incoming federation
    is on from this step. Outbound calls go through
    `src/inplace/outbound.rs` (public addresses only unless
    `ENOIKO_NEXTCLOUD_ALLOW_LOCAL_REMOTE_SERVERS`, no redirects).
@@ -164,7 +164,24 @@ the capability turning true only at the end:
    to or came from.
    A folder moved or copied across a mount's edge is copied entry by entry
    (at most 10000), and a move deletes the source only once all of it has
-   arrived. Left: LOCK and PROPPATCH inside a mount (501).
+   arrived.
+   LOCK, UNLOCK and PROPPATCH inside a mount (`mount_props.rs`, layer
+   schema step 31), measured between two Nextcloud 35.0.4 servers over
+   https: a lock is the recipient server's own (the owner's server never
+   hears of it, its owner can still write) and holds against the
+   recipient's writes without the token (423); a favorite stays at the
+   recipient's server; `lastmodified` goes to the owner's file. Here a
+   lock lives in upstream's lock store under a per-mount key, favorites
+   in `nc_remote_favorites`, and the rest of a PROPPATCH goes to the
+   sender. `/public.php/webdav` takes a PROPPATCH that sets only
+   `lastmodified`, from a link that may update; whether the time is then
+   applied is up to the owner's own WebDAV, which does not apply it yet.
+   Measured as well: the resharer's half between the two servers matches
+   what is built (its OCS answer, `SHARE_UNSHARED` to the recipient's
+   server and `RESHARE_UNDO` to the owner's when it is taken back); in
+   that sandbox Nextcloud's own `RESHARE_UNDO` to another Nextcloud fails
+   its RFC 9421 signature check, which does not concern Enoiko, whose
+   discovery does not offer `http-sig`.
 
 Security: incoming requests are accepted only when signed by the key the
 sender's discovery publishes; the trusted-servers list (`federation` app)

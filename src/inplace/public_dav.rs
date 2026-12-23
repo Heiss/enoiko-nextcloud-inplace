@@ -733,6 +733,40 @@ async fn serve(
                 HeaderValue::from_str(&to).map_err(|_| StatusCode::BAD_REQUEST)?,
             );
         }
+        // A visitor may set the modification time, as on Nextcloud, where a
+        // server that mounted the link carries its user's `lastmodified`
+        // here; nothing else of the owner's (favorites, tags) is theirs.
+        "PROPPATCH" => {
+            let bytes = axum::body::to_bytes(body, 64 * 1024)
+                .await
+                .map_err(|_| StatusCode::PAYLOAD_TOO_LARGE)?;
+            let changes = crate::inplace::federation::mount_props::changes(&bytes);
+            let only_mtime = !changes.is_empty()
+                && changes
+                    .iter()
+                    .all(|(set, ns, name, _)| *set && ns == "DAV:" && name == "lastmodified");
+            if !only_mtime || !link.may(UPDATE) {
+                return Err(forbidden());
+            }
+            let r = jail.run(method, headers, Body::from(bytes), &inner).await?;
+            // The answer is about the one item asked for, at the link's
+            // address: never the owner's path.
+            let href = match (&file, path.as_str()) {
+                (None, p) if !p.is_empty() => format!(
+                    "{}{base}/{}",
+                    crate::common::config::server_base_path(),
+                    super::dav::delegate::encode_path(p)
+                ),
+                _ => format!("{}{base}", crate::common::config::server_base_path()),
+            };
+            return Ok(map_responses(r, move |b| {
+                let Ok(text) = String::from_utf8(b) else {
+                    return Vec::new();
+                };
+                crate::inplace::federation::mount_props::with_href(&text, |_| href.clone())
+                    .into_bytes()
+            }));
+        }
         _ => return Err(StatusCode::NOT_IMPLEMENTED.into()),
     }
     jail.run(method, headers, body, &inner).await
