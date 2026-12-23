@@ -616,6 +616,10 @@ class Seeder:
         # And wants to be reminded of a folder of hers.
         documents = next(f["fileid"] for p, f in bob.tree().items() if p.startswith("Documents ("))
         self.expected["shared_reminder"] = [documents, bob.reminder(documents, "2097-03-04T05:06:07+00:00")]
+        # Her folder and a file in it are favourites of his.
+        for path in (p for p in bob.tree() if re.fullmatch(r"Documents \(\d\)(/plan\.md)?", p)):
+            bob.favorite(path)
+        self.expected["shared_favorites"] = [p for p in bob.favorites() if p.startswith("Documents (")]
         # He lets her into an album, and she adds a photo. Only so does an
         # album hold files of others: Nextcloud refuses those shared with him.
         bob.share_album("Family", (0, "Alice"), (1, "family"), (3, ""))
@@ -693,7 +697,12 @@ class Seeder:
         # gina passed on: a share of the mount's root, owned by an account there.
         root = 990_001
         self.sql("INSERT INTO oc_mounts (storage_id, root_id, user_id, mount_point, mount_point_hash) VALUES"
-                 f" (0, {root}, 'gina', '/gina/files/From afar/', '{hashlib.md5(b'/gina/files/From afar/').hexdigest()}')")
+                 f" (990, {root}, 'gina', '/gina/files/From afar/', '{hashlib.md5(b'/gina/files/From afar/').hexdigest()}')")
+        self.sql("INSERT INTO oc_filecache (fileid, storage, path, path_hash, parent, name) VALUES"
+                 f" ({root + 1}, 990, 'hello.txt', '{hashlib.md5(b'hello.txt').hexdigest()}', {root}, 'hello.txt')")
+        self.sql("INSERT INTO oc_vcategory (uid, type, category) VALUES ('gina', 'files', '_$!<Favorite>!$_')")
+        self.sql(f"INSERT INTO oc_vcategory_to_object (objid, categoryid, type) SELECT {root + 1}, id, 'files'"
+                 " FROM oc_vcategory WHERE uid = 'gina' AND category = '_$!<Favorite>!$_'")
         passed = {}
         for n, (who, owner, by, source, kind) in enumerate((
                 ("erik", "Alice", f"carla@{PEER}", plan, "file"), ("fritz", "Alice", f"carla@{PEER}", plan, "file"),
