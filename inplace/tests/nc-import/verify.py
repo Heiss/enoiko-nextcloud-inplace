@@ -25,7 +25,7 @@ from email.utils import parsedate_to_datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from client import Client, oauth_token, q, totp  # noqa: E402
+from client import Client, oauth_token, q, theming, totp  # noqa: E402
 from idp import Idp, browse  # noqa: E402
 from peer import FILE, Peer  # noqa: E402
 
@@ -605,8 +605,16 @@ def scenario(server: Server, want: dict):
         " CREATE FUNCTION probe.note() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN"
         " INSERT INTO probe.seen VALUES (current_setting('inplace.no_activity', true)); RETURN NULL; END $$;"
         " CREATE TRIGGER probe AFTER INSERT OR UPDATE ON storage.files FOR EACH ROW EXECUTE FUNCTION probe.note()")
-    code, _ = imports("--user", "Alice")
+    code, out = imports("--user", "Alice")
     same(code, 0, "import of Alice")
+    check("`privacyUrl` of the theming" in out, "what Enoiko refuses of the theming is named", out)
+    for _ in range(20):  # a running server looks every few seconds
+        if theming(base) == want["theming"]:
+            break
+        time.sleep(0.5)
+    same(theming(base), want["theming"], "name, colours, logo and background")
+    # An administrator's change, here back to the default, outlives later runs.
+    sql("DELETE FROM inplace.nc_theming; DELETE FROM inplace.nc_theming_images")
     same(sql("SELECT DISTINCT quiet FROM probe.seen"), "on", "the import leaves no activities")
     sql("DROP SCHEMA probe CASCADE")
     compare(base, "Alice", users["Alice"])
@@ -653,6 +661,7 @@ def scenario(server: Server, want: dict):
     code, out = imports("--user", "Alice", "--replace")
     same(code, 0, "import --replace")
     check("1 OAuth2 clients, two-factor sign-in (TOTP)" in out, "the report names both", out)
+    same(sql("SELECT COUNT(*) FROM inplace.nc_theming"), "0", "the theming is taken over once")
     m = re.search(r"(\d+) files in .*?(\d+) already stored\), (\d+) old versions", out)
     check(bool(m) and int(m[1]) + int(m[3]) == int(m[2]), "no content is read twice", out)
     server.stop()  # it still knows the deleted account (playbook)

@@ -499,3 +499,21 @@ class Client:
         _, data = self.request("PROPFIND", collection + "/", ok=(207,), headers={"Depth": "1"},
                                body=propfind_body("d:getetag"))
         return sorted(h.rsplit("/", 1)[1] for h in multistatus(data) if not h.endswith("/"))
+
+
+def theming(base: str) -> dict:
+    """What the apps show of the server, the pictures as their hashes; no
+    sign-in needed. Addresses of pictures end in a number that is only theirs."""
+    def get(url):
+        req = urllib.request.Request(url, headers={"OCS-APIRequest": "true"})
+        with urllib.request.urlopen(req, timeout=60) as r:
+            return r.read()
+
+    data = json.loads(get(f"{base}/ocs/v2.php/cloud/capabilities?format=json"))
+    t = data["ocs"]["data"]["capabilities"]["theming"]
+    out = {k: v for k, v in t.items() if k.startswith(("color", "background-", "inverted"))}
+    out |= {k: t[k] for k in ("name", "slogan", "url", "primaryColor")}
+    for k in ("logo", "background"):
+        path = urllib.parse.urlparse(t[k]).path
+        out[k] = [path.removeprefix("/index.php"), hashlib.sha256(get(base + path)).hexdigest()]
+    return out
