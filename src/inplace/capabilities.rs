@@ -181,6 +181,15 @@ fn complete_theming(theming: &mut serde_json::Map<String, Value>) {
             theming.insert(k.into(), NC_COLOR.into());
         }
     }
+    for k in ["logo", "logoheader"] {
+        let served = theming
+            .get(k)
+            .and_then(Value::as_str)
+            .and_then(super::theming::logo_url);
+        if let Some(url) = served {
+            theming.insert(k.into(), url.into());
+        }
+    }
     let text = |k: &str, d: &str| -> String {
         theming
             .get(k)

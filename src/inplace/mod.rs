@@ -56,6 +56,7 @@ pub mod sso;
 pub mod subscriptions;
 pub mod suspicious_login;
 pub mod text_preview;
+pub mod theming;
 pub mod totp;
 pub mod totp_api;
 pub mod trash;

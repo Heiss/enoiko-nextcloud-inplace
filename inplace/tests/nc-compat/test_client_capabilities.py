@@ -69,3 +69,24 @@ def test_parallel_chunks(target):
         assert requests.get(dest, auth=auth).content == data
     finally:
         requests.delete(dest, auth=auth)
+
+
+def test_the_logo_the_apps_show_is_there(target):
+    """Regression: upstream named ``<base>/logo.png``, which Enoiko does not
+    ship, so the apps' account header had no logo (decision
+    ``nc-theming-logo.md``). The reference names its SVG logo; both serve
+    what they name."""
+    u = target["users"]["Alice"]
+    s = requests.Session()
+    s.auth = (u["login"], u["app_password"])
+    s.headers["OCS-APIRequest"] = "true"
+    theming = s.get(f"{target['base_url']}/ocs/v2.php/cloud/capabilities?format=json").json()[
+        "ocs"
+    ]["data"]["capabilities"]["theming"]
+    for key in ("logo", "logoheader"):
+        path = theming[key].split("://", 1)[1].split("/", 1)[1]
+        assert path == "core/img/logo/logo.svg?v=0", theming[key]
+        r = requests.get(f"{target['base_url']}/{path}")
+        assert r.status_code == 200, key
+        assert r.headers["content-type"].startswith("image/svg+xml")
+        assert b"<svg" in r.content
