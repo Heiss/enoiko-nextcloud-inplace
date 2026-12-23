@@ -108,7 +108,7 @@ OBJECTSTORE_S3_SSL=false OBJECTSTORE_S3_USEPATH_STYLE=true OBJECTSTORE_S3_REGION
         mariadb) docker exec "$DB_CONTAINER" mariadb -uroot -pnextcloud -e \
             "CREATE USER reader IDENTIFIED BY 'reader'; GRANT SELECT ON nextcloud.* TO reader" ;;
         pgsql) docker exec "$DB_CONTAINER" psql -q -v ON_ERROR_STOP=1 -h127.0.0.1 -Unextcloud nextcloud -c \
-            "CREATE ROLE reader LOGIN PASSWORD 'reader'; GRANT SELECT ON ALL TABLES IN SCHEMA public TO reader" ;;
+            "CREATE ROLE reader LOGIN PASSWORD 'reader'; GRANT CONNECT ON DATABASE nextcloud TO reader; GRANT SELECT ON ALL TABLES IN SCHEMA public TO reader" ;;
     esac
 
     docker stop "$NC_REF_CONTAINER" >/dev/null

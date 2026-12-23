@@ -43,13 +43,18 @@ The only step that touches Nextcloud, and an ordinary one.
 
 * A machine or container of its own, with an empty database and storage. Set it
   up as in [Move accounts](import-from-nextcloud.md#before).
-* A database account that can only read. MariaDB (PostgreSQL: `CREATE ROLE …
-  LOGIN PASSWORD …`, then `GRANT SELECT ON ALL TABLES IN SCHEMA public`):
+* A database account that can only read. In MariaDB:
 
       CREATE USER 'enoiko_ro' IDENTIFIED BY '…';
       GRANT SELECT ON nextcloud.* TO 'enoiko_ro';
 
-  and `ENOIKO_NEXTCLOUD_DB_URL=mysql://enoiko_ro:…@<host>/nextcloud`.
+  In PostgreSQL, where Nextcloud lets nobody else connect:
+
+      CREATE ROLE enoiko_ro LOGIN PASSWORD '…';
+      GRANT CONNECT ON DATABASE nextcloud TO enoiko_ro;
+      GRANT SELECT ON ALL TABLES IN SCHEMA public TO enoiko_ro;
+
+  Then `ENOIKO_NEXTCLOUD_DB_URL=mysql://enoiko_ro:…@<host>/nextcloud`.
 * Nothing may leave it: no `OXICLOUD_SMTP_…`,
   `ENOIKO_NEXTCLOUD_FLOW_SCRIPTS` not set,
   `ENOIKO_NEXTCLOUD_FEDERATION_INCOMING=false` and `…_OUTGOING=false`.
