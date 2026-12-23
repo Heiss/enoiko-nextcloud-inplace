@@ -241,7 +241,7 @@ pub(super) async fn requested(
         sender_cloud: Some(&s.share_with),
     };
     let offered = match outgoing::offer(state, &offer, to).await {
-        Ok(()) => sqlx::query(
+        Ok(provider_id) => sqlx::query(
             "UPDATE inplace.nc_federated_shares SET shared_by = $2, remote_id = $3
               WHERE share_id = $1",
         )
@@ -250,22 +250,25 @@ pub(super) async fn requested(
         .bind(&sender)
         .execute(pool)
         .await
-        .map(|_| ())
+        .map(|_| provider_id)
         .map_err(|e| e.to_string()),
         Err(e) => Err(e),
     };
-    if let Err(e) = offered {
-        tracing::warn!(target: "oxicloud::nc", "reshare to {to} not delivered: {e}");
-        if let Some(svc) = state.applications.share_service.as_ref()
-            && let Err(e) = svc.delete_shared_link(link_id, s.created_by).await
-        {
-            tracing::warn!(target: "oxicloud::inplace", error = %e, "could not withdraw undelivered reshare");
+    let provider_id = match offered {
+        Ok(p) => p,
+        Err(e) => {
+            tracing::warn!(target: "oxicloud::nc", "reshare to {to} not delivered: {e}");
+            if let Some(svc) = state.applications.share_service.as_ref()
+                && let Err(e) = svc.delete_shared_link(link_id, s.created_by).await
+            {
+                tracing::warn!(target: "oxicloud::inplace", error = %e, "could not withdraw undelivered reshare");
+            }
+            return internal(base);
         }
-        return internal(base);
-    }
+    };
     (
         StatusCode::CREATED,
-        Json(json!({ "token": link.token, "providerId": link.id })),
+        Json(json!({ "token": link.token, "providerId": provider_id })),
     )
         .into_response()
 }
@@ -348,7 +351,7 @@ pub(super) async fn undo(
         }
         return (StatusCode::CREATED, Json(json!([]))).into_response();
     }
-    let Ok(id) = Uuid::parse_str(provider_id) else {
+    let Some(id) = crate::inplace::share_numbers::resolve(pool, provider_id).await else {
         return unknown(provider_id);
     };
     let theirs: Result<Option<(String, String)>, _> = sqlx::query_as(
@@ -569,6 +572,12 @@ pub(crate) async fn request(
         return Err(failed());
     }
     let id = Uuid::new_v4();
+    // The reshare as the owner's server will name it: its number here.
+    let number = crate::inplace::share_numbers::numbers(pool, &[id])
+        .await
+        .ok()
+        .and_then(|n| n.get(&id).copied())
+        .ok_or_else(failed)?;
     let body = json!({
         "notificationType": "REQUEST_RESHARE",
         "resourceType": "file",
@@ -576,7 +585,7 @@ pub(crate) async fn request(
         "notification": {
             "sharedSecret": m.secret,
             "shareWith": to.trim(),
-            "senderId": id.to_string(),
+            "senderId": number.to_string(),
             "shareType": outgoing::SHARE_TYPE_REMOTE,
             "message": "Ask owner to reshare the file",
         },

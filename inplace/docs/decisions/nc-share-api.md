@@ -26,6 +26,13 @@ user shares as role grants under `/api/grants`, but no OCS share API.
 * `label`, `note` and `hideDownload`, which upstream does not store, are
   kept in `inplace.nc_share_meta` (layer schema step 5), so an edit is
   never silently dropped. The row goes with the link.
+* A share's `id` is a number, as on Nextcloud: clients parse it as an
+  integer (the Android library's `remoteId` is a `long`). Shares here are
+  UUIDs of several tables, so `inplace.nc_share_ids` (layer schema step
+  32, `src/inplace/share_numbers.rs`) hands each one a number on first
+  sight; a layer on the share routes rewrites the answers and the routes
+  take the number or the UUID. Federated offers send the same number as
+  `providerId`. The importer may keep a share's Nextcloud number.
 * The password hash is not sent. A placeholder says that a password is
   set.
 * OCS v1 answers `statuscode` 100 inside HTTP 200; v2 uses the HTTP status.
