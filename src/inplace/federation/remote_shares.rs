@@ -98,14 +98,21 @@ struct Row {
     owner_name: String,
     mountpoint: Option<String>,
     accepted: bool,
+    file_id: Option<i64>,
+    mimetype: Option<String>,
+    permissions: Option<i32>,
+    mtime: Option<i64>,
+    item_type: Option<String>,
+    item_size: Option<i64>,
 }
 
-const COLUMNS: &str =
-    "id, remote, endpoint, remote_id, secret, name, owner_name, mountpoint, accepted";
+const COLUMNS: &str = "id, remote, endpoint, remote_id, secret, name, owner_name, mountpoint, \
+     accepted, file_id, mimetype, permissions, mtime, item_type, item_size";
 
 impl Row {
     /// The reference's shape: `owner` is the display name it was sent,
-    /// the file fields stay null until the share is mounted.
+    /// the file fields stay null until the share is mounted (read from
+    /// the sender when it is accepted, `mount::row_facts`).
     fn json(&self, uid: &str) -> Value {
         let mountpoint = match (&self.mountpoint, self.accepted) {
             (Some(m), true) => m.clone(),
@@ -123,12 +130,12 @@ impl Row {
             "user": uid,
             "mountpoint": mountpoint,
             "accepted": i32::from(self.accepted),
-            "file_id": null,
-            "mimetype": null,
-            "permissions": null,
-            "mtime": null,
-            "type": null,
-            "item_size": null,
+            "file_id": self.file_id,
+            "mimetype": self.mimetype,
+            "permissions": self.permissions,
+            "mtime": self.mtime,
+            "type": self.item_type,
+            "item_size": self.item_size,
         })
     }
 }
@@ -300,7 +307,49 @@ async fn accept(
         "Recipient accept the share",
     )
     .await;
+    // Mounting reads the root at the sender, as the reference does; an
+    // unreachable sender leaves the facts null and the mount empty.
+    let m = super::mount::Mount {
+        id: r.id,
+        remote: r.remote.clone(),
+        secret: r.secret.clone(),
+        mountpoint: mountpoint.trim_start_matches('/').to_owned(),
+        owner_name: r.owner_name.clone(),
+    };
+    if let Some((file_id, mime, perms, mtime, kind, size)) =
+        super::mount::row_facts(&state, &m).await
+    {
+        let _ = sqlx::query(
+            "UPDATE inplace.nc_remote_shares
+                SET file_id = $2, mimetype = $3, permissions = $4, mtime = $5,
+                    item_type = $6, item_size = $7
+              WHERE id = $1",
+        )
+        .bind(r.id)
+        .bind(file_id)
+        .bind(mime)
+        .bind(perms as i32)
+        .bind(mtime)
+        .bind(kind)
+        .bind(size)
+        .execute(pool)
+        .await;
+    }
     ocs(&uri, StatusCode::OK, "OK", json!([]))
+}
+
+/// Leave an accepted share by deleting its mount point over WebDAV, as
+/// `DELETE remote_shares/{id}` does.
+pub(super) async fn leave_mount(
+    state: &AppState,
+    pool: &PgPool,
+    user: Uuid,
+    id: i64,
+) -> Result<(), sqlx::Error> {
+    match row(pool, user, id).await? {
+        Some(r) if r.accepted => drop_and_tell(state, pool, user, &r).await,
+        _ => Ok(()),
+    }
 }
 
 /// Drop a share and tell its sender, as declining and leaving both do.
@@ -385,6 +434,12 @@ mod tests {
             owner_name: "Carol".into(),
             mountpoint: accepted.then(|| "/acc-me".into()),
             accepted,
+            file_id: None,
+            mimetype: None,
+            permissions: None,
+            mtime: None,
+            item_type: None,
+            item_size: None,
         }
     }
 

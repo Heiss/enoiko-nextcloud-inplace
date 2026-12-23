@@ -92,7 +92,7 @@ the capability turning true only at the end:
    `ENOIKO_NEXTCLOUD_FEDERATION_INCOMING` / `_OUTGOING` (default on, as in
    Nextcloud), but each direction stays off until its step is built, and
    answers as the reference does when switched off.
-2. **Incoming** (received, answered; not yet mounted:
+2. **Incoming** (built:
    `src/inplace/federation/incoming.rs`, `remote_shares.rs`, layer schema
    step 28): `POST /ocm/shares` checks the signature against the key the
    sender's discovery publishes, that the cloud ids it claims are on the
@@ -102,10 +102,20 @@ the capability turning true only at the end:
    `remote_shares` lists, accepts, declines and leaves, telling the sender
    `SHARE_ACCEPTED` / `SHARE_DECLINED` signed with this server's key; the
    sender's `SHARE_UNSHARED` removes the share. Group shares are refused
-   with 501 (the reference fails with a 500). The accepted share is not yet
-   mounted (step 2b): read-through over the sender's `/public.php/webdav`
-   with the measured properties above, remote paths mapped to local file
-   ids in a layer table. Outbound calls go through
+   with 501 (the reference fails with a 500).
+
+   **2b, mounting** (built, `src/inplace/federation/mount.rs`): an accepted
+   share is a folder in the recipient's files whose requests go to the
+   sender's `/public.php/webdav` with Basic `<secret>:`, answered with the
+   measured properties above. File ids are local numbers for a v8 UUID
+   derived from the share and the path, so they never meet a local file's.
+   The root's facts are cached ten seconds and its ETag is folded into
+   the ETags of the folders above it, as for share mounts, so sync clients
+   notice changes at the sender. Deleting the mount point leaves the share
+   (`SHARE_DECLINED`), moving it renames the mount. A file moved across the
+   mount's edge is a download and an upload; a folder is refused with 501
+   for now, as are LOCK and PROPPATCH inside a mount. Incoming federation
+   is on from this step. Outbound calls go through
    `src/inplace/outbound.rs` (public addresses only unless
    `ENOIKO_NEXTCLOUD_ALLOW_LOCAL_REMOTE_SERVERS`, no redirects).
 3. **Outgoing**: shareType 6 creates a link-like grant with its own

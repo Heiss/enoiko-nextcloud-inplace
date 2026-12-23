@@ -266,8 +266,9 @@ pub async fn handle_nc_webdav(
     session: crate::interfaces::nextcloud::session::SharedNcSession,
     subpath: String,
 ) -> Result<Response<Body>, AppError> {
-    // inplace seam: the two halves of a live photo (src/inplace/dav/live_photos.rs).
-    crate::inplace::dav::live_photos::handle(state, req, session, subpath).await
+    // inplace seam: accepted federated shares (src/inplace/federation/mount.rs),
+    // then the two halves of a live photo (src/inplace/dav/live_photos.rs).
+    crate::inplace::federation::mount::handle(state, req, session, subpath).await
 }
 
 pub(crate) async fn handle_nc_webdav_tree(

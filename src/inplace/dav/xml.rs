@@ -95,6 +95,13 @@ impl Response {
         self.missing.push(name.clone());
     }
 
+    /// This response alone, for appending to a multistatus built elsewhere.
+    pub fn to_xml(&self) -> String {
+        let mut out = String::new();
+        self.render(&mut out);
+        out
+    }
+
     fn render(&self, out: &mut String) {
         out.push_str("<d:response><d:href>");
         out.push_str(&escape(&self.href));

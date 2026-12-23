@@ -914,6 +914,12 @@ const STEPS: &[(i32, &str)] = &[
             resource_type TEXT NOT NULL,
             mountpoint    TEXT,
             accepted      BOOLEAN NOT NULL DEFAULT false,
+            file_id       BIGINT,
+            mimetype      TEXT,
+            permissions   INTEGER,
+            mtime         BIGINT,
+            item_type     TEXT,
+            item_size     BIGINT,
             created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
             UNIQUE (remote, remote_id, user_id)
          );

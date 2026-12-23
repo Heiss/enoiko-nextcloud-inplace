@@ -20,6 +20,7 @@
 
 pub mod incoming;
 pub mod keys;
+pub mod mount;
 pub mod remote_shares;
 pub mod signature;
 
@@ -37,7 +38,7 @@ use serde_json::{Value, json};
 use crate::common::di::AppState;
 
 /// Whether each direction is built yet. Flipped by the step that builds it.
-const INCOMING_BUILT: bool = false;
+const INCOMING_BUILT: bool = true;
 const OUTGOING_BUILT: bool = false;
 
 fn unfinished_allowed() -> bool {
