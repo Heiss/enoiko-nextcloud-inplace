@@ -452,6 +452,7 @@ impl View<'_> {
                     Some(d) if !d.is_empty() => r.found(n, Value::Text(d.clone())),
                     _ => r.missing(n),
                 },
+                (OC, "read-only") if uri == RECENT => r.found(n, Value::Text("1".into())),
                 (CS, "getctag") | (DAV, "sync-token") => {
                     if token.is_none() {
                         token = Some(sync_token(state, id, caller).await);
