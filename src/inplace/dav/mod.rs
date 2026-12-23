@@ -21,6 +21,7 @@ mod calendars;
 mod collection;
 pub mod comments;
 pub mod contacts_import;
+pub mod contacts_interaction;
 pub(crate) mod delegate;
 pub mod live_photos;
 mod photo_props;

@@ -51,6 +51,7 @@
 * [Accounts are told about sign-ins from unusual networks](nc-suspicious-login.md) - Nextcloud's suspicious_login: a rule over sixty days of sign-in history in place of its model; notification, mail and throttling as measured.
 * [Files can be sent to Paperless-ngx](nc-paperless.md) - Nextcloud's integration_paperless: its two OCS calls as measured, a settings card and a file menu entry; local addresses only when the operator allows them.
 * ["Import contacts" from a vCard file](nc-contacts-import.md) - the Contacts app's import call as measured, advertised through client_integration for the desktop client's file menu.
+* [Sharing fills "Recently contacted"](nc-contacts-interaction.md) - share recipients become cards in the sharer's Recently contacted book.
 * [The server reports Nextcloud 35.0.4 and its default colour](nc-version.md) - what the apps enable features by, and the colour they tint themselves with.
 * [Avatars answer at Nextcloud's other addresses](nc-avatar-addresses.md) - /avatar/<user>/<size> and the dark variants.
 * [App passwords may create shares and public links, as on Nextcloud](nc-app-password-sharing.md) - Nextcloud pairings carry sharing:rw; hand-made app passwords keep sharing:ro.

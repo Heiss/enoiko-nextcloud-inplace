@@ -224,6 +224,26 @@ pub fn start_background(state: Arc<crate::common::di::AppState>) {
     });
     let (s, p) = (state.clone(), pool.clone());
     tokio::spawn(async move {
+        let mut last_expiry = std::time::Instant::now() - ACTIVITY_EXPIRY;
+        loop {
+            match dav::contacts_interaction::drain(&s, &p).await {
+                Ok(n) if n > 0 => continue,
+                Ok(_) => {}
+                Err(e) => tracing::warn!(target: "oxicloud::inplace", error = %e,
+                    "recently contacted not updated"),
+            }
+            if last_expiry.elapsed() >= ACTIVITY_EXPIRY {
+                last_expiry = std::time::Instant::now();
+                if let Err(e) = dav::contacts_interaction::expire(&p).await {
+                    tracing::warn!(target: "oxicloud::inplace", error = %e,
+                        "recently contacted not expired");
+                }
+            }
+            tokio::time::sleep(ACTIVITY_TICK).await;
+        }
+    });
+    let (s, p) = (state.clone(), pool.clone());
+    tokio::spawn(async move {
         loop {
             match push::drain(&s, &p).await {
                 // Something was queued: look again at once until empty.
