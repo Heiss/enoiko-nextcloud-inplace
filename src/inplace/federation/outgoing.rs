@@ -204,22 +204,27 @@ pub(crate) async fn endpoint_at(remote: &str) -> Result<String, String> {
 /// The importer's: the link `id` was a share with `share_with` on another
 /// server, which knows it as `provider_id` and goes on using its token.
 /// Where that server takes notifications is asked when there is one.
+/// `asked_by`: whose server asked for it, and its number there, when it is a
+/// share somebody elsewhere passed on (`reshare.rs`).
 pub(in crate::inplace) async fn adopt(
     pool: &PgPool,
     id: Uuid,
     share_with: &str,
     provider_id: &str,
     accepted: bool,
+    asked_by: Option<(&str, &str)>,
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
         "INSERT INTO inplace.nc_federated_shares
-             (share_id, share_with, endpoint, accepted, provider_id)
-         VALUES ($1, $2, '', $3, $4) ON CONFLICT DO NOTHING",
+             (share_id, share_with, endpoint, accepted, provider_id, shared_by, remote_id)
+         VALUES ($1, $2, '', $3, $4, $5, $6) ON CONFLICT DO NOTHING",
     )
     .bind(id)
     .bind(share_with)
     .bind(accepted)
     .bind(provider_id)
+    .bind(asked_by.map(|a| a.0))
+    .bind(asked_by.map(|a| a.1))
     .execute(pool)
     .await?;
     Ok(())

@@ -84,6 +84,9 @@ class Peer:
                 body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
                 if self.path == "/ocm/notifications" and "Signature" in self.headers:
                     peer.told.append(body)
+                    if body["notificationType"] == "REQUEST_RESHARE":
+                        self.answer(201, b'{"token": "anewtoken", "providerId": "99"}')
+                        return
                 self.answer(201, b"[]")
 
         at = urlsplit(url)
@@ -111,10 +114,10 @@ class Peer:
         return ('<?xml version="1.0"?><d:multistatus xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns">'
                 f"{out}</d:multistatus>").encode()
 
-    def tell(self, base: str, kind: str, share: str, secret: str) -> int:
+    def tell(self, base: str, kind: str, share: str, secret: str, **more: str) -> int:
         """Send `base` a signed notification about a share; its answer's status."""
         body = json.dumps({"notificationType": kind, "resourceType": "file", "providerId": share,
-                           "notification": {"sharedSecret": secret, "message": kind}}).encode()
+                           "notification": {"sharedSecret": secret, "message": kind, **more}}).encode()
         digest = "SHA-512=" + base64.b64encode(hashlib.sha512(body).digest()).decode()
         date = email.utils.formatdate(usegmt=True)
         text = (f"(request-target): post /ocm/notifications\ncontent-length: {len(body)}\ndate: {date}\n"

@@ -351,19 +351,16 @@ pub(super) async fn undo(
         }
         return (StatusCode::CREATED, Json(json!([]))).into_response();
     }
-    let Some(id) = crate::inplace::share_numbers::resolve(pool, provider_id).await else {
-        return unknown(provider_id);
-    };
-    let theirs: Result<Option<(String, String)>, _> = sqlx::query_as(
-        "SELECT r.token, m.remote FROM inplace.nc_federated_reshares r
+    let theirs: Result<Option<(Uuid, String, String)>, _> = sqlx::query_as(
+        "SELECT r.id, r.token, m.remote FROM inplace.nc_federated_reshares r
            JOIN inplace.nc_remote_shares m ON m.id = r.remote_share_id
-          WHERE r.id = $1",
+          WHERE COALESCE(r.sender_id, r.id::text) = $1",
     )
-    .bind(id)
+    .bind(provider_id)
     .fetch_optional(pool)
     .await;
     match theirs {
-        Ok(Some((token, remote))) => {
+        Ok(Some((id, token, remote))) => {
             if token != secret {
                 rejected("bad_token", peer, provider_id);
                 return not_found();
@@ -592,7 +589,12 @@ pub(crate) async fn request(
     });
     let base = super::base(state);
     let answer = async {
-        let r = post_signed(pool, &base, &format!("{}/notifications", m.endpoint), &body).await?;
+        let owner = Server {
+            remote: &m.remote,
+            endpoint: &m.endpoint,
+        };
+        let url = format!("{}/notifications", owner.endpoint().await?);
+        let r = post_signed(pool, &base, &url, &body).await?;
         if r.status().as_u16() != 201 {
             return Err(format!("answered {}", r.status()));
         }
@@ -620,8 +622,9 @@ pub(crate) async fn request(
     let created_at = chrono::Utc::now();
     sqlx::query(
         "INSERT INTO inplace.nc_federated_reshares
-             (id, user_id, remote_share_id, share_with, token, provider_id, permissions, created_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+             (id, user_id, remote_share_id, share_with, token, provider_id, permissions,
+              created_at, sender_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
     )
     .bind(id)
     .bind(user)
@@ -631,6 +634,7 @@ pub(crate) async fn request(
     .bind(&provider_id)
     .bind(i32::try_from(bits).unwrap_or(1))
     .bind(created_at)
+    .bind(number.to_string())
     .execute(pool)
     .await
     .map_err(|e| {
@@ -646,6 +650,57 @@ pub(crate) async fn request(
         created_at,
         received: m.clone(),
     })
+}
+
+/// A share from elsewhere that a user passed on in Nextcloud.
+pub(in crate::inplace) struct PassedOn<'a> {
+    /// The secret of the share it was made of.
+    pub received: &'a str,
+    pub share_with: &'a str,
+    pub token: &'a str,
+    /// The numbers it has at the owner's server and had at Nextcloud, by
+    /// which that server names it.
+    pub provider_id: &'a str,
+    pub sender_id: &'a str,
+    pub permissions: i64,
+    pub created_at: chrono::DateTime<chrono::Utc>,
+}
+
+/// The importer's: keep `p`, which the owner's server already has. False
+/// when the user no longer has the share it was made of.
+pub(in crate::inplace) async fn adopt(
+    pool: &PgPool,
+    user: Uuid,
+    p: &PassedOn<'_>,
+) -> Result<bool, sqlx::Error> {
+    let received: Option<i64> = sqlx::query_scalar(
+        "SELECT id FROM inplace.nc_remote_shares WHERE user_id = $1 AND secret = $2 AND accepted",
+    )
+    .bind(user)
+    .bind(p.received)
+    .fetch_optional(pool)
+    .await?;
+    let Some(received) = received else {
+        return Ok(false);
+    };
+    sqlx::query(
+        "INSERT INTO inplace.nc_federated_reshares
+             (id, user_id, remote_share_id, share_with, token, provider_id, permissions,
+              created_at, sender_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) ON CONFLICT DO NOTHING",
+    )
+    .bind(Uuid::new_v4())
+    .bind(user)
+    .bind(received)
+    .bind(p.share_with)
+    .bind(p.token)
+    .bind(p.provider_id)
+    .bind(i32::try_from(p.permissions).unwrap_or(1))
+    .bind(p.created_at)
+    .bind(p.sender_id)
+    .execute(pool)
+    .await?;
+    Ok(true)
 }
 
 /// Take a reshare back: tell the recipient's server and the owner's, as
