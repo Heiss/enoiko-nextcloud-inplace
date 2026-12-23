@@ -1846,6 +1846,23 @@ const STEPS: &[(i32, &str)] = &[
              revision BIGINT NOT NULL
          );",
     ),
+    // What a person's photo pages show (src/inplace/photos/library.rs).
+    (
+        212,
+        "CREATE TABLE inplace.photo_archive (
+             user_id     UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+             file_id     UUID NOT NULL REFERENCES storage.files(id) ON DELETE CASCADE,
+             archived_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+             PRIMARY KEY (user_id, file_id)
+         );
+         CREATE INDEX ON inplace.photo_archive (file_id);
+         CREATE TABLE inplace.photo_folders (
+             user_id   UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+             folder_id UUID NOT NULL REFERENCES storage.folders(id) ON DELETE CASCADE,
+             PRIMARY KEY (user_id, folder_id)
+         );
+         CREATE INDEX ON inplace.photo_folders (folder_id);",
+    ),
 ];
 
 /// Arbitrary, fixed: the advisory-lock key of the layer's migrator.
@@ -1857,6 +1874,12 @@ static READY: OnceCell<()> = OnceCell::const_new();
 /// failure is not remembered, so the next call retries.
 pub async fn ensure(pool: &PgPool) -> Result<(), sqlx::Error> {
     READY.get_or_try_init(|| apply(pool)).await.map(|_| ())
+}
+
+/// Whether this process has seen the layer's tables. Upstream's own tests
+/// run without them.
+pub fn is_ready() -> bool {
+    READY.initialized()
 }
 
 pub(in crate::inplace) async fn apply(pool: &PgPool) -> Result<(), sqlx::Error> {

@@ -458,6 +458,17 @@ export type AppearanceDto = {
     warning?: string | null;
 };
 
+export type ArchivePhotosDto = {
+    /**
+     * `false` brings them back.
+     */
+    archived: boolean;
+    /**
+     * At most 1000.
+     */
+    file_ids: Array<string>;
+};
+
 export type AudioMetadataDto = {
     album?: string | null;
     album_artist?: string | null;
@@ -5030,6 +5041,12 @@ export type PhotoAlbumDto = {
     photo_count: number;
 };
 
+export type PhotoFolderDto = {
+    id: string;
+    name: string;
+    path: string;
+};
+
 /**
  * Media-kind filter for `GET /api/photos/resources` (§6).
  *
@@ -5157,6 +5174,14 @@ export type PhotoResourceItemDto = {
      * format the metadata extractor doesn't understand).
      */
     width?: number | null;
+};
+
+export type PhotosOfYearDto = {
+    /**
+     * Newest first.
+     */
+    file_ids: Array<string>;
+    years_ago: number;
 };
 
 export type PlaylistDto = {
@@ -6615,6 +6640,13 @@ export type SetPaperlessConfigDto = {
      */
     token?: string;
     url: string;
+};
+
+export type SetPhotoFoldersDto = {
+    /**
+     * At most 50. None shows the photos of all folders.
+     */
+    folder_ids: Array<string>;
 };
 
 /**
@@ -16927,6 +16959,127 @@ export type GetAlbumPhotoResponses = {
 
 export type GetAlbumPhotoResponse = GetAlbumPhotoResponses[keyof GetAlbumPhotoResponses];
 
+export type ListArchivedPhotosData = {
+    body?: never;
+    path?: never;
+    query?: {
+        /**
+         * How many to skip.
+         */
+        offset?: number;
+    };
+    url: '/api/photos/archive';
+};
+
+export type ListArchivedPhotosErrors = {
+    /**
+     * Not signed in
+     */
+    401: ApiErrorBody;
+};
+
+export type ListArchivedPhotosError = ListArchivedPhotosErrors[keyof ListArchivedPhotosErrors];
+
+export type ListArchivedPhotosResponses = {
+    /**
+     * File ids, last archived first
+     */
+    200: Array<string>;
+};
+
+export type ListArchivedPhotosResponse = ListArchivedPhotosResponses[keyof ListArchivedPhotosResponses];
+
+export type ArchivePhotosData = {
+    body: ArchivePhotosDto;
+    path?: never;
+    query?: never;
+    url: '/api/photos/archive';
+};
+
+export type ArchivePhotosErrors = {
+    /**
+     * More than 1000 photos
+     */
+    400: ApiErrorBody;
+    /**
+     * Not signed in
+     */
+    401: ApiErrorBody;
+    /**
+     * A file the caller may not see; nothing changed
+     */
+    404: ApiErrorBody;
+};
+
+export type ArchivePhotosError = ArchivePhotosErrors[keyof ArchivePhotosErrors];
+
+export type ArchivePhotosResponses = {
+    /**
+     * Done
+     */
+    204: void;
+};
+
+export type ArchivePhotosResponse = ArchivePhotosResponses[keyof ArchivePhotosResponses];
+
+export type ListPhotoFoldersData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/photos/folders';
+};
+
+export type ListPhotoFoldersErrors = {
+    /**
+     * Not signed in
+     */
+    401: ApiErrorBody;
+};
+
+export type ListPhotoFoldersError = ListPhotoFoldersErrors[keyof ListPhotoFoldersErrors];
+
+export type ListPhotoFoldersResponses = {
+    /**
+     * The folders, by path
+     */
+    200: Array<PhotoFolderDto>;
+};
+
+export type ListPhotoFoldersResponse = ListPhotoFoldersResponses[keyof ListPhotoFoldersResponses];
+
+export type SetPhotoFoldersData = {
+    body: SetPhotoFoldersDto;
+    path?: never;
+    query?: never;
+    url: '/api/photos/folders';
+};
+
+export type SetPhotoFoldersErrors = {
+    /**
+     * More than 50 folders
+     */
+    400: ApiErrorBody;
+    /**
+     * Not signed in
+     */
+    401: ApiErrorBody;
+    /**
+     * A folder the caller may not see; nothing changed
+     */
+    404: ApiErrorBody;
+};
+
+export type SetPhotoFoldersError = SetPhotoFoldersErrors[keyof SetPhotoFoldersErrors];
+
+export type SetPhotoFoldersResponses = {
+    /**
+     * The folders now, by path
+     */
+    200: Array<PhotoFolderDto>;
+};
+
+export type SetPhotoFoldersResponse = SetPhotoFoldersResponses[keyof SetPhotoFoldersResponses];
+
 export type ListPhotosGeoData = {
     body?: never;
     path?: never;
@@ -16964,6 +17117,40 @@ export type ListPhotosGeoResponses = {
 };
 
 export type ListPhotosGeoResponse = ListPhotosGeoResponses[keyof ListPhotosGeoResponses];
+
+export type PhotosOnThisDayData = {
+    body?: never;
+    path?: never;
+    query: {
+        /**
+         * Today where the reader is, `2026-12-23`.
+         */
+        date: string;
+    };
+    url: '/api/photos/on-this-day';
+};
+
+export type PhotosOnThisDayErrors = {
+    /**
+     * Not a date
+     */
+    400: ApiErrorBody;
+    /**
+     * Not signed in
+     */
+    401: ApiErrorBody;
+};
+
+export type PhotosOnThisDayError = PhotosOnThisDayErrors[keyof PhotosOnThisDayErrors];
+
+export type PhotosOnThisDayResponses = {
+    /**
+     * Years with photos, the latest first
+     */
+    200: Array<PhotosOfYearDto>;
+};
+
+export type PhotosOnThisDayResponse = PhotosOnThisDayResponses[keyof PhotosOnThisDayResponses];
 
 export type ListPhotosResourcesData = {
     body?: never;
