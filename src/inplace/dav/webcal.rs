@@ -18,6 +18,7 @@ use chrono::Utc;
 use sqlx::PgPool;
 use uuid::Uuid;
 
+use super::calendar_settings::Settings;
 use super::collection::{self, HOME_ALL};
 use super::uris::{self, Kind};
 use super::xml::{self, CALDAV, CS, DAV, ICAL, PropUpdate, Value};
@@ -283,6 +284,7 @@ pub fn response(
     principal: &str,
     c: &CalendarDto,
     s: &Subscription,
+    own: &Settings,
     token: Option<&str>,
     names: &[QualifiedName],
 ) -> xml::Response {
@@ -329,6 +331,7 @@ pub fn response(
                         .to_string(),
                 ),
             ),
+            _ if own.answer(&mut r, n) => {}
             _ => r.missing(n),
         }
     }

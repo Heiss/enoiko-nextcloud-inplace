@@ -57,6 +57,7 @@ set -a
 # shellcheck source=../../../tests/common/server.env
 source "$COMMON/server.env"
 OXICLOUD_SERVER_PORT=$PORT
+ENOIKO_NEXTCLOUD_FLOW_SCRIPTS=true
 OXICLOUD_STORAGE_PATH="$WORK/storage"
 OXICLOUD_NEXTCLOUD_INSTANCE_ID="$(sed -n "s/.*'instanceid' => '\(.*\)'.*/\1/p" "$WORK/source/config/config.php")"
 ENOIKO_NEXTCLOUD_DB_URL="$(cat "$WORK/source/db-url")"

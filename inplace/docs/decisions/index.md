@@ -10,6 +10,7 @@
 * [The Nextcloud importer is a subcommand of the enoiko binary](importer-is-an-enoiko-subcommand.md) - The import runs as `enoiko nextcloud …` CLI calls, not as a separate script.
 * [Accounts are imported one at a time, whole or not at all](importer-runs-per-account.md) - How `enoiko nextcloud import` works: per account, switched on only when complete, restartable, file ids and instance id kept.
 * [Shares come last, once, and never with more rights than before](importer-shares-last.md) - How `enoiko nextcloud shares` brings groups, shares, public links and shared calendars after the accounts, and what it leaves out.
+* [What the importer leaves behind, and why](importer-leaves-behind.md) - every table and user setting that does not come over, with the reason.
 * [Single sign-on finds the account Nextcloud gave the person](nc-oidc-sign-in.md) - Imported accounts are found by user_oidc's own rule, the provider's settings and callback come over, nobody gets a second account.
 * [While accounts move one by one, Enoiko stands in front and passes the rest to Nextcloud](nc-routing-during-the-move.md) - Proposal, not built: moved and unmoved accounts under one host name.
 * [Unchanged files keep the ETag they had in Nextcloud](nc-etags-kept.md) - Why the importer records file ETags, so desktop clients do not download everything again.
@@ -44,6 +45,8 @@
 * [Nextcloud's links to files lead to Enoiko's pages](nc-file-links.md) - /f/<file id> as a page, /apps/files/… redirected to it.
 * [A subscribed web calendar is an Enoiko calendar the server keeps up to date](nc-calendar-subscriptions.md) - Creating calendars and webcal subscriptions over DAV; feeds are fetched from public addresses only.
 * [Shared calendars and address books keep their Nextcloud address](nc-shared-collections.md) - `<uri>_shared_by_<owner>` in the recipient's home, with their own name and colour; removing one hides it for them only.
+* [Order, visibility, transparency and time zone of a calendar are kept](nc-calendar-settings.md) - stored per account, also on calendars shared with it.
+* [Clients are answered in the account's language](nc-language.md) - activities, notifications, the dashboard and the names of its own collections are worded as Nextcloud words them.
 * [Incoming shares are mounted into the recipient's Nextcloud tree](nc-share-mounts.md) - per-recipient target paths (inplace.nc_share_targets); requests below a mount run against the owner's folder; DELETE of the mount root never reaches the owner's data.
 * [Accounts that had TOTP in Nextcloud keep a second factor](nc-totp.md) - native TOTP for password accounts: login second step, enrolment, backup codes; the importer keeps the secrets; app passwords and OIDC unaffected.
 * [Nextcloud OAuth2 clients keep working against the fork](nc-oauth2.md) - authorize and token endpoints of the oauth2 app, measured on the reference; every grant is backed by an Enoiko app password.

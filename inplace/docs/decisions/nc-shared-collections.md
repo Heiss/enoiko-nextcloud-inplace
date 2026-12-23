@@ -46,7 +46,8 @@ back. Who may read or write is still decided by the services.
 
 * Enoiko's own web pages show the owner's name and colour, and still list a
   calendar its recipient removed in a client.
-* Other properties a client sets on a shared calendar are acknowledged and
-  not kept (`calendar-order`, `calendar-enabled`).
+* The recipient's order, visibility and the like are kept, too
+  ([calendar settings](nc-calendar-settings.md)); other properties a client
+  sets are acknowledged and not kept.
 * A Depth-1 `PROPFIND` on one shared calendar is upstream's answer and names
   it as its owner does.

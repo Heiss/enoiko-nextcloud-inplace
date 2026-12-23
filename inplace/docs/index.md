@@ -17,6 +17,7 @@ x-inplace-upstream: https://github.com/Enoiko/enoiko
 * [The Nextcloud importer is a subcommand of the enoiko binary](decisions/importer-is-an-enoiko-subcommand.md) - The import runs as `enoiko nextcloud …` CLI calls, not as a separate script.
 * [Accounts are imported one at a time, whole or not at all](decisions/importer-runs-per-account.md) - How `enoiko nextcloud import` works: per account, switched on only when complete, restartable, file ids and instance id kept.
 * [Shares come last, once, and never with more rights than before](decisions/importer-shares-last.md) - How `enoiko nextcloud shares` brings groups, shares, public links and shared calendars after the accounts, and what it leaves out.
+* [What the importer leaves behind, and why](decisions/importer-leaves-behind.md) - every table and user setting that does not come over, with the reason.
 * [Single sign-on finds the account Nextcloud gave the person](decisions/nc-oidc-sign-in.md) - Imported accounts are found by user_oidc's own rule, the provider's settings and callback come over, nobody gets a second account.
 * [While accounts move one by one, Enoiko stands in front and passes the rest to Nextcloud](decisions/nc-routing-during-the-move.md) - Proposal, not built: moved and unmoved accounts under one host name.
 * [Unchanged files keep the ETag they had in Nextcloud](decisions/nc-etags-kept.md) - Why the importer records file ETags, so desktop clients do not download everything again.
@@ -27,6 +28,8 @@ x-inplace-upstream: https://github.com/Enoiko/enoiko
 * [Nextcloud's links to files lead to Enoiko's pages](decisions/nc-file-links.md) - /f/<file id> as a page, /apps/files/… redirected to it.
 * [A subscribed web calendar is an Enoiko calendar the server keeps up to date](decisions/nc-calendar-subscriptions.md) - Creating calendars and webcal subscriptions over DAV; feeds are fetched from public addresses only.
 * [Shared calendars and address books keep their Nextcloud address](decisions/nc-shared-collections.md) - `<uri>_shared_by_<owner>` in the recipient's home, with their own name and colour; removing one hides it for them only.
+* [Order, visibility, transparency and time zone of a calendar are kept](decisions/nc-calendar-settings.md) - stored per account, also on calendars shared with it.
+* [Clients are answered in the account's language](decisions/nc-language.md) - activities, notifications, the dashboard and the names of its own collections are worded as Nextcloud words them.
 * [Photo ML runs as pure-Rust inference in the binary](decisions/photo-ml-in-rust.md) - Face recognition and semantic search run inside the static binary by default; an external ML worker is optional by config.
 * [HEIC and AVIF are decoded by heifer, once it is measured](decisions/heic-and-avif.md) - Which decoder could give iPhone photos previews, faces and tags, what is checked about it and what is not.
 * [Photo albums are lists of files in the layer's own tables](decisions/nc-photo-albums.md) - Albums under /remote.php/dav/photos, authorized on every read; what differs from Nextcloud and what is missing.

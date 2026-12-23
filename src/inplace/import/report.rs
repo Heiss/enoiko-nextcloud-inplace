@@ -21,6 +21,8 @@ pub struct Report {
     /// Tags on files and folders.
     pub tagged: u64,
     pub reminders: u64,
+    /// Files the account locked by hand.
+    pub locks: u64,
     /// The account's own rules that tag files.
     pub tag_rules: u64,
     /// Photo albums.
@@ -29,7 +31,11 @@ pub struct Report {
     pub comments: u64,
     /// Entries of the activity stream.
     pub activities: u64,
+    /// The picture the person chose came over.
+    pub picture: bool,
     pub app_passwords: u64,
+    /// Phones that go on getting push notifications.
+    pub phones: u64,
     /// OAuth2 clients the account gave access.
     pub oauth_grants: u64,
     /// TOTP came over; the account is asked for its codes as before.
@@ -64,7 +70,7 @@ impl Report {
 
     pub fn print(&self) {
         println!(
-            "  {} files in {} folders ({} MiB, {} already stored), {} old versions, {} in the trash, {} favourites, {} tags, {} rules for tags, {} reminders, {} albums, {} comments, {} activities",
+            "  {} files in {} folders ({} MiB, {} already stored), {} old versions, {} in the trash, {} favourites, {} tags, {} rules for tags, {} reminders, {} locks, {} albums, {} comments, {} activities",
             self.files,
             self.folders,
             self.bytes.div_ceil(1024 * 1024),
@@ -75,24 +81,27 @@ impl Report {
             self.tagged,
             self.tag_rules,
             self.reminders,
+            self.locks,
             self.albums,
             self.comments,
             self.activities
         );
         println!(
-            "  {} calendars with {} objects, {} calendar subscriptions, {} address books with {} contacts, {} app passwords, {} OAuth2 clients{}",
+            "  {} calendars with {} objects, {} calendar subscriptions, {} address books with {} contacts, {} app passwords, {} phones with push notifications, {} OAuth2 clients{}{}",
             self.calendars,
             self.calendar_objects,
             self.subscriptions,
             self.address_books,
             self.contacts,
             self.app_passwords,
+            self.phones,
             self.oauth_grants,
             if self.second_factor {
                 ", two-factor sign-in (TOTP)"
             } else {
                 ""
-            }
+            },
+            if self.picture { ", a picture" } else { "" }
         );
         list("note", &self.notes);
         list("PROBLEM", &self.problems);

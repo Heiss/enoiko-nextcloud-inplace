@@ -10,7 +10,7 @@ use uuid::Uuid;
 use super::report::Report;
 use super::source::{Arg, Source};
 use super::target::Target;
-use super::{activity, comments, files, flow, oauth, pim, two_factor};
+use super::{activity, comments, files, flow, oauth, phones, pim, profile, settings, two_factor};
 use crate::application::ports::auth_ports::AppPasswordStoragePort;
 use crate::application::ports::scope_ports::{Scope, ScopeSet};
 use crate::domain::entities::app_password::{AppPassword, AppPasswordOrigin};
@@ -209,7 +209,10 @@ pub async fn import(
         .create_personal_drive_atomic(id, None)
         .await
         .map_err(|e| format!("creating the drive: {e}"))?;
-    app_passwords(src, dst, &acc, id, &mut rep).await?;
+    let passwords = app_passwords(src, dst, &acc, id, &mut rep).await?;
+    phones::import(src, dst, &acc.uid, id, &passwords, &mut rep).await?;
+    settings::import(src, dst, &acc.uid, id, &mut rep).await?;
+    profile::import(src, dst, &acc.uid, id, &mut rep).await?;
     two_factor::import(src, dst, &acc.uid, id, &mut rep).await?;
     files::import(src, dst, &acc.uid, id, &drive.drive, &mut rep).await?;
     pim::import(src, dst, &acc.uid, id, &mut rep).await?;
@@ -427,14 +430,15 @@ async fn create_user(dst: &Target, acc: &NcAccount, rep: &mut Report) -> Result<
     Ok(user)
 }
 
-/// Clients stay signed in: see `crate::inplace::nc_tokens`.
+/// Clients stay signed in: see `crate::inplace::nc_tokens`. Answers which app
+/// password each of Nextcloud's tokens became.
 async fn app_passwords(
     src: &Source,
     dst: &Target,
     acc: &NcAccount,
     user_id: Uuid,
     rep: &mut Report,
-) -> Result<(), String> {
+) -> Result<HashMap<i64, Uuid>, String> {
     let rows = src
         .rows(
             "SELECT int(id) AS id, login_name, name, token, int(type) AS type, int(expires) AS expires, \
@@ -444,6 +448,7 @@ async fn app_passwords(
         )
         .await?;
     let grants = oauth::grants(src, &acc.uid).await?;
+    let mut became = HashMap::new();
     let now = Utc::now();
     for r in rows {
         let grant = grants.get(&r.int("id"));
@@ -496,6 +501,7 @@ async fn app_passwords(
             ))
             .await
             .map_err(|e| format!("app password: {e}"))?;
+        became.insert(r.int("id"), stored.id);
         if let Some(grant) = grant {
             grant
                 .store(dst, user_id, stored.id, expires.unwrap_or(now))
@@ -518,7 +524,7 @@ async fn app_passwords(
             .map_err(|e| format!("Enoiko database: {e}"))?;
         }
     }
-    Ok(())
+    Ok(became)
 }
 
 /// Nextcloud's one per-token restriction: `{"filesystem":false}` ("no

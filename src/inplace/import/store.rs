@@ -250,6 +250,15 @@ impl S3Stores {
     }
 
     /// `name`: the account's `homeobjectstore/objectstore` preference.
+    /// Where the instance keeps what belongs to no account.
+    pub async fn root(&self) -> Result<Store, String> {
+        let named = self.stores.contains_key("root") || self.aliases.contains_key("root");
+        let conf = self.get(named.then_some("root"))?;
+        // Of numbered buckets it is the first.
+        conf.store(conf.per_account.then(|| format!("{}0", conf.bucket)))
+            .await
+    }
+
     pub fn get(&self, name: Option<&str>) -> Result<&S3Config, String> {
         let mut name = name.unwrap_or("default");
         // Aliases may point to aliases; a circle ends the search.

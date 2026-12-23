@@ -162,6 +162,32 @@ def test_the_card_at_a_name(target, bob):
     assert data["actions"][1]["title"].endswith("• 5h30m ahead")
 
 
+def test_cards_and_links_speak_the_readers_language(target, bob):
+    """Regression it would catch: they stayed English on a German phone.
+    Not all languages, because Nextcloud limits how often one may ask."""
+    alice = Person(target, "Alice")
+    assert bob.say("timezone", "Asia/Kolkata") == 200
+    assert bob.say("website", "https://bob.example") == 200
+    assert bob.say("twitter", "@bob_t") == 200
+
+    def ask(path, language):
+        r = requests.get(f"{target['base_url']}/ocs/v2.php/{path}/{bob.uid}?format=json", auth=alice.s.auth,
+                         headers={"OCS-APIRequest": "true", "Accept-Language": language})
+        assert r.status_code == 200, r.text
+        return [a["title"] for a in r.json()["ocs"]["data"]["actions"]]
+
+    for language, page, clock in (
+        ("de", "Profil ansehen", r"\d\d:\d\d • 5 h30m voraus"),
+        ("ar", "عرض الملف الشخصي", r"\d{1,2}:\d\d [صم] • .*5.*30.*"),
+        ("ko", None, r"[AP]M \d{1,2}:\d\d • .*5.*30.*"),
+        ("fi", None, r"\d{1,2}\.\d\d • .*5.*30.*"),
+    ):
+        card = ask("hovercard/v1", language)
+        assert page in (None, card[0]), language
+        assert re.fullmatch(clock, card[1]), (language, card)
+    assert ask("profile", "de")[1:] == ["https://bob.example besuchen", "@bob_t auf X anzeigen"]
+
+
 def test_no_profile_and_nobody(target, bob):
     alice = Person(target, "Alice")
     assert alice.ocs("profile/nobody-here") == (404, 404, None)

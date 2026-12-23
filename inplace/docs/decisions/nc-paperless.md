@@ -47,5 +47,5 @@ targets, against a fake Paperless):
 
 # Consequences
 
-* The importer should copy the `integration_paperless` `url` and `token`
+* The importer copies the `integration_paperless` `url` and `token`
   preferences into `inplace.nc_paperless` (`paperless::store`).

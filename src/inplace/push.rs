@@ -179,6 +179,12 @@ async fn account_key(pool: &PgPool, user: Uuid) -> Result<(RsaPrivateKey, String
     })
     .await
     .map_err(|e| e.to_string())??;
+    store_key(pool, user, &key).await?;
+    Box::pin(account_key(pool, user)).await
+}
+
+/// Give the account this signing key, unless it has one.
+async fn store_key(pool: &PgPool, user: Uuid, key: &RsaPrivateKey) -> Result<(), String> {
     let public = key
         .to_public_key()
         .to_public_key_pem(LineEnding::LF)
@@ -198,7 +204,72 @@ async fn account_key(pool: &PgPool, user: Uuid) -> Result<(RsaPrivateKey, String
     .execute(pool)
     .await
     .map_err(|e| e.to_string())?;
-    Box::pin(account_key(pool, user)).await
+    Ok(())
+}
+
+/// A phone as Nextcloud knew it, for the importer.
+pub(in crate::inplace) struct Registration {
+    pub app_password: Uuid,
+    pub device_identifier: String,
+    pub device_public_key: String,
+    pub push_token_hash: String,
+    pub proxy_server: String,
+    pub app_type: String,
+}
+
+/// Go on pushing to a phone that registered with Nextcloud. Its proxy knows
+/// it by an identifier signed with the account's key there, so both come
+/// along as they are. `false`: a registration [`register`] would refuse.
+pub(in crate::inplace) async fn adopt(
+    pool: &PgPool,
+    user: Uuid,
+    r: &Registration,
+) -> Result<bool, String> {
+    if !valid_token_hash(&r.push_token_hash)
+        || !valid_proxy(&r.proxy_server)
+        || RsaPublicKey::from_public_key_pem(r.device_public_key.trim()).is_err()
+    {
+        return Ok(false);
+    }
+    save_device(pool, user, r)
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(true)
+}
+
+/// The key Nextcloud signed the account's pushes with.
+pub(in crate::inplace) async fn adopt_key(
+    pool: &PgPool,
+    user: Uuid,
+    pem: &str,
+) -> Result<(), String> {
+    let key = RsaPrivateKey::from_pkcs8_pem(pem).map_err(|e| e.to_string())?;
+    store_key(pool, user, &key).await
+}
+
+async fn save_device(pool: &PgPool, user: Uuid, r: &Registration) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO inplace.nc_push_devices
+                (app_password_id, user_id, device_identifier, device_public_key,
+                 push_token_hash, proxy_server, app_type)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)
+         ON CONFLICT (app_password_id) DO UPDATE SET
+            device_identifier = EXCLUDED.device_identifier,
+            device_public_key = EXCLUDED.device_public_key,
+            push_token_hash = EXCLUDED.push_token_hash,
+            proxy_server = EXCLUDED.proxy_server,
+            app_type = EXCLUDED.app_type",
+    )
+    .bind(r.app_password)
+    .bind(user)
+    .bind(&r.device_identifier)
+    .bind(r.device_public_key.trim())
+    .bind(&r.push_token_hash)
+    .bind(r.proxy_server.trim_end_matches('/'))
+    .bind(&r.app_type)
+    .execute(pool)
+    .await?;
+    Ok(())
 }
 
 fn sign(key: &RsaPrivateKey, data: &[u8]) -> Result<Vec<u8>, String> {
@@ -302,8 +373,6 @@ pub async fn register(
     if !valid_proxy(proxy) {
         return refused(&uri, "INVALID_PROXY_SERVER");
     }
-    let proxy = proxy.trim_end_matches('/');
-    let app_type = app_type(&headers).to_owned();
     let Some(token) = app_password_id(&state, &headers, user.id).await else {
         return refused(&uri, "INVALID_SESSION_TOKEN");
     };
@@ -322,28 +391,15 @@ pub async fn register(
         Err(e) => return failed(&uri, e),
     };
     let device_identifier = B64.encode(Sha512::digest(identity.as_bytes()));
-    let stored = sqlx::query(
-        "INSERT INTO inplace.nc_push_devices
-                (app_password_id, user_id, device_identifier, device_public_key,
-                 push_token_hash, proxy_server, app_type)
-         VALUES ($1, $2, $3, $4, $5, $6, $7)
-         ON CONFLICT (app_password_id) DO UPDATE SET
-            device_identifier = EXCLUDED.device_identifier,
-            device_public_key = EXCLUDED.device_public_key,
-            push_token_hash = EXCLUDED.push_token_hash,
-            proxy_server = EXCLUDED.proxy_server,
-            app_type = EXCLUDED.app_type",
-    )
-    .bind(token)
-    .bind(user.id)
-    .bind(&device_identifier)
-    .bind(device_key)
-    .bind(token_hash)
-    .bind(proxy)
-    .bind(&app_type)
-    .execute(pool)
-    .await;
-    if let Err(e) = stored {
+    let device = Registration {
+        app_password: token,
+        device_identifier: device_identifier.clone(),
+        device_public_key: device_key.to_owned(),
+        push_token_hash: token_hash.to_owned(),
+        proxy_server: proxy.to_owned(),
+        app_type: app_type(&headers).to_owned(),
+    };
+    if let Err(e) = save_device(pool, user.id, &device).await {
         return failed(&uri, e);
     }
     ocs(

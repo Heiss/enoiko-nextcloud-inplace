@@ -65,7 +65,8 @@ both servers has to send them to the right one
     enoiko nextcloud import --config /nc/config/config.php --data-dir /nc/data --user Alice
 
 `check` lists every account and whether it can come over. `import` prints
-what arrived, *notes* (things Enoiko has no place for yet) and *problems*.
+what arrived, *notes* (things Enoiko has no place for yet; the whole list is in a
+[decision](../decisions/importer-leaves-behind.md)) and *problems*.
 
 While it copies files it says every 30 seconds how far it is. On a test
 machine with four cores a generated account of 100,000 files and 20,000 old
@@ -114,7 +115,7 @@ waits for. Run it again after those. It imports each share once, so what users
 change in Enoiko stays. What it leaves out and why:
 [decision](../decisions/importer-shares-last.md).
 
-# Rules that tag files
+# Rules that tag files or run commands
 
 The rules for everybody come with the first import, an account's own with the
 account, and those that ask for a group with the last step. A rule for
@@ -122,12 +123,24 @@ everybody that is changed in Nextcloud after that stays here as it was: change
 it here too, or delete it here and make it again
 ([why](../decisions/nc-flow.md)).
 
+Rules that run a command (`workflow_script`) come over too, but do nothing
+until the server is started with `ENOIKO_NEXTCLOUD_FLOW_SCRIPTS=true` and has
+the programs they name; the importer says how many there are
+([how](../decisions/nc-flow-scripts.md)).
+
 # Subscribed web calendars
 
 Only the address and the settings come over. The server fetches the events
 itself once it runs. For calendars on the local network, start it with
 `ENOIKO_NEXTCLOUD_ALLOW_LOCAL_FEEDS=true`; without that they stay empty
 ([why](../decisions/nc-calendar-subscriptions.md)).
+
+# Paperless
+
+Address and token come over. If Paperless runs on the local network, start the
+server with `ENOIKO_NEXTCLOUD_ALLOW_LOCAL_REMOTE_SERVERS=true`, as Nextcloud
+needed its `allow_local_remote_servers`; the importer says so
+([why](../decisions/nc-paperless.md)).
 
 # Two-factor sign-in and OAuth2 clients
 

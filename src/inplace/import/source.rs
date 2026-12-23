@@ -9,9 +9,13 @@ use chrono::{DateTime, NaiveDateTime, Utc};
 use futures::TryStreamExt;
 use sqlx::any::{AnyConnectOptions, AnyPoolOptions, AnyRow};
 use sqlx::{AnyPool, ConnectOptions, Row, ValueRef};
+use tokio::io::AsyncReadExt;
 
 use super::php_config::{self, Value};
 use super::store::{S3Stores, Store};
+
+/// Pictures of people and keys, nothing larger.
+const MAX_APP_DATA: i64 = 20 * 1024 * 1024;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Dialect {
@@ -199,6 +203,41 @@ impl Source {
             None
         };
         conf.store(bucket).await
+    }
+
+    /// A small file an app keeps for the instance, below `appdata_<id>/`, or
+    /// `None` when there is none.
+    pub async fn app_data(&self, path: &str) -> Result<Option<Vec<u8>>, String> {
+        let path = format!("appdata_{}/{path}", self.instance_id);
+        let rows = self
+            .rows(
+                "SELECT int(f.fileid) AS fileid, int(f.size) AS size FROM {filecache} f \
+                 JOIN {storages} s ON s.numeric_id = f.storage \
+                 WHERE f.path = ? AND (s.id LIKE 'local::%' OR s.id LIKE 'object::store:%')",
+                &[Arg::S(&path)],
+            )
+            .await?;
+        let Some(row) = rows.first() else {
+            return Ok(None);
+        };
+        if row.int("size") > MAX_APP_DATA {
+            return Err(format!("{path} is unexpectedly large"));
+        }
+        let store = match &self.s3 {
+            None => Store::Disk(self.data_dir.clone()),
+            Some(s3) => s3.root().await?,
+        };
+        let (content, _) = store
+            .open(&path, row.int("fileid"))
+            .await
+            .map_err(|e| format!("{path}: {e}"))?;
+        let mut out = Vec::new();
+        content
+            .take(MAX_APP_DATA as u64)
+            .read_to_end(&mut out)
+            .await
+            .map_err(|e| format!("{path}: {e}"))?;
+        Ok(Some(out))
     }
 
     /// Run a query written with these markers, so one text serves all three

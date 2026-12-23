@@ -23,6 +23,7 @@ use crate::application::dtos::user_dto::PublicUserDto;
 use crate::application::ports::scope_ports::{Access, Condition, Op, Scope};
 use crate::application::services::scope_table::{PolicyRegistry, Site};
 use crate::common::di::AppState;
+use crate::inplace::language::{Language, phrase, time_of_day};
 use crate::inplace::shares::{ocs, ocs_error};
 use crate::interfaces::middleware::auth::AuthUser;
 use crate::interfaces::nextcloud::basic_auth_middleware::basic_auth_middleware;
@@ -195,6 +196,7 @@ fn refused(uri: &Uri, status: StatusCode) -> Response {
 async fn profile(
     State(state): State<Arc<AppState>>,
     user: AuthUser,
+    Language(language): Language,
     uri: Uri,
     Path(uid): Path<String>,
 ) -> Response {
@@ -210,7 +212,7 @@ async fn profile(
         let value = p.value(field);
         (!value.is_empty() && p.shows(field, viewer)).then_some(value)
     };
-    let actions: Vec<Value> = links(p, seen.email.as_deref(), viewer)
+    let actions: Vec<Value> = links(p, seen.email.as_deref(), viewer, language)
         .into_iter()
         .map(|l| {
             json!({
@@ -252,6 +254,7 @@ async fn set_visibility(uri: Uri) -> Response {
 async fn card(
     State(state): State<Arc<AppState>>,
     user: AuthUser,
+    Language(language): Language,
     uri: Uri,
     Path(uid): Path<String>,
 ) -> Response {
@@ -266,7 +269,7 @@ async fn card(
     let mut actions = Vec::new();
     if seen.profile.is_on() {
         actions.push(json!({
-            "title": "View profile",
+            "title": phrase(language, "View profile"),
             "icon": icon(&state, "profile"),
             "hyperlink": format!("{}/u/{}", state.core.config.base_url(),
                 urlencoding::encode(&seen.uid)),
@@ -276,7 +279,7 @@ async fn card(
     let clock = seen.profile.clock();
     let now = chrono::Utc::now() + Duration::seconds(clock.into());
     actions.push(json!({
-        "title": format!("{} • {}", now.format("%-I:%M\u{202f}%p"), apart(clock - mine.clock())),
+        "title": format!("{} • {}", time_of_day(language, now.time()), apart(language, clock - mine.clock())),
         "icon": icon(&state, "recent"),
         "hyperlink": "#",
         "appId": "timezone",
@@ -294,15 +297,21 @@ async fn card(
 }
 
 /// How far a clock is from the reader's.
-fn apart(seconds: i32) -> String {
+fn apart(language: &str, seconds: i32) -> String {
     let minutes = seconds.abs() / 60;
-    let side = if seconds < 0 { "behind" } else { "ahead" };
-    match (minutes / 60, minutes % 60) {
-        (0, 0) => "same time".into(),
-        (0, m) => format!("{m}m {side}"),
-        (h, 0) => format!("{h}h {side}"),
-        (h, m) => format!("{h}h{m}m {side}"),
-    }
+    let (h, m) = (minutes / 60, minutes % 60);
+    let words = match (h, m, seconds < 0) {
+        (0, 0, _) => "same time",
+        (0, _, false) => "{m}m ahead",
+        (0, _, true) => "{m}m behind",
+        (_, 0, false) => "{h}h ahead",
+        (_, 0, true) => "{h}h behind",
+        (_, _, false) => "{h}h{m}m ahead",
+        (_, _, true) => "{h}h{m}m behind",
+    };
+    phrase(language, words)
+        .replace("{h}", &h.to_string())
+        .replace("{m}", &m.to_string())
 }
 
 async fn fields(uri: Uri) -> Response {
@@ -340,7 +349,9 @@ mod tests {
             (19_800, "5h30m ahead"),
             (-34_200, "9h30m behind"),
         ] {
-            assert_eq!(apart(seconds), words);
+            assert_eq!(apart("en", seconds), words);
         }
+        assert_eq!(apart("de", 19_800), "5 h30m voraus");
+        assert_eq!(apart("zh_TW", -1800), "落後 30分鐘");
     }
 }
