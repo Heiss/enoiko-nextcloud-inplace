@@ -66,6 +66,12 @@ def test_sharing_fills_recently_contacted(target):
         href, card = _wait_for(s, base, alice["login"], f"CLOUD:{bob['login']}@")
         assert re.search(r"^FN:.+$", card, re.M), card
         assert "CATEGORIES:Recently contacted" in card
+        # Regression: only the empty book said so, and phones offered to edit
+        # the cards once there were some.
+        r = s.request("PROPFIND", f"{base}{href.rsplit('/', 1)[0]}/", headers={"Depth": "0"},
+                      data='<d:propfind xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns">'
+                           '<d:prop><oc:read-only/></d:prop></d:propfind>')
+        assert re.search(r"<(\w+):read-only[^>]*>1</\1:read-only>", r.text), r.text
         # The owner may remove it, as Nextcloud allows.
         assert s.delete(f"{base}{href}").status_code == 204
 
