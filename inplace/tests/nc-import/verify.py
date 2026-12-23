@@ -180,11 +180,6 @@ def lines(ics: str) -> list[str]:
     return sorted(ln for ln in text.splitlines() if ln and not ln.startswith(("DTSTAMP", "REV:", "PRODID:")))
 
 
-def by_uid(objects: dict[str, str]) -> dict[str, str]:
-    return {f"{name.split('/')[0]}: {re.search(r'^UID:(.*?)\r?$', body, re.M).group(1)}": body
-            for name, body in objects.items()}
-
-
 def compare(base: str, uid: str, want: dict):
     """One imported account, seen through the client it already had."""
     print(f"  comparing {uid}")
@@ -260,13 +255,15 @@ def compare(base: str, uid: str, want: dict):
     if want["calendars"]:  # else never signed in; Enoiko makes the defaults, as Nextcloud would
         same(c.collections(cals, "calendar"), want["calendars"], f"{uid}: calendars")
         same(c.collections(books, "addressbook"), want["addressbooks"], f"{uid}: address books")
+    if "recent_contacts" in want:
+        same([lines(x) for x in c.recent_contacts()], [lines(x) for x in want["recent_contacts"]],
+             f"{uid}: recently contacted")
     for home, colls, objects in ((cals, want["calendars"], want["objects"]),
                                  (books, want["addressbooks"], want["cards"])):
-        # Keyed by UID: Enoiko names every object after it.
         # Nextcloud's generated collections are not imported, and are empty in
         # Enoiko: birthdays, and the system address book.
-        got, wanted = ({k: v for k, v in by_uid(x).items()
-                        if not k.startswith(("contact_birthdays:", "z-"))}
+        got, wanted = ({k: v for k, v in x.items()
+                        if not k.startswith(("contact_birthdays/", "z-"))}
                        for x in (c.objects(home, colls), objects))
         same(sorted(got), sorted(wanted), f"{uid}: objects in {home}")
         for key in got.keys() & wanted.keys():
@@ -341,6 +338,8 @@ def shares(base: str, want: dict):
     code, out = cli("shares", *FROM)
     same(code, 0, "shares")
     check("waiting" not in out, "nothing waits any more", out)
+    same([lines(x) for x in Client(base, "Alice", users["Alice"]["app_passwords"][0]).recent_contacts()],
+         [lines(x) for x in users["Alice"]["recent_contacts"]], "old shares are not contacts of today")
     for note in ("only take uploads", "looking but not downloading", "let recipients delete"):
         check(note in out, f"the report says: {note}", out)
     same(sql(GRANTS).splitlines(), sorted([

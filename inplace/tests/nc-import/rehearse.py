@@ -70,7 +70,7 @@ def go_on_working(nc: Seeder, want: dict):
         c.request("PUT", f"{home}/{simple}", ok=(204,), headers={"Content-Type": "text/calendar"}, body=cal(
             "BEGIN:VEVENT", f"UID:{simple[:-4]}", "DTSTAMP:20260102T000000Z",
             "DTSTART:20260311T090000Z", "DTEND:20260311T100000Z", "SUMMARY:Dentist, a day later", "END:VEVENT"))
-        c.request("DELETE", f"{home}/{allday}", ok=(204,))
+        c.request("DELETE", f"{home}/{q(allday)}", ok=(204,))
         c.request("DELETE", f"/remote.php/dav/addressbooks/users/{c.uid}/contacts/{next(iter(cards(c.uid)))}",
                   ok=(204,))
         sums = users[c.uid]["sha256"]
@@ -105,6 +105,7 @@ def remember(nc: Seeder, want: dict):
         c = Client(nc.base, uid, u["app_passwords"][0])
         u |= c.account()
         u["activities"] = c.activities()
+        u["recent_contacts"] = c.recent_contacts()
     # Looking without downloading is not to be had in Enoiko (see the report).
     bob = users["bob"]
     for path in [p for p in bob["tree"] if p.startswith("a (2)")]:

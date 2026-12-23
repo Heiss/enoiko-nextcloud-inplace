@@ -13,7 +13,7 @@
 //! upstream's Basic-auth middleware, so the session, app-password scopes and
 //! the case-preserving uid (`super::nc_uid`) are the same as for `files/`.
 
-mod addressbooks;
+pub(super) mod addressbooks;
 mod album_page;
 mod album_upload;
 pub(in crate::inplace) mod albums;

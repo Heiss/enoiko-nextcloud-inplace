@@ -341,7 +341,7 @@ pub(super) async fn recent_book(
         .ok_or("contacts are not enabled")?;
     let book = service
         .create_address_book(CreateAddressBookDto {
-            name: "Recently contacted".into(),
+            name: Name::Recent.english().into(),
             owner_id: owner.to_string(),
             description: None,
             color: None,
@@ -448,6 +448,9 @@ impl View<'_> {
                         Some((s, _)) => s.name(&b.name),
                         None if uri == DEFAULT_URI => {
                             language::shown(self.language, &b.name, Name::Contacts)
+                        }
+                        None if uri == RECENT => {
+                            language::shown(self.language, &b.name, Name::Recent)
                         }
                         None => b.name.clone(),
                     }),
