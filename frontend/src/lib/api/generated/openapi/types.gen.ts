@@ -3659,6 +3659,26 @@ export type HolderHeader = {
     kind: string;
 };
 
+export type ImpersonateRequestDto = {
+    /**
+     * The account to sign in as (its id).
+     */
+    user_id: string;
+};
+
+export type ImpersonationDto = {
+    /**
+     * Who started the impersonation of the calling session; absent when
+     * the session is no impersonation.
+     */
+    impersonator?: ImpersonatorDto;
+};
+
+export type ImpersonatorDto = {
+    id: string;
+    username: string;
+};
+
 /**
  * Sort axis for `GET /api/grants/incoming/resources` — the `/shared-with-me`
  * listing (§7).
@@ -9075,6 +9095,35 @@ export type TriggerJobResponses = {
 
 export type TriggerJobResponse = TriggerJobResponses[keyof TriggerJobResponses];
 
+export type ImpersonateData = {
+    body: ImpersonateRequestDto;
+    path?: never;
+    query?: never;
+    url: '/api/admin/nextcloud/impersonate';
+};
+
+export type ImpersonateErrors = {
+    /**
+     * Not allowed for this account
+     */
+    403: ApiErrorBody;
+    /**
+     * User not found
+     */
+    404: ApiErrorBody;
+};
+
+export type ImpersonateError = ImpersonateErrors[keyof ImpersonateErrors];
+
+export type ImpersonateResponses = {
+    /**
+     * A session for the account; cookies are set
+     */
+    200: AuthResponseDto;
+};
+
+export type ImpersonateResponse = ImpersonateResponses[keyof ImpersonateResponses];
+
 export type ListOauth2ClientsData = {
     body?: never;
     path?: never;
@@ -10929,6 +10978,51 @@ export type UpdateProfileResponses = {
 };
 
 export type UpdateProfileResponse = UpdateProfileResponses[keyof UpdateProfileResponses];
+
+export type GetImpersonationData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/auth/nextcloud/impersonation';
+};
+
+export type GetImpersonationResponses = {
+    /**
+     * Who impersonates this session, if anyone
+     */
+    200: ImpersonationDto;
+};
+
+export type GetImpersonationResponse = GetImpersonationResponses[keyof GetImpersonationResponses];
+
+export type EndImpersonationData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/auth/nextcloud/impersonation/end';
+};
+
+export type EndImpersonationErrors = {
+    /**
+     * The administrator may no longer sign back in
+     */
+    403: ApiErrorBody;
+    /**
+     * This session is no impersonation
+     */
+    404: ApiErrorBody;
+};
+
+export type EndImpersonationError = EndImpersonationErrors[keyof EndImpersonationErrors];
+
+export type EndImpersonationResponses = {
+    /**
+     * The administrator's new session; cookies are set
+     */
+    200: AuthResponseDto;
+};
+
+export type EndImpersonationResponse = EndImpersonationResponses[keyof EndImpersonationResponses];
 
 export type GetOauth2ClientData = {
     body?: never;

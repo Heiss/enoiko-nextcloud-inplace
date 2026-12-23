@@ -18,6 +18,7 @@ pub mod download_limit;
 pub mod file_locks;
 pub mod files;
 pub mod ical;
+pub mod impersonate;
 pub mod import;
 pub mod legacy_webdav;
 pub mod links;
@@ -46,6 +47,7 @@ pub mod sharees;
 pub mod shares;
 pub mod sso;
 pub mod subscriptions;
+pub mod suspicious_login;
 pub mod text_preview;
 pub mod totp;
 pub mod totp_api;
@@ -132,8 +134,8 @@ const PUSH_TICK: std::time::Duration = std::time::Duration::from_secs(2);
 const ACTIVITY_EXPIRY: std::time::Duration = std::time::Duration::from_secs(24 * 3600);
 
 /// Start the layer's background work (one seam in `main.rs`): sending due
-/// reminders, fanning out activity and refreshing calendar subscriptions.
-/// Loops of their own
+/// reminders, fanning out activity, judging sign-ins and refreshing calendar
+/// subscriptions. Loops of their own
 /// rather than jobs of upstream's scheduler, which runs one job at a time: a
 /// reminder must not wait for hours of maintenance, or for a slow feed.
 pub fn start_background(state: Arc<crate::common::di::AppState>) {
@@ -164,6 +166,26 @@ pub fn start_background(state: Arc<crate::common::di::AppState>) {
                 last_expiry = std::time::Instant::now();
                 if let Err(e) = activity::expire(&p).await {
                     tracing::warn!(target: "oxicloud::inplace", error = %e, "activity not expired");
+                }
+            }
+            tokio::time::sleep(ACTIVITY_TICK).await;
+        }
+    });
+    let (s, p) = (state.clone(), pool.clone());
+    tokio::spawn(async move {
+        let mut last_expiry = std::time::Instant::now() - ACTIVITY_EXPIRY;
+        loop {
+            match suspicious_login::drain(&s, &p).await {
+                Ok(n) if n > 0 => continue,
+                Ok(_) => {}
+                Err(e) => tracing::warn!(target: "oxicloud::inplace", error = %e,
+                    "sign-ins not judged"),
+            }
+            if last_expiry.elapsed() >= ACTIVITY_EXPIRY {
+                last_expiry = std::time::Instant::now();
+                if let Err(e) = suspicious_login::expire(&p).await {
+                    tracing::warn!(target: "oxicloud::inplace", error = %e,
+                        "sign-in history not expired");
                 }
             }
             tokio::time::sleep(ACTIVITY_TICK).await;

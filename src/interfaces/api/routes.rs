@@ -1006,6 +1006,7 @@ pub fn create_api_routes(app_state: &Arc<AppState>) -> GatedRouter<Arc<AppState>
     // inplace seam: Nextcloud OAuth2 client management (src/inplace/oauth2_api.rs).
     let admin_router = admin_handler::admin_routes(app_state)
         .merge(crate::inplace::oauth2_api::admin_routes())
+        .merge(crate::inplace::impersonate::admin_routes())
         .with_state(app_state.clone());
     router = router.nest(
         "/admin",
@@ -1196,7 +1197,8 @@ impl ApiSubRouters {
             // passwords' stack.
             app_passwords: app_password_handler::app_password_routes()
                 .merge(crate::inplace::totp_api::routes())
-                .merge(crate::inplace::oauth2_api::routes()),
+                .merge(crate::inplace::oauth2_api::routes())
+                .merge(crate::inplace::impersonate::routes()),
             opaque_register: opaque_auth_handler::opaque_register_routes(),
             opaque_login: opaque_auth_handler::opaque_login_routes(),
             opaque_params: opaque_auth_handler::opaque_params_routes(),

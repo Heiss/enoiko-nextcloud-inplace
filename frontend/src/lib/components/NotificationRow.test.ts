@@ -40,3 +40,16 @@ describe('NotificationRow: file reminders', () => {
 		expect(screen.getByRole('link', { name: 'Taxes' }).getAttribute('href')).toBe('/files/d2');
 	});
 });
+
+// Without its own branch the bell read "Notification (nc_suspicious_login)."
+// and never named the address the sign-in came from.
+describe('NotificationRow: suspicious logins', () => {
+	it('names the address', () => {
+		const row = {
+			...reminder({ ip: '203.0.113.9' }),
+			kind: 'nc_suspicious_login'
+		} as Notification;
+		render(NotificationRow, { row });
+		expect(screen.getByText(/New login detected from 203\.0\.113\.9/)).toBeTruthy();
+	});
+});

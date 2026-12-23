@@ -439,6 +439,10 @@ use crate::interfaces::middleware::server_status::{HeaderPayload, ProgressHeader
         crate::inplace::oauth2_api::list_oauth2_clients,
         crate::inplace::oauth2_api::create_oauth2_client,
         crate::inplace::oauth2_api::delete_oauth2_client,
+        // inplace seam: Nextcloud impersonation (src/inplace/impersonate.rs).
+        crate::inplace::impersonate::impersonate,
+        crate::inplace::impersonate::get_impersonation,
+        crate::inplace::impersonate::end_impersonation,
     ),
     components(
         // ── DO NOT delete a registration just because a linter calls it
@@ -588,6 +592,9 @@ use crate::interfaces::middleware::server_status::{HeaderPayload, ProgressHeader
             crate::inplace::oauth2_api::OAuth2GrantResponseDto,
             crate::inplace::oauth2_api::OAuth2ClientDto,
             crate::inplace::oauth2_api::CreateOAuth2ClientDto,
+            crate::inplace::impersonate::ImpersonateRequestDto,
+            crate::inplace::impersonate::ImpersonationDto,
+            crate::inplace::impersonate::ImpersonatorDto,
             crate::application::dtos::app_password_dto::AppPasswordInstructions,
             crate::application::dtos::app_password_dto::AppPasswordSummaryDto,
             crate::application::dtos::app_password_dto::AppPasswordListResponseDto,

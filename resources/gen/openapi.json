@@ -6,7 +6,7 @@
     "license": {
       "name": "MIT"
     },
-    "version": "0.10.2-test1"
+    "version": "0.11.0"
   },
   "paths": {
     "/api/address-books": {
@@ -3096,6 +3096,70 @@
           },
           "404": {
             "description": "Job not registered",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-enoiko-policy": {
+          "principal": "user",
+          "role": "admin",
+          "scope": [
+            "admin:rw"
+          ]
+        }
+      }
+    },
+    "/api/admin/nextcloud/impersonate": {
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "POST /api/admin/nextcloud/impersonate — sign in as another account.",
+        "description": "Requires the deployment administrator role; enforced by the compiled policy declared on the `/api/admin` nest.",
+        "operationId": "impersonate",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ImpersonateRequestDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "A session for the account; cookies are set",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthResponseDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed for this account",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "User not found",
             "content": {
               "application/json": {
                 "schema": {
@@ -6736,6 +6800,88 @@
           "scope": [
             "account:rw"
           ]
+        }
+      }
+    },
+    "/api/auth/nextcloud/impersonation": {
+      "get": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "GET /api/auth/nextcloud/impersonation — is this session an impersonation?",
+        "operationId": "get_impersonation",
+        "responses": {
+          "200": {
+            "description": "Who impersonates this session, if anyone",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImpersonationDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-enoiko-policy": {
+          "principal": "user",
+          "role": null,
+          "scope": "none"
+        }
+      }
+    },
+    "/api/auth/nextcloud/impersonation/end": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "POST /api/auth/nextcloud/impersonation/end — back to the administrator.",
+        "operationId": "end_impersonation",
+        "responses": {
+          "200": {
+            "description": "The administrator's new session; cookies are set",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthResponseDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The administrator may no longer sign back in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "This session is no impersonation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-enoiko-policy": {
+          "principal": "user",
+          "role": null,
+          "scope": "none"
         }
       }
     },
@@ -24267,6 +24413,44 @@
           "kind": {
             "type": "string",
             "description": "Stable machine key — `\"migration\" | \"backup\" | \"rotation\" | \"external\"`.\nClients switch on this to pick an icon/colour per variant."
+          }
+        }
+      },
+      "ImpersonateRequestDto": {
+        "type": "object",
+        "required": [
+          "user_id"
+        ],
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The account to sign in as (its id)."
+          }
+        }
+      },
+      "ImpersonationDto": {
+        "type": "object",
+        "properties": {
+          "impersonator": {
+            "$ref": "#/components/schemas/ImpersonatorDto",
+            "description": "Who started the impersonation of the calling session; absent when\nthe session is no impersonation."
+          }
+        }
+      },
+      "ImpersonatorDto": {
+        "type": "object",
+        "required": [
+          "id",
+          "username"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "username": {
+            "type": "string"
           }
         }
       },

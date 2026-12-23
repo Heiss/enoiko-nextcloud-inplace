@@ -755,6 +755,61 @@ const STEPS: &[(i32, &str)] = &[
              BEFORE INSERT OR UPDATE ON inplace.nc_user_status
              FOR EACH ROW EXECUTE FUNCTION inplace.nc_user_status_message_at();",
     ),
+    (
+        22,
+        // Impersonation (decision nc-impersonate.md): the token family an
+        // administrator's impersonation session belongs to, and who started
+        // it, so ending it can revoke exactly that family and sign the
+        // administrator back in.
+        "CREATE TABLE inplace.nc_impersonations (
+            family_id    UUID PRIMARY KEY,
+            impersonator UUID NOT NULL REFERENCES auth.users (id) ON DELETE CASCADE,
+            impersonated UUID NOT NULL REFERENCES auth.users (id) ON DELETE CASCADE,
+            started_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+         );",
+    ),
+    (
+        23,
+        // Suspicious sign-ins (decision nc-suspicious-login.md): each new
+        // token family is queued by a trigger, so a sign-in by any door is
+        // judged without a hook in upstream's login paths; the history of
+        // addresses, and the suspicious sign-ins with Nextcloud's
+        // notification states (1 sent, 2 duplicate, 3 and 4 peaks).
+        "CREATE TABLE inplace.nc_login_queue (
+            session_id UUID PRIMARY KEY,
+            queued_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+         );
+         CREATE TABLE inplace.nc_login_addresses (
+            user_id UUID NOT NULL REFERENCES auth.users (id) ON DELETE CASCADE,
+            ip      TEXT NOT NULL,
+            seen_at TIMESTAMPTZ NOT NULL DEFAULT now()
+         );
+         CREATE INDEX nc_login_addresses_user ON inplace.nc_login_addresses (user_id, seen_at);
+         CREATE TABLE inplace.nc_suspicious_logins (
+            id                 BIGSERIAL PRIMARY KEY,
+            user_id            UUID NOT NULL REFERENCES auth.users (id) ON DELETE CASCADE,
+            ip                 TEXT NOT NULL,
+            session_id         UUID,
+            created_at         TIMESTAMPTZ NOT NULL DEFAULT now(),
+            notification_state SMALLINT NOT NULL DEFAULT 0
+         );
+         CREATE INDEX nc_suspicious_logins_user ON inplace.nc_suspicious_logins (user_id, created_at);
+         CREATE FUNCTION inplace.nc_login_queued() RETURNS trigger
+         LANGUAGE plpgsql AS $$
+         BEGIN
+             -- A rotated refresh token joins its family; only a family's
+             -- first session is a sign-in.
+             IF NOT EXISTS (SELECT 1 FROM auth.sessions
+                             WHERE family_id = NEW.family_id AND id <> NEW.id) THEN
+                 INSERT INTO inplace.nc_login_queue (session_id) VALUES (NEW.id)
+                 ON CONFLICT DO NOTHING;
+             END IF;
+             RETURN NULL;
+         END $$;
+         CREATE TRIGGER inplace_nc_login_queued
+             AFTER INSERT ON auth.sessions
+             FOR EACH ROW EXECUTE FUNCTION inplace.nc_login_queued();",
+    ),
     // 100-199: the Nextcloud importer (src/inplace/import/).
     (
         100,

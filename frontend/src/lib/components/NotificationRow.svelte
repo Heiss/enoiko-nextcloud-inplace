@@ -65,6 +65,7 @@
 			case NOTIFICATION_KIND.FILE_REMINDER:
 				return 'clock';
 			case NOTIFICATION_KIND.NEW_LOGIN_FROM_NEW_DEVICE:
+			case NOTIFICATION_KIND.SUSPICIOUS_LOGIN:
 				return 'shield-alt';
 			case NOTIFICATION_KIND.JOB_COMPLETED_FOR_YOU:
 				return 'check-circle';
@@ -224,6 +225,13 @@
 				{:else}
 					<strong>{name}</strong>
 				{/if}
+			{:else if row.kind === NOTIFICATION_KIND.SUSPICIOUS_LOGIN}
+				<!-- inplace seam: payload from `src/inplace/suspicious_login.rs`. -->
+				{t(
+					'notifications.suspicious_login.text',
+					{ ip: String(row.payload.ip ?? '') },
+					'New login detected from {{ip}}. If this was not you, change your password.'
+				)}
 			{:else}
 				<!-- Generic fallback for kinds without their own template
 				     yet (new_login_from_new_device, job_completed_for_you,
