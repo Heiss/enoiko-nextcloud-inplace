@@ -549,21 +549,27 @@ pub(super) async fn forget(pool: &PgPool, id: i64, user: Uuid) -> Result<(), sql
 
 // ─────────────────────────── telling the sender ───────────────────────────
 
+/// Where a peer is told something.
+pub(super) struct Server<'a> {
+    pub remote: &'a str,
+    /// Its OCM endpoint; empty for an imported share, as Nextcloud does not
+    /// keep it. Then the discovery says.
+    pub endpoint: &'a str,
+}
+
 /// Send a notification to a peer's OCM endpoint, signed. Failures are
 /// logged; the local change stands either way, as in Nextcloud.
 pub(super) async fn notify(
     pool: &PgPool,
     base: &str,
-    remote: &str,
-    endpoint: &str,
+    to: Server<'_>,
     kind: &str,
     remote_id: &str,
     secret: &str,
     text: &str,
 ) {
-    // Nextcloud does not keep the endpoint, so an imported share has none.
-    let found = match endpoint {
-        "" => super::outgoing::endpoint_at(remote).await,
+    let found = match to.endpoint {
+        "" => super::outgoing::endpoint_at(to.remote).await,
         known => Ok(known.to_owned()),
     };
     let endpoint = match found {

@@ -22,7 +22,7 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use super::incoming::{Peer, discovery, notify, post_signed, remote_of};
+use super::incoming::{Peer, Server, discovery, notify, post_signed, remote_of};
 use crate::application::ports::share_ports::ShareUseCase;
 use crate::common::di::AppState;
 
@@ -281,8 +281,10 @@ pub(crate) async fn removed(state: &AppState, r: &Removal) {
         notify(
             pool,
             &super::base(state),
-            &remote,
-            &r.endpoint,
+            Server {
+                remote: &remote,
+                endpoint: &r.endpoint,
+            },
             "SHARE_UNSHARED",
             &r.provider_id,
             &r.token,
