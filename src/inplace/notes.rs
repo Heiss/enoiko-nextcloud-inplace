@@ -127,7 +127,7 @@ impl Default for Settings {
             notes_path: "Notes".into(),
             file_suffix: ".md".into(),
             note_mode: "rich".into(),
-            load_recent_on_start_up: false,
+            load_recent_on_start_up: true,
             show_hidden: false,
         }
     }
@@ -211,16 +211,39 @@ async fn settings_put(
         .db_pool
         .as_deref()
         .ok_or_else(|| AppError::internal_error("no database"))?;
+    save_settings(pool, session.user.id, &settings)
+        .await
+        .map_err(|e| AppError::internal_error(format!("notes settings: {e}")))?;
+    Ok(Json(settings))
+}
+
+/// Take over the settings Nextcloud stored for an account. `false`: some of
+/// them are not valid here.
+pub(in crate::inplace) async fn adopt_settings(
+    pool: &sqlx::PgPool,
+    user: Uuid,
+    stored: &Value,
+) -> Result<bool, sqlx::Error> {
+    let mut settings = Settings::default();
+    let whole = settings.merge(stored).is_ok();
+    save_settings(pool, user, &settings).await?;
+    Ok(whole)
+}
+
+async fn save_settings(
+    pool: &sqlx::PgPool,
+    user: Uuid,
+    settings: &Settings,
+) -> Result<(), sqlx::Error> {
     sqlx::query(
         "INSERT INTO inplace.nc_notes_settings (user_id, settings) VALUES ($1, $2)
          ON CONFLICT (user_id) DO UPDATE SET settings = EXCLUDED.settings, updated_at = now()",
     )
-    .bind(session.user.id)
-    .bind(serde_json::to_value(&settings).unwrap_or_default())
+    .bind(user)
+    .bind(serde_json::to_value(settings).unwrap_or_default())
     .execute(pool)
-    .await
-    .map_err(|e| AppError::internal_error(format!("notes settings: {e}")))?;
-    Ok(Json(settings))
+    .await?;
+    Ok(())
 }
 
 // ───────────────────────────── names ───────────────────────────────
@@ -1043,9 +1066,12 @@ mod tests {
     }
 
     /// The settings answer has exactly the keys Nextcloud 35 sends.
+    /// Loading recent notes at the start is on by default; the importer suite
+    /// found the layer saying it is off.
     #[test]
     fn settings_shape_matches_nextcloud() {
         let v = serde_json::to_value(Settings::default()).unwrap();
+        assert_eq!(v["loadRecentOnStartUp"], true);
         let mut keys: Vec<_> = v.as_object().unwrap().keys().cloned().collect();
         keys.sort();
         assert_eq!(

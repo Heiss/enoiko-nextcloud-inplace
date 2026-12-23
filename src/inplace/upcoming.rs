@@ -21,6 +21,7 @@ use uuid::Uuid;
 use crate::application::dtos::calendar_dto::CalendarEventDto;
 use crate::application::ports::calendar_ports::CalendarUseCase;
 use crate::common::di::AppState;
+use crate::inplace::dav::calendar_settings;
 
 /// Nextcloud searches `P14D` ahead.
 const WINDOW_DAYS: i64 = 14;
@@ -42,6 +43,7 @@ pub(super) async fn items(
     state: &AppState,
     user: Uuid,
     base: &str,
+    language: &str,
     now: i64,
     limit: usize,
 ) -> Vec<Value> {
@@ -51,7 +53,7 @@ pub(super) async fn items(
         .take(limit)
         .map(|u| {
             json!({
-                "subtitle": super::dashboard::time_span(u.start, now),
+                "subtitle": super::dashboard::time_span(u.start, now, language),
                 "title": u.title,
                 "link": format!(
                     "{base}/apps/calendar/?objectId={}",
@@ -80,15 +82,21 @@ async fn upcoming(state: &AppState, user: Uuid, now: i64) -> Vec<Upcoming> {
         return Vec::new();
     };
     let to = from + Duration::days(WINDOW_DAYS);
+    let ids: Vec<Uuid> = calendars
+        .iter()
+        .filter_map(|c| c.calendar.id.parse().ok())
+        .collect();
+    let settings = match state.db_pool.as_deref() {
+        Some(pool) => calendar_settings::of(pool, user, &ids)
+            .await
+            .unwrap_or_default(),
+        None => HashMap::new(),
+    };
     let mut out = Vec::new();
     for cal in calendars {
         let cal = cal.calendar;
-        // Nextcloud's `{http://owncloud.org/ns}calendar-enabled`.
-        if cal
-            .custom_properties
-            .get("calendar-enabled")
-            .is_some_and(|v| v.trim() == "0")
-        {
+        let id = cal.id.parse::<Uuid>().ok();
+        if id.is_some_and(|id| settings.get(&id).is_some_and(|s| !s.enabled)) {
             continue;
         }
         let events = match service.get_events_in_range(&cal.id, from, to, user).await {
@@ -122,7 +130,9 @@ pub(super) fn first_occurrences(
         let mut starts: Vec<(DateTime<Utc>, &str)> = Vec::new();
         let overridden: Vec<DateTime<Utc>> = rows.iter().filter_map(|r| r.recurrence_id).collect();
         for row in &rows {
-            if cancelled(&row.ical_data) {
+            // Measured: an event without a `SUMMARY` line is left out, one
+            // with an empty title is listed with it.
+            if cancelled(&row.ical_data) || event_property(&row.ical_data, "SUMMARY").is_none() {
                 continue;
             }
             match (&row.rrule, row.recurrence_id) {
@@ -142,11 +152,7 @@ pub(super) fn first_occurrences(
             .min_by_key(|(at, _)| *at)
         {
             out.push(Upcoming {
-                title: if title.is_empty() {
-                    "New Event".to_owned()
-                } else {
-                    title.to_owned()
-                },
+                title: title.to_owned(),
                 uid: uid.to_owned(),
                 start: at.timestamp(),
                 color: color.map(str::to_owned),
@@ -231,8 +237,8 @@ fn series_lines(ical: &str) -> Vec<String> {
     out
 }
 
-/// `STATUS:CANCELLED` on the row's VEVENT.
-fn cancelled(ical: &str) -> bool {
+/// A property of the first VEVENT itself, not of an alarm in it.
+fn event_property(ical: &str, name: &str) -> Option<String> {
     let mut depth = 0usize;
     let mut in_event = false;
     for line in unfold(ical) {
@@ -242,17 +248,16 @@ fn cancelled(ical: &str) -> bool {
         } else if in_event && upper.starts_with("BEGIN:") {
             depth += 1;
         } else if in_event && upper.starts_with("END:") {
-            if depth == 0 {
-                return false;
-            }
-            depth -= 1;
-        } else if in_event && depth == 0 && is_prop(&line, "STATUS") {
-            return line
-                .split_once(':')
-                .is_some_and(|(_, v)| v.trim().eq_ignore_ascii_case("CANCELLED"));
+            depth = depth.checked_sub(1)?;
+        } else if in_event && depth == 0 && is_prop(&line, name) {
+            return line.split_once(':').map(|(_, v)| v.trim().to_owned());
         }
     }
-    false
+    None
+}
+
+fn cancelled(ical: &str) -> bool {
+    event_property(ical, "STATUS").is_some_and(|v| v.eq_ignore_ascii_case("CANCELLED"))
 }
 
 fn is_prop(line: &str, name: &str) -> bool {
@@ -310,7 +315,7 @@ mod tests {
             rrule: body.contains("RRULE").then(|| "x".into()),
             recurrence_id: recurrence.map(at),
             ical_data: format!(
-                "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:{uid}\r\n{body}END:VEVENT\r\nEND:VCALENDAR\r\n"
+                "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:{uid}\r\nSUMMARY:x\r\n{body}END:VEVENT\r\nEND:VCALENDAR\r\n"
             ),
             ..Default::default()
         }

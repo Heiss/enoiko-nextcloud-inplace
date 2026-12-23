@@ -29,6 +29,7 @@
 
 use std::net::{IpAddr, SocketAddr};
 
+use axum::http::HeaderMap;
 use chrono::{DateTime, Duration, Utc};
 use serde_json::{Value, json};
 use sqlx::{PgPool, Row};
@@ -37,6 +38,7 @@ use uuid::Uuid;
 use crate::application::ports::email_sender::EmailMessage;
 use crate::common::di::AppState;
 use crate::domain::entities::notification::NewNotification;
+use crate::inplace::language::{self, phrase};
 
 /// `kind` of the notification.
 pub const KIND: &str = "nc_suspicious_login";
@@ -54,7 +56,9 @@ const NOT_SENT_DUPLICATE: i16 = 2;
 const NOT_SENT_PEAK_TWO_DAYS: i16 = 3;
 const NOT_SENT_PEAK_ONE_HOUR: i16 = 4;
 
-pub const LOOKUP: &str = "iplookup.flagfox.net";
+const LOOKUP: &str = "iplookup.flagfox.net";
+/// The action that leads there.
+pub const OPEN: &str = "Open iplookup.flagfox.net ↗";
 
 /// The address a session column holds, with or without a port.
 pub fn parse_ip(raw: &str) -> Option<IpAddr> {
@@ -101,12 +105,21 @@ pub fn suspicious(history: &[(String, DateTime<Utc>)], ip: IpAddr, now: DateTime
 }
 
 /// The notification line's message, also the mail's body.
-pub fn message(ip: &str) -> String {
-    format!(
+pub fn message(language: &str, ip: &str) -> String {
+    let detected = phrase(
+        language,
         "A new login into your account was detected. The IP address {ip} was classified as \
-         suspicious. If this was you, you can ignore this message, as no automated action was \
-         taken. Otherwise, you should change your password. More info about the suspicious IP \
-         address available on https://{LOOKUP}"
+         suspicious. If this was you, you can ignore this message. Otherwise you should change \
+         your password.",
+    );
+    let more = phrase(
+        language,
+        "More info about the suspicious IP address available on {link}",
+    );
+    format!(
+        "{} {}",
+        detected.replace("{ip}", ip),
+        more.replace("{link}", &format!("https://{LOOKUP}"))
     )
 }
 
@@ -271,12 +284,15 @@ async fn warn(state: &AppState, pool: &PgPool, user: Uuid, ip: &str) {
     let Some(to) = email.filter(|e| e.contains('@')) else {
         return;
     };
+    let language = language::of(Some(pool), user, &HeaderMap::new()).await;
+    let title = phrase(language, "New login location detected");
     let mail = EmailMessage {
         to,
-        subject: "New login location detected".into(),
+        subject: title.into(),
         text_body: format!(
-            "New login location detected\n\n{}\n\nOpen {LOOKUP} ↗: {}\n",
-            message(ip),
+            "{title}\n\n{}\n\n{}: {}\n",
+            message(language, ip),
+            phrase(language, OPEN),
             lookup_link(ip)
         ),
         html_body: None,

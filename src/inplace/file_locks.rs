@@ -162,6 +162,28 @@ async fn take(pool: &PgPool, file: Uuid, owner: Uuid) -> Result<Result<Lock, Loc
     })
 }
 
+/// Take over a lock Nextcloud held, for the importer. A file that is locked
+/// here already stays with whoever locked it.
+pub(in crate::inplace) async fn adopt(
+    pool: &PgPool,
+    file: Uuid,
+    owner: Uuid,
+    token: &str,
+    created: i64,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO inplace.nc_file_locks (file_id, owner, token, created_at)
+         VALUES ($1, $2, $3, to_timestamp($4::float8)) ON CONFLICT DO NOTHING",
+    )
+    .bind(file)
+    .bind(owner)
+    .bind(token)
+    .bind(created as f64)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
 enum Released {
     Done,
     NotLocked,

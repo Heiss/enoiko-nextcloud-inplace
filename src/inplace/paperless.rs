@@ -171,6 +171,12 @@ static HTTP: LazyLock<reqwest::Client> = LazyLock::new(|| {
         .unwrap_or_default()
 });
 
+/// Whether the server may send to this address at all. For the importer, whose
+/// operator can still change the switch.
+pub(crate) fn may_reach(base: &str) -> bool {
+    endpoint(base).is_some()
+}
+
 /// The endpoint documents go to, or `None` for a URL the server must not
 /// reach.
 fn endpoint(base: &str) -> Option<reqwest::Url> {

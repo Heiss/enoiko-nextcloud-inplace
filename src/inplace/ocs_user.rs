@@ -15,6 +15,7 @@
 use std::sync::Arc;
 
 use axum::extract::State;
+use axum::http::HeaderMap;
 use axum::response::{IntoResponse, Response};
 use serde_json::{Map, Value, json};
 
@@ -103,7 +104,11 @@ async fn login_times(state: &AppState, user_id: uuid::Uuid) -> (i64, i64) {
 }
 
 /// `/ocs/v{1,2}.php/cloud/user` (seam in `interfaces/nextcloud/routes.rs`).
-pub async fn user_info(State(state): State<Arc<AppState>>, session: SharedNcSession) -> Response {
+pub async fn user_info(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    session: SharedNcSession,
+) -> Response {
     let user_id = session.user.id;
     let is_home = session.is_home();
     let uid =
@@ -130,6 +135,8 @@ pub async fn user_info(State(state): State<Arc<AppState>>, session: SharedNcSess
             data.insert("display-name".into(), json!(&*name));
             data.insert("displayname".into(), json!(&*name));
         }
+        let language = super::language::of(state.db_pool.as_deref(), user_id, &headers).await;
+        data.insert("language".into(), json!(language));
         complete(data, &profile, true, first, last);
     }
     let mut parts = parts;
