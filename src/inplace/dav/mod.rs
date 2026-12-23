@@ -30,7 +30,7 @@ mod photo_props;
 pub(in crate::inplace) mod photos;
 mod places;
 mod principal;
-mod search;
+pub(in crate::inplace) mod search;
 pub(in crate::inplace) mod shared;
 pub mod systemtags;
 pub mod tag_props;

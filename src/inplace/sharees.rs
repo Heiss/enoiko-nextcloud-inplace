@@ -26,6 +26,7 @@ use axum::response::Response;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
+use super::federation::outgoing;
 use super::share_mail;
 use super::shares::{ocs, ocs_error};
 use crate::common::di::AppState;
@@ -276,11 +277,18 @@ fn answer(
             exact_emails.push(mail_entry(&q.search));
         }
     }
+    // A typed cloud id is a share with another server, as on the
+    // reference (listed even while sharing with other servers is off).
+    let exact_remotes: Vec<Value> = if q.wants(outgoing::SHARE_TYPE_REMOTE) {
+        outgoing::sharee(&q.search).into_iter().collect()
+    } else {
+        Vec::new()
+    };
     json!({
         "exact": {
             "users": exact_users,
             "groups": exact_groups,
-            "remotes": [],
+            "remotes": exact_remotes,
             "remote_groups": [],
             "emails": exact_emails,
             "circles": [],
@@ -396,6 +404,17 @@ mod tests {
             !all.contains("\"bob\""),
             "the caller is never offered: {all}"
         );
+    }
+
+    #[test]
+    fn a_typed_cloud_id_is_a_remote() {
+        let q = Query::parse(&"/x?search=bob@peer.example&shareType[]=6".parse().unwrap());
+        let v = answer(&q, Uuid::new_v4(), &[], &[], &[]);
+        assert_eq!(v["exact"]["remotes"][0]["value"]["shareType"], 6);
+        assert_eq!(v["exact"]["remotes"][0]["label"], "bob (peer.example)");
+        let q = Query::parse(&"/x?search=bob@peer.example&shareType[]=0".parse().unwrap());
+        let v = answer(&q, Uuid::new_v4(), &[], &[], &[]);
+        assert!(v["exact"]["remotes"].as_array().unwrap().is_empty());
     }
 
     #[test]

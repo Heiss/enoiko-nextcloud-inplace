@@ -545,7 +545,7 @@ fn plain(status: StatusCode, msg: &str) -> Response {
         .unwrap_or_default()
 }
 
-pub(super) fn sabre_error(status: StatusCode, exception: &str, msg: &str) -> Response {
+pub(in crate::inplace) fn sabre_error(status: StatusCode, exception: &str, msg: &str) -> Response {
     let body = format!(
         "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<d:error xmlns:d=\"DAV:\" \
          xmlns:s=\"http://sabredav.org/ns\">\n  <s:exception>{exception}</s:exception>\n  \

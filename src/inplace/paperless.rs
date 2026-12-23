@@ -20,7 +20,7 @@
 //! The web client has the same through `/api/auth/nextcloud/paperless`.
 
 use std::collections::HashMap;
-use std::sync::{Arc, LazyLock};
+use std::sync::Arc;
 
 use axum::{
     Json, Router,
@@ -153,26 +153,9 @@ pub(crate) async fn store(
 
 // ───────────────────────────── sending ─────────────────────────────
 
-/// Nextcloud's `allow_local_remote_servers`.
 fn allow_local() -> bool {
-    static ALLOWED: LazyLock<bool> = LazyLock::new(|| {
-        std::env::var("ENOIKO_NEXTCLOUD_ALLOW_LOCAL_REMOTE_SERVERS")
-            .is_ok_and(|v| v == "true" || v == "1")
-    });
-    *ALLOWED
+    super::outbound::allow_local_remote_servers()
 }
-
-static HTTP: LazyLock<reqwest::Client> = LazyLock::new(|| {
-    super::outbound::public_only(allow_local())
-        // A redirect could lead to an address the check never saw.
-        .redirect(reqwest::redirect::Policy::none())
-        .user_agent("Nextcloud-Server-Crawler/35.0.4")
-        .connect_timeout(std::time::Duration::from_secs(10))
-        // Between two signs of life; a large document may take its time.
-        .read_timeout(std::time::Duration::from_secs(120))
-        .build()
-        .unwrap_or_default()
-});
 
 /// Whether the server may send to this address at all. For the importer, whose
 /// operator can still change the switch.
@@ -238,7 +221,7 @@ async fn send(state: &AppState, user: Uuid, file_id: Uuid) -> Result<(), AppErro
     let body = futures::stream::once(async move { Ok(Bytes::from(head)) })
         .chain(Box::into_pin(content))
         .chain(futures::stream::once(async move { Ok(Bytes::from(tail)) }));
-    let answer = HTTP
+    let answer = super::outbound::REMOTE_SERVERS
         .post(url)
         .header("Authorization", format!("Token {}", config.token))
         .header(
