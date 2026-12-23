@@ -32,6 +32,7 @@ The rest stays behind. A line below is the place to look before adding it.
 |---|---|---|
 | `notifications`, `notifications_webpush` | the list in the apps starts empty | nearly all are about events the activity stream has too; their buttons lead to Nextcloud's own API |
 | `preferences` `activity/*`, `notifications_settings` | mails about activities stop | Enoiko sends mails of its own and has one switch for them |
+| `appconfig` `theming` `logoheader`, `favicon`, `disable-user-theming` | separate pictures for header and browser tab are gone | the apps are never told of them ([theming](nc-theming.md)) |
 | `preferences` `theming/*`, `files/grid_view`, sorting | the web pages start in Enoiko's look | Enoiko keeps look, view and order in the browser |
 | `preferences` `photos/*` | uploads into an album go to `/Photos` | the layer has no other folder for them |
 | `reactions` | thumbs under a comment | the clients that show them are Talk and the web page |
@@ -56,7 +57,7 @@ The rest stays behind. A line below is the place to look before adding it.
 | `preview*`, `files_metadata*`, `mimetypes`, `mounts` | Enoiko makes its own from the files |
 | `calendarchanges`, `addressbookchanges`, `calendarobjects_props`, `cards_properties`, `notes_meta` | indexes; clients get a new sync token and compare once |
 | `jobs`, `job_*`, `migrations`, `activity_mq`, `sec_signatory`, `appconfig` of apps, `webhook_*`, `ex_*`, `*processing_tasks`, `text2image_tasks` | how Nextcloud runs |
-| instance theming, sharing policy, mail server | set once by the administrator in Enoiko (playbook) |
+| sharing policy, mail server | set once by the administrator in Enoiko (playbook) |
 
 # Consequences
 

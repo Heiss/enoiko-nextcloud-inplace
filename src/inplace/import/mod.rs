@@ -31,6 +31,7 @@ mod sso;
 mod store;
 mod tags;
 mod target;
+mod theming;
 mod two_factor;
 
 use std::path::PathBuf;
@@ -228,6 +229,10 @@ async fn import(
     remember_instance(src, &dst).await?;
     oauth::clients(src, &dst).await?;
     sso::remember(src, &dst).await?;
+    if let Some(notes) = theming::import(src, &dst).await? {
+        println!("name, colours and logo of the instance: taken over");
+        report::list("note", &notes);
+    }
     let mut failed = 0u8;
     if all {
         let done = account::done(&dst).await?;
