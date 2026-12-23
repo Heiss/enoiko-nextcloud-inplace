@@ -69,7 +69,9 @@ The tokens of the links live in `inplace.nc_invitations` (layer schema step
 
 # Not supported
 
-* Events changed on Enoiko's own calendar page or over `/caldav/` tell nobody.
+* Events changed over upstream's `/caldav/` tell nobody. Enoiko's own calendar
+  page cannot invite people, but what it changes or deletes is told to those
+  who are invited already (`scheduling::from_the_page`).
 * The inbox stays empty: the server has already entered what would lie there.
 * Answers that come back by mail, rooms and other resources, and out-of-office
   dates.

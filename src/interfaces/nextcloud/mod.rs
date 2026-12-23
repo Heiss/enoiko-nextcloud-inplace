@@ -221,7 +221,7 @@ pub(crate) fn parse_client_mtime(
         return Ok(None);
     };
 
-    match crate::inplace::files::validate_nc_mtime(secs, chrono::Utc::now().timestamp()) {
+    match crate::inplace::files::validate_nc_mtime(secs) {
         Ok(valid) => Ok(Some(valid)),
         Err(rejection) => {
             tracing::info!(

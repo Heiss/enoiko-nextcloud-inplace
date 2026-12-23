@@ -78,6 +78,8 @@ pub struct Mount {
     pub owner_id: Uuid,
     /// Who made the grant: the owner, or someone who passed the item on.
     pub granted_by: Uuid,
+    /// What the sharer says about it ([`crate::inplace::share_notes`]).
+    pub note: String,
 }
 
 impl Mount {
@@ -137,6 +139,7 @@ struct Row {
     group_name: Option<String>,
     owner_id: Uuid,
     granted_by: Uuid,
+    note: String,
 }
 
 impl Row {
@@ -159,6 +162,7 @@ impl Row {
             group_name: self.group_name,
             owner_id: self.owner_id,
             granted_by: self.granted_by,
+            note: self.note,
         }
     }
 }
@@ -265,12 +269,14 @@ async fn load(pool: &PgPool, recipient: Uuid) -> Result<Vec<Row>, AppError> {
                 EXISTS (SELECT 1 FROM inplace.nc_reshare_roles($1, r.resource_type, r.resource_id))
                     AS resharable,
                 EXTRACT(EPOCH FROM r.granted_at)::bigint AS stime,
-                sg.name::text AS group_name, u.id AS owner_id, r.granted_by
+                sg.name::text AS group_name, u.id AS owner_id, r.granted_by,
+                COALESCE(gn.note, '') AS note
            FROM reached r
            LEFT JOIN auth.subject_groups sg
                   ON r.subject_type = 'group' AND sg.id = r.subject_id
            LEFT JOIN storage.folders fo ON r.resource_type = 'folder' AND fo.id = r.resource_id
            LEFT JOIN storage.files fi ON r.resource_type = 'file' AND fi.id = r.resource_id
+           LEFT JOIN inplace.nc_grant_notes gn ON gn.grant_id = r.grant_id
            JOIN storage.drives d ON d.id = COALESCE(fo.drive_id, fi.drive_id)
            JOIN auth.users u ON u.id = d.default_for_user
            LEFT JOIN inplace.nc_uids n ON n.user_id = u.id
@@ -1209,6 +1215,7 @@ mod tests {
             group_name: None,
             owner_id: Uuid::nil(),
             granted_by: Uuid::nil(),
+            note: String::new(),
         }
     }
 

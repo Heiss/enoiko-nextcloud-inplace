@@ -61,6 +61,7 @@ use super::federation::outgoing;
 use super::federation::reshare as federated_reshare;
 use super::reshare::{self, Give};
 use super::share_mounts::{self, Mount};
+use super::share_notes;
 use super::{grant_rights, link_rights, share_mail};
 
 const V1_SHARES: &str = "/ocs/v1.php/apps/files_sharing/api/v1/shares";
@@ -859,6 +860,7 @@ impl Ctx {
             "permissions": bits,
             "is-mount-root": true,
             "file_target": m.target,
+            "note": m.note,
             "expiration": null,
             "token": null,
             "share_with": with,
@@ -975,6 +977,7 @@ impl Ctx {
         let mut m = self
             .base(&g.id.to_string(), kind, g.granted_at, item, g.by)
             .await;
+        m.insert("note".into(), g.note.clone().into());
         if g.group {
             m.insert("permissions".into(), g.bits().into());
             m.insert("expiration".into(), json!(g.expires_at.map(format_expire)));
@@ -1065,6 +1068,7 @@ struct UserShare {
     expires_at: Option<DateTime<Utc>>,
     uid: String,
     display_name: String,
+    note: String,
 }
 
 impl UserShare {
@@ -1202,6 +1206,7 @@ impl Ctx {
                         expires_at: g.expires_at,
                         uid,
                         display_name,
+                        note: String::new(),
                     });
                 }
             }
@@ -1214,9 +1219,13 @@ impl Ctx {
             let ids: Vec<Uuid> = out.iter().map(|g| g.id).collect();
             let again = reshare::allowed(pool, &ids).await?;
             let rights = grant_rights::load(pool, &ids).await?;
+            let mut notes = share_notes::load(pool, &ids)
+                .await
+                .map_err(|e| AppError::internal_error(format!("share notes: {e}")))?;
             for g in &mut out {
                 g.resharable = again.contains(&g.id);
                 g.rights = rights.get(&g.id).copied().unwrap_or(g.rights);
+                g.note = notes.remove(&g.id).unwrap_or_default();
             }
         }
         Ok(out)
@@ -1279,6 +1288,11 @@ impl Ctx {
             expires_at: grant.expires_at,
             uid,
             display_name,
+            note: share_notes::load(self.state.db_pool.as_deref()?, &[id])
+                .await
+                .ok()?
+                .remove(&id)
+                .unwrap_or_default(),
         })
     }
 
@@ -1598,6 +1612,9 @@ async fn grant_share(
     if let Err(e) = reshare::allow(engine.pool(), id, bits & 16 != 0).await {
         return ocs_from(uri, e.into());
     }
+    if let Some(refused) = keep_note(ctx, uri, p, id).await {
+        return refused;
+    }
     match ctx.user_share(id).await {
         Some(g) => ocs(uri, StatusCode::OK, "", ctx.render_user(&g, item).await),
         None => ocs_error(
@@ -1709,6 +1726,9 @@ async fn update_user_share(
             return ocs_from(uri, e.into());
         }
     }
+    if let Some(refused) = keep_note(ctx, uri, p, g.id).await {
+        return refused;
+    }
     match ctx.user_share(g.id).await {
         Some(g) => match ctx.render_user_share(&g).await {
             Some(v) => ocs(uri, StatusCode::OK, "", v),
@@ -1716,6 +1736,21 @@ async fn update_user_share(
         },
         None => unknown(),
     }
+}
+
+/// Keep the `note` of the request, if it has one, with the share `id`, which
+/// the caller has just been let make or change.
+async fn keep_note(
+    ctx: &Ctx,
+    uri: &Uri,
+    p: &HashMap<String, String>,
+    id: Uuid,
+) -> Option<Response> {
+    let e = share_notes::write(ctx.state.authorization.pool(), id, p.get("note")?)
+        .await
+        .err()?;
+    let e = AppError::internal_error(format!("share note: {e}"));
+    Some(ocs_from(uri, e))
 }
 
 async fn recipient_of(ctx: &Ctx, id: Uuid) -> Option<SubjectDto> {

@@ -2151,6 +2151,14 @@ const STEPS: &[(i32, &str)] = &[
          ALTER TABLE inplace.nc_import_tags
              ADD COLUMN groups_done BOOLEAN NOT NULL DEFAULT false;",
     ),
+    (
+        220,
+        // What the owner tells the recipients of a share (`share_notes`).
+        "CREATE TABLE inplace.nc_grant_notes (
+             grant_id UUID PRIMARY KEY REFERENCES storage.role_grants(id) ON DELETE CASCADE,
+             note     TEXT NOT NULL
+         );",
+    ),
 ];
 
 /// Arbitrary, fixed: the advisory-lock key of the layer's migrator.

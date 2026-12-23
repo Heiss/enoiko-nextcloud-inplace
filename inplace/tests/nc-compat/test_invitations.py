@@ -224,3 +224,28 @@ def test_answering_by_the_link_in_the_mail(target, two):
     assert status() == "TENTATIVE"
     alice.call("DELETE", path)
     assert "There was an error" in requests.get(f"{page}/accept/{links['accept']}").text
+
+
+def test_changes_on_the_page_of_enoiko(target, two):
+    """The web page saves over an API of its own, and told nobody."""
+    if target.get("target") != "enoiko":
+        pytest.skip("Enoiko's own page")
+    alice, bob, uid, path = two
+    alice.put(path, _event(uid, summary=uid))
+    cred = target["users"]["Alice"]
+    r = requests.post(f"{alice.base}/api/auth/login",
+                      json={"username": cred["login"], "password": cred["password"]})
+    page = {"Authorization": f"Bearer {r.json()['access_token']}"}
+    api = f"{alice.base}/api/calendars"
+    day = {"start": "2037-01-01T00:00:00Z", "end": "2037-02-01T00:00:00Z"}
+    events = [e for c in requests.get(api, headers=page).json()
+              for e in requests.get(f"{api}/{c['id']}/events", headers=page, params=day).json()]
+    event = next(e for e in events if e["summary"] == uid)
+    at = f"{api}/{event['calendar_id']}/events/"
+    r = requests.put(at + event["id"], headers=page, json={
+        "summary": "Plan B", "start_time": "2037-01-12T10:00:00Z", "end_time": "2037-01-12T11:00:00Z"})
+    assert r.status_code == 200, r.text
+    text = bob.get(bob.find(uid))
+    assert "SUMMARY:Plan B\n" in text and "20370112T100000" in text
+    assert requests.delete(at + r.json()["id"], headers=page).status_code == 204
+    assert "STATUS:CANCELLED" in bob.get(bob.find(uid))

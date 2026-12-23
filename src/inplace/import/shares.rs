@@ -37,6 +37,7 @@ use crate::inplace::federation::outgoing;
 use crate::inplace::federation::reshare::{self as passed_on, PassedOn};
 use crate::inplace::link_rights;
 use crate::inplace::share_mail::{self, Sent};
+use crate::inplace::share_notes;
 use crate::inplace::share_numbers;
 use crate::inplace::shares::{Meta, asks_for_files, role_for, write_meta};
 use crate::inplace::{grant_rights, reshare};
@@ -617,6 +618,9 @@ impl Run<'_> {
             grant_rights::write(&self.dst.pool, grant, bits)
                 .await
                 .map_err(|e| e.to_string())?;
+            share_notes::write(&self.dst.pool, grant, &r.text("note"))
+                .await
+                .map_err(db)?;
             if bits & SHARE != 0 {
                 reshare::allow(&self.dst.pool, grant, true)
                     .await

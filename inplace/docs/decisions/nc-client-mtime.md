@@ -44,8 +44,8 @@ upstream's one parser (seam in `interfaces/nextcloud/mod.rs`):
 
 Kept from upstream, on purpose:
 
-* **The one-hour future limit.** It stops a broken clock from pinning a
-  file to the top of every listing. Nextcloud has no such limit.
+* ~~The one-hour future limit.~~ Superseded by
+  [dates in the future](nc-client-mtime-future.md).
 * **Ignoring other malformed values.** `abc` is still ignored instead of
   refused.
 * **The 2000 floor on REST uploads.** Those uploads are not Nextcloud

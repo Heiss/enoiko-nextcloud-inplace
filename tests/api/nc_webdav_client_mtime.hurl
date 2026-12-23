@@ -356,22 +356,19 @@ an old file
 HTTP 201
 
 
-# D2 — 4102444800 = 2100-01-01T00:00:00Z, far beyond the one-hour
-# future slack. A fixed far-future constant rather than a computed
-# `now + 2h`, which Hurl cannot express; the assertion is unaffected by
-# when the suite runs. Catches a badly-set client clock, which would
-# otherwise pin the file to the top of every newest-first listing
-# permanently.
+# D2 — inplace seam: 4102444800 = 2100-01-01T00:00:00Z, refused by
+# upstream, accepted by Nextcloud: a file from a computer whose clock was
+# wrong must sync, too.
 PUT {{base_url}}/remote.php/dav/files/{{username}}/nc-mtime-future.txt
 Content-Type: text/plain
 X-OC-Mtime: 4102444800
 [BasicAuth]
 {{nc_username}}: {{nc_password}}
 ```
-should be refused
+a file from the future
 ```
 
-HTTP 400
+HTTP 201
 
 
 # D3 — A refused PUT must not have created the file. The handler
@@ -512,8 +509,16 @@ DELETE {{base_url}}/remote.php/dav/files/{{username}}/nc-mtime-1999.txt
 HTTP 204
 
 
+# inplace seam: D2's 2100 probe was created.
+DELETE {{base_url}}/remote.php/dav/files/{{username}}/nc-mtime-future.txt
+[BasicAuth]
+{{nc_username}}: {{nc_password}}
+
+HTTP 204
+
+
 # D4's probe DID get created (the malformed header was ignored, not
-# refused), so unlike D1/D2 it needs cleaning up.
+# refused), so unlike D1 it needs cleaning up.
 DELETE {{base_url}}/remote.php/dav/files/{{username}}/nc-mtime-garbage.txt
 [BasicAuth]
 {{nc_username}}: {{nc_password}}
