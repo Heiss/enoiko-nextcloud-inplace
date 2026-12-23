@@ -36,12 +36,15 @@ shared with it.
 made them there, with their expiry date. Recipients are not notified.
 
 **Public links keep their address**: the token, password (Argon2 hash),
-expiry date, label, note and download limit with its count.
+expiry date, label, note and download limit with its count, and what
+visitors may do, up to only uploading
+([links that take uploads](nc-resharing-and-link-uploads.md)). Such a link
+never has a grant on the folder, not even while it is imported. The right to
+share on comes over with a share, too.
 `/index.php/s/<token>` and `…/download` lead to the link's page.
 
 **Never more than before.** Left out, and counted in the report:
 
-* links that only take uploads — as an Enoiko link they would show the folder;
 * shares that forbid downloading, which Enoiko cannot enforce;
 * expired and declined shares, and links whose password hash is too old;
 * public calendar links, federated, team and chat shares: no counterpart.
@@ -53,7 +56,7 @@ respect.
 # Consequences
 
 * Some shares give less than before, also counted: recipients of a folder can
-  add and change but not delete, and links are read-only.
+  add and change but not delete.
 * Where a recipient had the item in their own tree, or that they had removed it
   from there, is kept (`inplace.nc_share_targets`) for the day shared items appear in the
   recipient's Nextcloud tree; until then they are under "Shared" in the web UI,

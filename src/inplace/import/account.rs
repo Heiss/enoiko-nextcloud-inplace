@@ -216,6 +216,9 @@ pub async fn import(
     two_factor::import(src, dst, &acc.uid, id, &mut rep).await?;
     files::import(src, dst, &acc.uid, id, &drive.drive, &mut rep).await?;
     pim::import(src, dst, &acc.uid, id, &mut rep).await?;
+    if src.has_table("recent_contact").await? {
+        pim::recent(src, dst, &acc.uid, id, &mut rep).await?;
+    }
     online_status(src, dst, &acc.uid, id).await?;
     dashboard(src, dst, &acc.uid, id).await?;
     let rules = flow::import(src, dst, flow::Owner::Account(&acc.uid, id), None).await?;
