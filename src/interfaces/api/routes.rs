@@ -1028,6 +1028,7 @@ pub fn create_api_routes(app_state: &Arc<AppState>) -> GatedRouter<Arc<AppState>
         .merge(crate::inplace::oauth2_api::admin_routes())
         .merge(crate::inplace::impersonate::admin_routes())
         .merge(crate::inplace::flow::web::admin_routes())
+        .merge(crate::inplace::theming::admin_routes())
         .with_state(app_state.clone());
     router = router.nest(
         "/admin",

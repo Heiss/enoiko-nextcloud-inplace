@@ -103,6 +103,7 @@ pub fn routes(
         .merge(provisioning::routes(state.clone()))
         .merge(shares::routes(state.clone()))
         .merge(links::routes())
+        .merge(theming::routes())
         .merge(public_dav::routes())
         .merge(avatars::routes(state))
         .merge(previews::public_routes())
