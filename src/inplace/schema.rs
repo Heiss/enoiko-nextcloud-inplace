@@ -966,6 +966,20 @@ const STEPS: &[(i32, &str)] = &[
          );
          CREATE INDEX nc_federated_reshares_user ON inplace.nc_federated_reshares (user_id);",
     ),
+    (
+        31,
+        // nc_remote_favorites: favorites inside a federated mount
+        // (src/inplace/federation/mount_props.rs). They stay at the
+        // recipient's server, as on Nextcloud, keyed by the path inside the
+        // share; gone with the share.
+        "CREATE TABLE inplace.nc_remote_favorites (
+            user_id         UUID NOT NULL REFERENCES auth.users (id) ON DELETE CASCADE,
+            remote_share_id BIGINT NOT NULL
+                REFERENCES inplace.nc_remote_shares (id) ON DELETE CASCADE,
+            path            TEXT NOT NULL,
+            PRIMARY KEY (user_id, remote_share_id, path)
+         );",
+    ),
     // 100-199: the Nextcloud importer (src/inplace/import/).
     (
         100,

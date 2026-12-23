@@ -18,6 +18,7 @@
 pub mod incoming;
 pub mod keys;
 pub mod mount;
+pub mod mount_props;
 pub mod outgoing;
 pub mod remote_shares;
 pub mod reshare;
