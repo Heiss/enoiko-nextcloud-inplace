@@ -2,8 +2,8 @@
 //! (`hovercard/v1`), and the list of fields an account has.
 //!
 //! Who may see a profile at all is upstream's rule for looking at an
-//! account (`get_user_profile`): Nextcloud shows it to everyone who has an
-//! account, and what is `show` even to visitors.
+//! account (`get_user_profile`). Visitors have the page only (`web`), as on
+//! Nextcloud: these addresses are 401 to them.
 
 use std::sync::Arc;
 
@@ -15,9 +15,11 @@ use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::get;
 use chrono::Duration;
 use serde_json::{Value, json};
+use sqlx::PgPool;
 use uuid::Uuid;
 
-use super::{Profile, links};
+use super::{Profile, Viewer, links};
+use crate::application::dtos::user_dto::PublicUserDto;
 use crate::application::ports::scope_ports::{Access, Condition, Op, Scope};
 use crate::application::services::scope_table::{PolicyRegistry, Site};
 use crate::common::di::AppState;
@@ -132,10 +134,42 @@ pub async fn look(state: &AppState, caller: Uuid, uid: &str) -> Option<Seen> {
         )
         .await
         .ok()?;
-    let id = Uuid::parse_str(&account.id).ok()?;
-    let uid =
-        crate::inplace::nc_uid::resolve(Some(pool), id, &Arc::from(account.username.as_deref()?))
-            .await;
+    seen(pool, Uuid::parse_str(&account.id).ok()?, account).await
+}
+
+/// The account with this Nextcloud uid as a visitor may see it: a person's,
+/// in use, with a page. Where the operator hides accounts from each other,
+/// visitors see none.
+pub async fn visit(state: &AppState, uid: &str) -> Option<Seen> {
+    if !super::on_here() || !state.core.config.features.expose_system_users {
+        return None;
+    }
+    let pool = state.db_pool.as_ref()?;
+    let username: String = sqlx::query_scalar(
+        "SELECT u.username::text
+           FROM auth.users u LEFT JOIN inplace.nc_uids n ON n.user_id = u.id
+          WHERE u.active AND NOT u.is_external AND u.username IS NOT NULL
+            AND lower(coalesce(n.nc_uid, u.username)) = lower($1)",
+    )
+    .bind(uid)
+    .fetch_optional(pool.as_ref())
+    .await
+    .ok()??;
+    let account = state
+        .auth_service
+        .as_ref()?
+        .auth_application_service
+        .get_user_by_username(&username)
+        .await
+        .ok()?;
+    seen(pool, Uuid::parse_str(&account.id).ok()?, account)
+        .await
+        .filter(|s| s.profile.is_on())
+}
+
+async fn seen(pool: &PgPool, id: Uuid, account: PublicUserDto) -> Option<Seen> {
+    let username = Arc::from(account.username.as_deref()?);
+    let uid = crate::inplace::nc_uid::resolve(Some(pool), id, &username).await;
     Some(Seen {
         id,
         name: crate::inplace::nc_profile::display_name(Some(pool), id, &uid).await,
@@ -171,12 +205,12 @@ async fn profile(
     if !p.is_on() {
         return refused(&uri, StatusCode::BAD_REQUEST);
     }
-    let own = seen.id == user.id;
+    let viewer = Viewer::of(user.id, seen.id);
     let said = |field: &str| {
         let value = p.value(field);
-        (!value.is_empty() && p.shows(field, own)).then_some(value)
+        (!value.is_empty() && p.shows(field, viewer)).then_some(value)
     };
-    let actions: Vec<Value> = links(p, seen.email.as_deref(), own)
+    let actions: Vec<Value> = links(p, seen.email.as_deref(), viewer)
         .into_iter()
         .map(|l| {
             json!({
@@ -191,9 +225,9 @@ async fn profile(
         "userId": seen.uid,
         "address": said("address"),
         "biography": said("biography"),
-        "displayname": p.shows("displayname", own).then_some(&*seen.name),
+        "displayname": p.shows("displayname", viewer).then_some(&*seen.name),
         "headline": said("headline"),
-        "isUserAvatarVisible": p.shows("avatar", own),
+        "isUserAvatarVisible": p.shows("avatar", viewer),
         "organisation": said("organisation"),
         "pronouns": said("pronouns"),
         "role": said("role"),
@@ -228,7 +262,7 @@ async fn card(
         Some(pool) => Profile::load(pool, user.id).await.unwrap_or_default(),
         None => Profile::default(),
     };
-    let own = seen.id == user.id;
+    let viewer = Viewer::of(user.id, seen.id);
     let mut actions = Vec::new();
     if seen.profile.is_on() {
         actions.push(json!({
@@ -247,7 +281,7 @@ async fn card(
         "hyperlink": "#",
         "appId": "timezone",
     }));
-    if let Some(email) = seen.email.filter(|_| seen.profile.shows("email", own)) {
+    if let Some(email) = seen.email.filter(|_| seen.profile.shows("email", viewer)) {
         actions.push(json!({
             "title": email,
             "icon": icon(&state, "mail"),

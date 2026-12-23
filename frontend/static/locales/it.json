@@ -2220,7 +2220,7 @@
     "saved": "Profilo salvato.",
     "invalid": "Non è valido: {{field}}",
     "title": "Dati personali",
-    "hint": "Le altre persone su questo server vedono questi dati nella tua pagina del profilo. Per ogni voce decidi tu chi.",
+    "hint": "Questi dati sono nella tua pagina del profilo, che chiunque può aprire senza accedere. Per ogni voce decidi tu chi la vede.",
     "enabled": "Mostra la mia pagina del profilo",
     "view": "Vedi la mia pagina del profilo",
     "visible": "Chi lo vede",

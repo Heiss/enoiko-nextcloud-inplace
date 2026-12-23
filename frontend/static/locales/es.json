@@ -2220,7 +2220,7 @@
     "saved": "Perfil guardado.",
     "invalid": "Esto no es válido: {{field}}",
     "title": "Datos personales",
-    "hint": "Otras personas de este servidor ven esto en su página de perfil. Usted decide quién ve cada dato.",
+    "hint": "Esto aparece en su página de perfil, que cualquiera puede abrir sin iniciar sesión. Usted decide quién ve cada dato.",
     "enabled": "Mostrar mi página de perfil",
     "view": "Ver mi página de perfil",
     "visible": "Quién lo ve",

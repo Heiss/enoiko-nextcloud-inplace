@@ -2322,7 +2322,7 @@
     "saved": "Profile saved.",
     "invalid": "This is not valid: {{field}}",
     "title": "Personal details",
-    "hint": "Other people on this server see this on your profile page. For each entry you decide who.",
+    "hint": "This is on your profile page, which anyone can open without signing in. For each entry you decide who sees it.",
     "enabled": "Show my profile page",
     "view": "View my profile page",
     "visible": "Who sees it",

@@ -2220,7 +2220,7 @@
     "saved": "Profil zapisany.",
     "invalid": "To jest nieprawidłowe: {{field}}",
     "title": "Dane osobowe",
-    "hint": "Inne osoby na tym serwerze widzą to na Twojej stronie profilu. Przy każdym wpisie decydujesz, kto.",
+    "hint": "To jest na Twojej stronie profilu, którą każdy może otworzyć bez logowania. Przy każdym wpisie decydujesz, kto go widzi.",
     "enabled": "Pokaż moją stronę profilu",
     "view": "Zobacz moją stronę profilu",
     "visible": "Kto to widzi",
