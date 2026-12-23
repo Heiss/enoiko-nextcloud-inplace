@@ -21,6 +21,7 @@
 	import Icon from '$lib/icons/Icon.svelte';
 	// inplace seam: TOTP card (frontend/src/lib/inplace/).
 	import TotpCard from '$lib/inplace/TotpCard.svelte';
+	import PaperlessCard from '$lib/inplace/PaperlessCard.svelte';
 	import { confirmDialog } from '$lib/stores/dialogs.svelte';
 	import { serverConfig } from '$lib/stores/serverConfig.svelte';
 	import { session } from '$lib/stores/session.svelte';
@@ -403,6 +404,8 @@
 			<!-- inplace seam: TOTP second factor for password accounts. -->
 			<TotpCard />
 		{/if}
+		<!-- inplace seam: Nextcloud's integration_paperless (connected accounts). -->
+		<PaperlessCard />
 
 		<!--
 				OIDC identity link / unlink card. See

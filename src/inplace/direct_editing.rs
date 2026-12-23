@@ -353,30 +353,12 @@ async fn by_number(state: &AppState, nc_id: i64) -> Option<Uuid> {
 }
 
 /// The Nextcloud number of the file at `path` in the account's tree, as
-/// its clients see it (share mounts included).
+/// its clients see it (share mounts included); none for a folder.
 async fn number_at(state: &Arc<AppState>, session: &SharedNcSession, path: &str) -> Option<i64> {
-    let body = r#"<?xml version="1.0"?><d:propfind xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns"><d:prop><oc:fileid/><d:resourcetype/></d:prop></d:propfind>"#;
-    let r = super::files::own_dav(
-        state,
-        session,
-        "PROPFIND",
-        path.trim_start_matches('/'),
-        &[("depth", "0".to_owned())],
-        Body::from(body),
-    )
-    .await
-    .ok()?;
-    if r.status() != StatusCode::MULTI_STATUS {
-        return None;
+    match super::files::number_at(state, session, path).await? {
+        (n, false) => Some(n),
+        (_, true) => None,
     }
-    let bytes = axum::body::to_bytes(r.into_body(), 64 * 1024).await.ok()?;
-    let xml = String::from_utf8_lossy(&bytes);
-    if xml.contains("collection") {
-        return None;
-    }
-    let start = xml.find("fileid>")? + "fileid>".len();
-    let end = xml[start..].find('<')?;
-    xml[start..start + end].trim().parse().ok()
 }
 
 /// The link to the editor for file `file`, once the account may read it.

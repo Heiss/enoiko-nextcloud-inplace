@@ -35,6 +35,8 @@
 	import DrivePicker from '$lib/components/DrivePicker.svelte';
 	import BrandMark from '$lib/components/BrandMark.svelte';
 	import Banner from '$lib/components/Banner.svelte';
+	// inplace seam: impersonation banner (src/inplace/impersonate.rs).
+	import ImpersonationBanner from '$lib/inplace/ImpersonationBanner.svelte';
 	import AboutDialog from '$lib/components/AboutDialog.svelte';
 	import MobileNav from '$lib/components/MobileNav.svelte';
 	import MusicPlayer from '$lib/components/MusicPlayer.svelte';
@@ -1595,6 +1597,9 @@
 		bind:this={contentEl}
 		use:dragAutoScroll
 	>
+		{#if session.user}<ImpersonationBanner
+				username={session.user.username ?? session.user.email ?? ''}
+			/>{/if}
 		{#if !online}
 			<Banner
 				severity="warning"

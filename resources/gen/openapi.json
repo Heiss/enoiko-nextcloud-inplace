@@ -6,7 +6,7 @@
     "license": {
       "name": "MIT"
     },
-    "version": "0.10.2-test1"
+    "version": "0.11.0"
   },
   "paths": {
     "/api/address-books": {
@@ -3096,6 +3096,70 @@
           },
           "404": {
             "description": "Job not registered",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-enoiko-policy": {
+          "principal": "user",
+          "role": "admin",
+          "scope": [
+            "admin:rw"
+          ]
+        }
+      }
+    },
+    "/api/admin/nextcloud/impersonate": {
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "POST /api/admin/nextcloud/impersonate — sign in as another account.",
+        "description": "Requires the deployment administrator role; enforced by the compiled policy declared on the `/api/admin` nest.",
+        "operationId": "impersonate",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ImpersonateRequestDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "A session for the account; cookies are set",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthResponseDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed for this account",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "User not found",
             "content": {
               "application/json": {
                 "schema": {
@@ -6944,6 +7008,240 @@
           "role": null,
           "scope": [
             "account:rw"
+          ]
+        }
+      }
+    },
+    "/api/auth/nextcloud/impersonation": {
+      "get": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "GET /api/auth/nextcloud/impersonation — is this session an impersonation?",
+        "operationId": "get_impersonation",
+        "responses": {
+          "200": {
+            "description": "Who impersonates this session, if anyone",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImpersonationDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-enoiko-policy": {
+          "principal": "user",
+          "role": null,
+          "scope": "none"
+        }
+      }
+    },
+    "/api/auth/nextcloud/impersonation/end": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "POST /api/auth/nextcloud/impersonation/end — back to the administrator.",
+        "operationId": "end_impersonation",
+        "responses": {
+          "200": {
+            "description": "The administrator's new session; cookies are set",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthResponseDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The administrator may no longer sign back in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "This session is no impersonation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-enoiko-policy": {
+          "principal": "user",
+          "role": null,
+          "scope": "none"
+        }
+      }
+    },
+    "/api/auth/nextcloud/paperless": {
+      "get": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "GET /api/auth/nextcloud/paperless — the caller's Paperless settings.",
+        "operationId": "get_paperless",
+        "responses": {
+          "200": {
+            "description": "The caller's Paperless settings",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaperlessConfigDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-enoiko-policy": {
+          "principal": "user",
+          "role": null,
+          "scope": [
+            "files:ro"
+          ]
+        }
+      },
+      "put": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "PUT /api/auth/nextcloud/paperless — set the caller's Paperless.",
+        "operationId": "set_paperless",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetPaperlessConfigDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Stored",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaperlessConfigDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not an http(s) address",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-enoiko-policy": {
+          "principal": "user",
+          "role": null,
+          "scope": [
+            "files:ro"
+          ]
+        }
+      }
+    },
+    "/api/auth/nextcloud/paperless/send/{file_id}": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "POST /api/auth/nextcloud/paperless/send/{file_id} — send a file.",
+        "operationId": "send_to_paperless",
+        "parameters": [
+          {
+            "name": "file_id",
+            "in": "path",
+            "description": "The file to send",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Paperless took the file"
+          },
+          "400": {
+            "description": "Paperless is not configured, or its address is not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such file",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Paperless refused or was unreachable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-enoiko-policy": {
+          "principal": "user",
+          "role": null,
+          "scope": [
+            "files:ro"
           ]
         }
       }
@@ -25488,6 +25786,44 @@
           }
         }
       },
+      "ImpersonateRequestDto": {
+        "type": "object",
+        "required": [
+          "user_id"
+        ],
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The account to sign in as (its id)."
+          }
+        }
+      },
+      "ImpersonationDto": {
+        "type": "object",
+        "properties": {
+          "impersonator": {
+            "$ref": "#/components/schemas/ImpersonatorDto",
+            "description": "Who started the impersonation of the calling session; absent when\nthe session is no impersonation."
+          }
+        }
+      },
+      "ImpersonatorDto": {
+        "type": "object",
+        "required": [
+          "id",
+          "username"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "username": {
+            "type": "string"
+          }
+        }
+      },
       "IncomingGrantOrderBy": {
         "type": "string",
         "description": "Sort axis for `GET /api/grants/incoming/resources` — the `/shared-with-me`\nlisting (§7).\n\n**Separate from [`OutgoingGrantOrderBy`] on purpose.** The two grant\nlistings accept disjoint sets apart from `Name`/`Type`: \"who granted this\nto me\" only exists on the incoming side, \"who did I grant it to\" only on\nthe outgoing side. They shared one `Option<String>` field until §7 part\n3f, with each handler validating its own set by hand — which is how the\nplan's own spec came to list only two of the four values this endpoint\nactually accepts.",
@@ -26965,6 +27301,23 @@
             "type": "integer",
             "description": "Requested page size",
             "minimum": 0
+          }
+        }
+      },
+      "PaperlessConfigDto": {
+        "type": "object",
+        "required": [
+          "url",
+          "token_set"
+        ],
+        "properties": {
+          "token_set": {
+            "type": "boolean",
+            "description": "Whether an API token is stored. The token itself is never sent back."
+          },
+          "url": {
+            "type": "string",
+            "description": "The Paperless-ngx address; empty when not configured."
           }
         }
       },
@@ -29211,6 +29564,21 @@
             "type": "string",
             "format": "date-time",
             "description": "In the future."
+          }
+        }
+      },
+      "SetPaperlessConfigDto": {
+        "type": "object",
+        "required": [
+          "url"
+        ],
+        "properties": {
+          "token": {
+            "type": "string",
+            "description": "A new API token; empty keeps the stored one."
+          },
+          "url": {
+            "type": "string"
           }
         }
       },

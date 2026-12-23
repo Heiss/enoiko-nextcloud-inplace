@@ -83,3 +83,7 @@ Measured on the reference (35.0.4):
 
 `inplace/tests/nc-compat/test_provisioning.py` passes on both targets;
 `test_password_door_guards` pins the door's guards on Enoiko.
+
+Update (2026-12-23): the capabilities carry `provisioning_api` as the
+reference does (the account fields and their scopes are answered by
+`one_user`).

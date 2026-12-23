@@ -37,6 +37,10 @@ def test_notifications_and_theming(target):
     for key in ("primaryColor", "backgroundColor", "background-text", "color", "color-text"):
         assert t[key].startswith("#"), key
     assert t["inverted"] is False and t["enabledThemes"] == ["default"]
+    # Nextcloud's default colour, so the apps look as before the move.
+    # Regression it caught: upstream's own blue (#0082c9) was answered.
+    for key in ("color", "primaryColor", "color-element", "defaultPrimaryColor"):
+        assert t[key] == "#00679e", (key, t[key])
 
 
 def test_parallel_chunks(target):

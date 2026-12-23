@@ -47,6 +47,12 @@
 * [Incoming shares are mounted into the recipient's Nextcloud tree](nc-share-mounts.md) - per-recipient target paths (inplace.nc_share_targets); requests below a mount run against the owner's folder; DELETE of the mount root never reaches the owner's data.
 * [Accounts that had TOTP in Nextcloud keep a second factor](nc-totp.md) - native TOTP for password accounts: login second step, enrolment, backup codes; the importer keeps the secrets; app passwords and OIDC unaffected.
 * [Nextcloud OAuth2 clients keep working against the fork](nc-oauth2.md) - authorize and token endpoints of the oauth2 app, measured on the reference; every grant is backed by an Enoiko app password.
+* [Administrators can impersonate an account](nc-impersonate.md) - Nextcloud's impersonate app: switch from the users table and back, its refusals and messages kept; audit lines for every attempt.
+* [Accounts are told about sign-ins from unusual networks](nc-suspicious-login.md) - Nextcloud's suspicious_login: a rule over sixty days of sign-in history in place of its model; notification, mail and throttling as measured.
+* [Files can be sent to Paperless-ngx](nc-paperless.md) - Nextcloud's integration_paperless: its two OCS calls as measured, a settings card and a file menu entry; local addresses only when the operator allows them.
+* ["Import contacts" from a vCard file](nc-contacts-import.md) - the Contacts app's import call as measured, advertised through client_integration for the desktop client's file menu.
+* [The server reports Nextcloud 35.0.4 and its default colour](nc-version.md) - what the apps enable features by, and the colour they tint themselves with.
+* [Avatars answer at Nextcloud's other addresses](nc-avatar-addresses.md) - /avatar/<user>/<size> and the dark variants.
 * [App passwords may create shares and public links, as on Nextcloud](nc-app-password-sharing.md) - Nextcloud pairings carry sharing:rw; hand-made app passwords keep sharing:ro.
 * [Activity app, recorded from the file tables](nc-activity.md) - the activity API, filled from triggers on the file tables and fanned out per user.
 * [Dashboard API with the widgets the layer can fill](nc-dashboard.md) - activity, favourite files and recent statuses widgets; layout and statuses.

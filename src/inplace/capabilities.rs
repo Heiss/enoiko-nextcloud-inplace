@@ -42,6 +42,28 @@ pub fn extend(payload: &mut Value, base_url: &str, min_password_length: u8) {
     caps.insert("notifications".into(), notifications());
     // System tags are served (`super::dav::systemtags`).
     caps.insert("systemtags".into(), json!({ "enabled": true }));
+    // The account fields' visibility scopes `cloud/users/{userid}` answers
+    // (`super::ocs_user`), as the reference advertises them.
+    caps.insert(
+        "provisioning_api".into(),
+        json!({
+            "version": "2.0.0",
+            "AccountPropertyScopesVersion": 2,
+            "AccountPropertyScopesFederatedEnabled": true,
+            "AccountPropertyScopesPublishedEnabled": false,
+        }),
+    );
+    // The desktop client's file menu offers these actions
+    // (`super::dav::contacts_import`).
+    caps.insert(
+        "client_integration".into(),
+        json!({ "contacts": { "version": 0.1, "context-menu": [{
+            "name": "Import contacts",
+            "url": "/ocs/v2.php/apps/contacts/api/v1/import/{fileId}",
+            "method": "POST",
+            "mimetype_filters": "text/vcard",
+        }] } }),
+    );
     // Nextcloud's answer when the caller is not being slowed down; the
     // clients only read it to explain a delay.
     caps.insert(
@@ -89,17 +111,31 @@ pub fn extend(payload: &mut Value, base_url: &str, min_password_length: u8) {
         );
         files.insert("windows_compatible_filenames".into(), false.into());
         files.insert("blacklisted_files".into(), json!([".htaccess"]));
+        // No file conversions are offered; Nextcloud lists none either
+        // without a conversion provider.
+        files.insert("file_conversions".into(), json!([]));
     }
     if let Some(core) = caps.get_mut("core").and_then(Value::as_object_mut) {
         // Served by `super::legacy_webdav`, as Nextcloud reports it.
         core.insert("webdav-root".into(), "remote.php/webdav".into());
         // `GET /ocs/v2.php/core/getapppassword` exists.
         core.insert("can-create-app-token".into(), true.into());
+        // Accounts keep no language, locale or time zone of their own;
+        // Nextcloud's answer for an account that set none.
+        core.insert(
+            "user".into(),
+            json!({ "language": "", "locale": "", "timezone": "UTC" }),
+        );
     }
     if let Some(dav) = caps.get_mut("dav").and_then(Value::as_object_mut) {
         // `POST /remote.php/dav/bulk` (`super::bulk_upload`); the desktop
         // client batches small files only when this is advertised.
         dav.insert("bulkupload".into(), "1.0".into());
+        // SEARCH filters and sorts on these (`super::dav::search`); the
+        // apps sort their media view by upload time only when told.
+        // Creation time is not stored, so it is not advertised.
+        dav.insert("search_supports_upload_time".into(), true.into());
+        dav.insert("search_supports_last_activity".into(), true.into());
     }
     if let Some(theming) = caps.get_mut("theming").and_then(Value::as_object_mut) {
         // The product name the clients show; decision nc-productname.md.
@@ -122,11 +158,29 @@ fn notifications() -> Value {
     })
 }
 
+/// Nextcloud's default primary colour.
+const NC_COLOR: &str = "#00679e";
+/// The colour upstream answers.
+const UPSTREAM_COLOR: &str = "#0082c9";
+
 /// The theming keys Nextcloud 35 adds beside upstream's, derived from
 /// upstream's colours so the apps tint themselves with the instance's
 /// colour rather than their built-in blue. Keys upstream already set are
 /// kept.
 fn complete_theming(theming: &mut serde_json::Map<String, Value>) {
+    // Upstream's colour is a constant, not a setting: answer Nextcloud's
+    // default instead, so the apps keep the colour they had.
+    for k in [
+        "color",
+        "color-element",
+        "color-element-bright",
+        "color-element-dark",
+        "background",
+    ] {
+        if theming.get(k).and_then(Value::as_str) == Some(UPSTREAM_COLOR) {
+            theming.insert(k.into(), NC_COLOR.into());
+        }
+    }
     let text = |k: &str, d: &str| -> String {
         theming
             .get(k)
@@ -134,7 +188,7 @@ fn complete_theming(theming: &mut serde_json::Map<String, Value>) {
             .unwrap_or(d)
             .to_owned()
     };
-    let color = text("color", "#0082c9");
+    let color = text("color", NC_COLOR);
     let color_text = text("color-text", "#ffffff");
     let background = match theming.get("background").and_then(Value::as_str) {
         Some(b) if b.starts_with('#') => b.to_owned(),
@@ -261,8 +315,17 @@ mod tests {
         );
         assert_eq!(caps["core"]["webdav-root"], "remote.php/webdav");
         assert_eq!(caps["dav"]["bulkupload"], "1.0");
+        // SEARCH is served (decision nc-dav-search.md); the apps read these
+        // before sorting their media view by upload time.
+        assert_eq!(caps["dav"]["search_supports_upload_time"], true);
+        assert_eq!(caps["dav"].get("search_supports_creation_time"), None);
+        assert_eq!(caps["core"]["user"]["timezone"], "UTC");
         assert_eq!(caps["theming"]["name"], "Nextcloud");
         assert_eq!(caps["systemtags"]["enabled"], true);
+        assert_eq!(
+            caps["client_integration"]["contacts"]["context-menu"][0]["url"],
+            "/ocs/v2.php/apps/contacts/api/v1/import/{fileId}"
+        );
         // Push is served (decision nc-push.md); without `devices` the
         // phone apps never registered for it.
         assert_eq!(caps["notifications"]["push"][0], "devices");
