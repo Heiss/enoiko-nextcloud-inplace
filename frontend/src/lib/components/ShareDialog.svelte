@@ -37,6 +37,7 @@
 	import type { GrantTargetType } from '$lib/api/endpoints/grants';
 	// inplace seam: the download limit of an existing link (frontend/src/lib/inplace/).
 	import DownloadLimitButton from '$lib/inplace/DownloadLimitButton.svelte';
+	import LinkAccessSelect from '$lib/inplace/LinkAccessSelect.svelte';
 	import Icon from '$lib/icons/Icon.svelte';
 	import Modal from '$lib/components/Modal.svelte';
 	import UserVignette from '$lib/components/UserVignette.svelte';
@@ -1462,7 +1463,8 @@
 							>
 								<Icon name={s.has_password ? 'lock' : 'lock-open'} />
 							</button>
-							<!-- inplace seam: the download limit of an existing link. -->
+							<!-- inplace seam: what visitors may do, and the download limit. -->
+							<LinkAccessSelect share={s} />
 							<DownloadLimitButton
 								share={s}
 								onchange={async () => {

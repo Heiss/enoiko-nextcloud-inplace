@@ -444,7 +444,16 @@
     "inherited_link_on_drive_title": "هذا الرابط موجود على محرك الأقراص \"{{name}}\"",
     "inherited_link_manage": "افتح \"{{name}}\" لإدارة هذا الرابط أو إزالته",
     "inherited_from_folder_title": "موروث من المجلد \"{{name}}\" — افتحه لتغيير ذلك",
-    "inherited_from_drive_title": "موروث من محرك الأقراص \"{{name}}\" — غيّره في إعدادات محرك الأقراص"
+    "inherited_from_drive_title": "موروث من محرك الأقراص \"{{name}}\" — غيّره في إعدادات محرك الأقراص",
+    "link_access": "ما يمكن لزوار هذا الرابط فعله",
+    "link_access_read": "العرض فقط",
+    "link_access_edit": "العرض والرفع والتعديل",
+    "link_access_drop": "الرفع فقط دون رؤية أي شيء",
+    "link_access_custom": "حدّده تطبيق آخر",
+    "drop_title": "رفع الملفات إلى «{{name}}»",
+    "drop_hint": "لا يرى ما ترفعه إلا مالك المجلد.",
+    "drop_name": "اسمك (اختياري)",
+    "link_edit_failed": "تعذّر ذلك. ربما الاسم مستخدم بالفعل."
   },
   "share_dialogTitle": "رابط المشاركة",
   "share_linkLabel": "رابط المشاركة:",

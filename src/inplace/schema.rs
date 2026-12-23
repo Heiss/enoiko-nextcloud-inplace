@@ -1493,26 +1493,39 @@ const STEPS: &[(i32, &str)] = &[
          DECLARE
              s RECORD;
          BEGIN
+             -- Links by their own row: the grant of one that takes uploads
+             -- without showing anything is not on the folder (step 209).
              FOR s IN
-                 SELECT g.id, g.subject_type::text AS subject_type, g.subject_id,
-                        d.default_for_user AS owner
+                 SELECT l.id
+                   FROM storage.shares l
+                   LEFT JOIN storage.folders fo
+                          ON l.item_type = 'folder' AND fo.id = l.item_id::uuid
+                   LEFT JOIN storage.files fi
+                          ON l.item_type = 'file' AND fi.id = l.item_id::uuid
+                   JOIN storage.drives d ON d.id = COALESCE(fo.drive_id, fi.drive_id)
+                  WHERE l.created_by = who
+                    AND d.kind = 'personal' AND d.default_for_user <> who
+                    AND NOT EXISTS (
+                        SELECT 1 FROM inplace.nc_reshare_roles(
+                            who, l.item_type, COALESCE(fo.id, fi.id)))
+             LOOP
+                 DELETE FROM storage.shares WHERE id = s.id;
+             END LOOP;
+             FOR s IN
+                 SELECT g.id, d.default_for_user AS owner
                    FROM storage.role_grants g
                    LEFT JOIN storage.folders fo
                           ON g.resource_type::text = 'folder' AND fo.id = g.resource_id
                    LEFT JOIN storage.files fi
                           ON g.resource_type::text = 'file' AND fi.id = g.resource_id
                    JOIN storage.drives d ON d.id = COALESCE(fo.drive_id, fi.drive_id)
-                  WHERE g.granted_by = who
+                  WHERE g.granted_by = who AND g.subject_type::text <> 'token'
                     AND d.kind = 'personal' AND d.default_for_user <> who
                     AND NOT EXISTS (
                         SELECT 1 FROM inplace.nc_reshare_roles(
                             who, g.resource_type::text, g.resource_id))
              LOOP
-                 IF s.subject_type = 'token' THEN
-                     DELETE FROM storage.shares WHERE id = s.subject_id;
-                 ELSE
-                     UPDATE storage.role_grants SET granted_by = s.owner WHERE id = s.id;
-                 END IF;
+                 UPDATE storage.role_grants SET granted_by = s.owner WHERE id = s.id;
              END LOOP;
          END;
          $$ LANGUAGE plpgsql;
@@ -1552,6 +1565,48 @@ const STEPS: &[(i32, &str)] = &[
              AFTER DELETE ON auth.subject_group_members
              FOR EACH ROW WHEN (OLD.member_user_id IS NOT NULL)
              EXECUTE FUNCTION inplace.nc_reshares_after_member();",
+    ),
+    (
+        // What a public link allows beyond reading (src/inplace/link_rights.rs);
+        // no row is Nextcloud's default, 17. The visitor's grant stays a
+        // viewer's. A link that only takes uploads must show nothing on any
+        // way to the files, so its grant is moved off the folder, to the
+        // link's own id, where there is nothing to read. `drop_in` ends the
+        // link with the folder, as its grant no longer does.
+        209,
+        "CREATE TABLE inplace.nc_link_rights (
+             share_id UUID PRIMARY KEY REFERENCES storage.shares(id) ON DELETE CASCADE,
+             bits     INTEGER NOT NULL CHECK (bits BETWEEN 1 AND 31 AND bits & 5 <> 0),
+             drop_in  UUID REFERENCES storage.folders(id) ON DELETE CASCADE,
+             CHECK ((bits & 1 = 0) = (drop_in IS NOT NULL))
+         );
+         CREATE INDEX nc_link_rights_drop_in ON inplace.nc_link_rights (drop_in)
+             WHERE drop_in IS NOT NULL;
+         CREATE FUNCTION inplace.nc_set_link_rights(link UUID, want INTEGER) RETURNS VOID AS $$
+         DECLARE
+             item UUID;
+         BEGIN
+             SELECT s.item_id::uuid INTO STRICT item FROM storage.shares s WHERE s.id = link;
+             INSERT INTO inplace.nc_link_rights (share_id, bits, drop_in)
+             VALUES (link, want, CASE WHEN want & 1 = 0 THEN item END)
+             ON CONFLICT (share_id) DO UPDATE
+                SET bits = EXCLUDED.bits, drop_in = EXCLUDED.drop_in;
+             UPDATE storage.role_grants
+                SET resource_id = CASE WHEN want & 1 = 0 THEN link ELSE item END
+              WHERE subject_type::text = 'token' AND subject_id = link
+                AND resource_id IN (link, item);
+         END;
+         $$ LANGUAGE plpgsql;
+         CREATE FUNCTION inplace.nc_link_after_rights() RETURNS TRIGGER AS $$
+         BEGIN
+             DELETE FROM storage.shares WHERE id = OLD.share_id;
+             RETURN NULL;
+         END;
+         $$ LANGUAGE plpgsql;
+         CREATE TRIGGER inplace_nc_link_after_rights
+             AFTER DELETE ON inplace.nc_link_rights
+             FOR EACH ROW WHEN (OLD.drop_in IS NOT NULL)
+             EXECUTE FUNCTION inplace.nc_link_after_rights();",
     ),
 ];
 

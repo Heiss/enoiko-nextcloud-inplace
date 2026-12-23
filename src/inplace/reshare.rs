@@ -1,5 +1,5 @@
 //! Resharing: a recipient passes a shared item on
-//! ([decision](../../inplace/docs/decisions/nc-resharing.md)).
+//! ([decision](../../inplace/docs/decisions/nc-resharing-and-link-uploads.md)).
 //!
 //! On Nextcloud the share bit (16) is independent of the others. Upstream's
 //! roles have it in `Owner` only, together with deleting and managing, so
@@ -10,7 +10,7 @@
 //! the item or a folder above it, and then only
 //!
 //! * for a role no stronger than one they hold with that bit,
-//! * for a user or group (a link is always read-only), and
+//! * for a user, a group or a public link, and
 //! * where it does not replace a grant that someone else made: a recipient
 //!   has one grant per item, and writing it again would take it over.
 //!
@@ -30,8 +30,8 @@ use crate::infrastructure::services::pg_acl_engine::PgAclEngine;
 pub enum Give {
     /// A role for a user or group.
     Role(Subject, Role),
-    /// A public link, which can only read.
-    Link,
+    /// A public link that can do what this role can (`link_rights`).
+    Link(Role),
     /// Something only `Permission::Share` allows.
     Other,
 }
@@ -108,7 +108,8 @@ pub async fn require(
     }
     let (subject, role) = match give {
         Give::Role(subject, role) => (Some(subject), role),
-        _ => (None, Role::Viewer),
+        Give::Link(role) => (None, role),
+        Give::Other => (None, Role::Owner),
     };
     let reason = if !held.iter().any(|h| covers(*h, role)) {
         "more_than_own"

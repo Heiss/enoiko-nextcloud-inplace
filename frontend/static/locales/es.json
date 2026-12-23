@@ -384,7 +384,16 @@
     "inherited_link_on_drive_title": "Este enlace está en la unidad «{{name}}»",
     "inherited_link_manage": "Abre «{{name}}» para gestionar o eliminar este enlace",
     "inherited_from_folder_title": "Heredado de la carpeta «{{name}}» — ábrela para cambiarlo",
-    "inherited_from_drive_title": "Heredado de la unidad «{{name}}» — cámbialo en los ajustes de la unidad"
+    "inherited_from_drive_title": "Heredado de la unidad «{{name}}» — cámbialo en los ajustes de la unidad",
+    "link_access": "Qué pueden hacer los visitantes de este enlace",
+    "link_access_read": "Solo ver",
+    "link_access_edit": "Ver, subir y editar",
+    "link_access_drop": "Solo subir, sin ver nada",
+    "link_access_custom": "Definido por otra aplicación",
+    "drop_title": "Subir archivos a «{{name}}»",
+    "drop_hint": "Solo el propietario de la carpeta ve lo que subes.",
+    "drop_name": "Tu nombre (opcional)",
+    "link_edit_failed": "No se pudo hacer. Quizá el nombre ya esté en uso."
   },
   "share_dialogTitle": "Compartir Enlace",
   "share_linkLabel": "Enlace compartido:",

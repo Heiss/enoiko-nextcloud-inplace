@@ -37,6 +37,7 @@ const READ: [Condition; 1] = [Condition::scope(Scope::Files, Access::ReadOnly)];
 /// Seam (routes.rs): mounted at `/api/nextcloud`.
 pub fn routes() -> GatedRouter<Arc<AppState>> {
     GatedRouter::new()
+        .nest("/links", super::link_web::routes())
         .route("/files", get(find_nextcloud_folder).policy(READ))
         .route("/files/{nc_id}", get(find_nextcloud_file).policy(READ))
         .route(

@@ -361,7 +361,7 @@ impl ShareUseCase for ShareService {
             &self.authorization,
             user_id,
             resource_for_authz,
-            crate::inplace::reshare::Give::Link,
+            crate::inplace::reshare::Give::Link(Role::Viewer),
         )
         .await?;
 

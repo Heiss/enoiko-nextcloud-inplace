@@ -36,9 +36,12 @@
 	import { latestRequest } from '$lib/utils/latestRequest';
 	import { getShareMeta, verifySharePassword, type ShareMeta } from '$lib/api/endpoints/share';
 	import type { FileItem, FolderItem } from '$lib/api/types';
+	// inplace seam: links that take uploads (decision nc-resharing-and-link-uploads).
+	import LinkUpload from '$lib/inplace/LinkUpload.svelte';
+	import { linkEditor } from '$lib/inplace/linkEditor.svelte';
 	import { t } from '$lib/i18n/index.svelte';
 
-	type View = 'loading' | 'password' | 'expired' | 'invalid' | 'file' | 'folder';
+	type View = 'loading' | 'password' | 'expired' | 'invalid' | 'file' | 'folder' | 'drop';
 
 	const token = $derived(page.params.token ?? '');
 
@@ -59,6 +62,17 @@
 	// Lightbox over the media files in the CURRENT folder, matching the
 	// photos grid: index into `mediaFiles`, -1 when closed.
 	let lightboxIndex = $state(-1);
+
+	// inplace seam: what the link allows beyond reading, and doing it.
+	const editor = linkEditor({
+		token: () => token,
+		root: () => meta?.item_id ?? null,
+		folder: () => folderId,
+		reload: async () => {
+			if (folderId) await loadFolder(folderId);
+		}
+	});
+	let uploader = $state<LinkUpload>();
 
 	// Password gate
 	let pwInput = $state('');
@@ -219,7 +233,10 @@
 				return;
 			}
 			meta = r.data;
-			if (r.data.item_type === 'folder') {
+			await editor.load();
+			if (!editor.rights.read) {
+				view = 'drop';
+			} else if (r.data.item_type === 'folder') {
 				// A deep link names a DESCENDANT of the share root; fall back
 				// to the root itself. Either way the ring cookie issued above
 				// is what authorizes the listing.
@@ -378,6 +395,12 @@
 				</button>
 			</form>
 		</div>
+	{:else if view === 'drop'}
+		<!-- inplace seam: a link that takes uploads and shows nothing. -->
+		<div class="share__center">
+			<BrandMark />
+			<LinkUpload {token} name={meta?.item_name ?? ''} alone />
+		</div>
 	{:else if view === 'file' && viewerFile}
 		<!--
 			A single shared file. The viewer opens over this card rather than
@@ -443,6 +466,9 @@
 					allowThumbnailGenerate={false}
 					emptyIcon="folder-open"
 					emptyText={t('share.empty', 'This shared folder is empty.')}
+					contextActions={editor.actions}
+					enableSystemDrop={editor.rights.create}
+					onsystemdrop={(e) => void uploader?.drop(e)}
 				>
 					<!--
 					The brand sits with the heading rather than in a bar of its
@@ -475,6 +501,18 @@
 					in here.
 				-->
 					{#snippet actions()}
+						{#if editor.path !== null && editor.rights.create}
+							<LinkUpload
+								bind:this={uploader}
+								{token}
+								path={editor.path}
+								onuploaded={editor.reload}
+							/>
+							<button type="button" class="share__btn" onclick={editor.newFolder}>
+								<Icon name="folder-plus" />
+								{t('actions.new_folder', 'New folder')}
+							</button>
+						{/if}
 						{#if folderId}
 							{@const zipFolderId = folderId}
 							{#if downloadsExhausted}

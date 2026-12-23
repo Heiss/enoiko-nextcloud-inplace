@@ -433,6 +433,9 @@ use crate::interfaces::middleware::server_status::{HeaderPayload, ProgressHeader
         crate::inplace::file_api::get_file_reminder,
         crate::inplace::file_api::set_file_reminder,
         crate::inplace::file_api::delete_file_reminder,
+        crate::inplace::link_web::get_link_access,
+        crate::inplace::link_web::set_link_access,
+        crate::inplace::link_web::get_public_link_rights,
         // inplace seam: TOTP enrolment (src/inplace/totp_api.rs).
         crate::inplace::totp_api::get_totp,
         crate::inplace::totp_api::setup_totp,
@@ -603,6 +606,9 @@ use crate::interfaces::middleware::server_status::{HeaderPayload, ProgressHeader
             crate::inplace::file_api::ReminderTarget,
             crate::inplace::file_api::FileReminderDto,
             crate::inplace::file_api::SetFileReminderDto,
+            crate::inplace::link_rights::LinkAccess,
+            crate::inplace::link_web::LinkAccessDto,
+            crate::inplace::link_web::PublicLinkRightsDto,
             // inplace seam: TOTP enrolment DTOs.
             crate::inplace::totp_api::TotpStatusDto,
             crate::inplace::totp_api::TotpSetupDto,

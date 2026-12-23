@@ -444,7 +444,16 @@
     "inherited_link_on_drive_title": "Questo link si trova nell’unità «{{name}}»",
     "inherited_link_manage": "Apri «{{name}}» per gestire o rimuovere questo link",
     "inherited_from_folder_title": "Ereditato dalla cartella «{{name}}» — aprila per modificare",
-    "inherited_from_drive_title": "Ereditato dall’unità «{{name}}» — modificalo nelle impostazioni dell’unità"
+    "inherited_from_drive_title": "Ereditato dall’unità «{{name}}» — modificalo nelle impostazioni dell’unità",
+    "link_access": "Cosa possono fare i visitatori di questo link",
+    "link_access_read": "Solo visualizzare",
+    "link_access_edit": "Visualizzare, caricare e modificare",
+    "link_access_drop": "Solo caricare, senza vedere nulla",
+    "link_access_custom": "Impostato da un’altra app",
+    "drop_title": "Carica file in “{{name}}”",
+    "drop_hint": "Solo il proprietario della cartella vede ciò che carichi.",
+    "drop_name": "Il tuo nome (facoltativo)",
+    "link_edit_failed": "Operazione non riuscita. Forse il nome è già in uso."
   },
   "share_dialogTitle": "Link di condivisione",
   "share_linkLabel": "Link di condivisione:",

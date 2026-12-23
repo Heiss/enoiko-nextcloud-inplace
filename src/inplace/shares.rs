@@ -47,6 +47,7 @@ use crate::application::ports::scope_ports::{Access, Condition, Op, Scope};
 use crate::application::ports::share_ports::ShareUseCase;
 use crate::application::services::scope_table::{PolicyRegistry, Site};
 use crate::common::di::AppState;
+use crate::common::errors::DomainError;
 use crate::domain::services::authorization::{Permission, Resource, ResourceKind, Role, Subject};
 use crate::infrastructure::services::path_resolver_service::ResolvedResource;
 use crate::interfaces::api::handlers::grant_handler;
@@ -57,7 +58,7 @@ use crate::interfaces::nextcloud::session::SharedNcSession;
 use crate::interfaces::nextcloud::webdav_handler::{nc_resolve_or_fallback, nc_to_internal_path};
 
 use super::share_mounts::{self, Mount};
-use super::{reshare, share_mail};
+use super::{link_rights, reshare, share_mail};
 
 const V1_SHARES: &str = "/ocs/v1.php/apps/files_sharing/api/v1/shares";
 const V1_SHARE: &str = "/ocs/v1.php/apps/files_sharing/api/v1/shares/{id}";
@@ -72,8 +73,6 @@ const SHARE_TYPE_LINK: i64 = 3;
 const SHARE_TYPE_USER: i64 = 0;
 /// A share with a group (`shareType=1`): a role grant to an upstream group.
 const SHARE_TYPE_GROUP: i64 = 1;
-/// Nextcloud permission bits: read and share, what a read-only link carries.
-const PERM_READ_SHARE: i64 = 1 | 16;
 /// The owner's permissions on a file (no create) and on a folder.
 const OWNER_FILE_PERMS: i64 = 27;
 const OWNER_FOLDER_PERMS: i64 = 31;
@@ -437,14 +436,19 @@ impl Ctx {
 
     /// Who made the link `id`, and of what.
     async fn link_of(&self, id: Uuid) -> Option<(Uuid, Resource)> {
-        let (by, kind, item): (Uuid, String, String) = sqlx::query_as(
-            "SELECT created_by, item_type::text, item_id::text FROM storage.shares WHERE id = $1",
-        )
-        .bind(id)
-        .fetch_optional(self.state.db_pool.as_deref()?)
-        .await
-        .ok()??;
-        Some((by, resource_of(kind == "folder", &item)?))
+        link_rights::link_of(self.state.db_pool.as_deref()?, id).await
+    }
+
+    /// The permission bits of the links `ids` that have other than a
+    /// read-only link's.
+    async fn rights(&self, ids: &[Uuid]) -> HashMap<Uuid, i64> {
+        let Some(pool) = self.state.db_pool.as_deref() else {
+            return HashMap::new();
+        };
+        link_rights::load(pool, ids).await.unwrap_or_else(|e| {
+            tracing::warn!(target: "oxicloud::inplace", error = %e, "link rights lookup failed");
+            HashMap::new()
+        })
     }
 
     /// Send `mails` about a share by mail.
@@ -762,7 +766,7 @@ impl Ctx {
         }
     }
 
-    async fn render(&self, share: &ShareDto, item: &Item, meta: &Meta) -> Value {
+    async fn render(&self, share: &ShareDto, item: &Item, meta: &Meta, bits: i64) -> Value {
         let by = Uuid::parse_str(&share.created_by).unwrap_or(self.session.user.id);
         let mut m = self
             .base(
@@ -774,7 +778,7 @@ impl Ctx {
             )
             .await;
         let extra = json!({
-            "permissions": PERM_READ_SHARE,
+            "permissions": bits,
             "expiration": share.expires_at.map(format_expire),
             "token": share.token,
             "note": meta.note,
@@ -842,7 +846,12 @@ impl Ctx {
                 .unwrap_or_default(),
             Err(_) => Meta::default(),
         };
-        let mut v = self.render(share, &item, &meta).await;
+        let bits = match Uuid::parse_str(&share.id) {
+            Ok(id) => self.rights(&[id]).await.remove(&id),
+            Err(_) => None,
+        };
+        let bits = bits.unwrap_or(link_rights::READ_ONLY);
+        let mut v = self.render(share, &item, &meta, bits).await;
         if let Ok(id) = Uuid::parse_str(&share.id)
             && let Some(to) = share_mail::load(&self.state, &[id]).await.get(&id)
         {
@@ -1158,16 +1167,24 @@ impl Ctx {
         let Some(pool) = self.state.db_pool.as_deref() else {
             return Vec::new();
         };
-        let rows: Vec<(Uuid, String, Uuid, String, Uuid)> = sqlx::query_as(
-            "SELECT g.id, g.subject_type::text, g.subject_id, g.resource_type::text, g.resource_id
+        // Links by their own row: the grant of one that takes uploads
+        // without showing anything is not on the folder.
+        let rows: Vec<(Uuid, bool, String, Uuid)> = sqlx::query_as(
+            "WITH items AS (
+                 SELECT $2 AS id WHERE NOT $3
+                 UNION ALL SELECT id FROM storage.folders WHERE $3 AND parent_id = $2
+                 UNION ALL SELECT id FROM storage.files WHERE $3 AND folder_id = $2)
+             SELECT g.id, FALSE, g.resource_type::text, g.resource_id
                FROM storage.role_grants g
               WHERE g.resource_type::text IN ('file', 'folder') AND g.granted_by <> $1
+                AND g.resource_id IN (SELECT id FROM items)
+                AND g.subject_type::text <> 'token'
                 AND NOT (g.subject_type::text = 'user' AND g.subject_id = $1)
                 AND (g.expires_at IS NULL OR g.expires_at > now())
-                AND CASE WHEN $3 THEN g.resource_id IN (
-                             SELECT id FROM storage.folders WHERE parent_id = $2
-                             UNION ALL SELECT id FROM storage.files WHERE folder_id = $2)
-                         ELSE g.resource_id = $2 END",
+             UNION ALL
+             SELECT s.id, TRUE, s.item_type, s.item_id::uuid
+               FROM storage.shares s
+              WHERE s.created_by <> $1 AND s.item_id IN (SELECT id::text FROM items)",
         )
         .bind(self.session.user.id)
         .bind(parent)
@@ -1176,22 +1193,22 @@ impl Ctx {
         .await
         .unwrap_or_default();
         let mut out = Vec::new();
-        for (grant, subject, subject_id, kind, item) in rows {
+        for (id, is_link, kind, item) in rows {
             let Some(resource) = resource_of(kind == "folder", &item.to_string()) else {
                 continue;
             };
             if !self.owns(resource).await {
                 continue;
             }
-            if subject == "token" {
-                let by = self.maker(subject_id).await;
+            if is_link {
+                let by = self.maker(id).await;
                 if let Ok(svc) = self.shares()
-                    && let Ok(link) = svc.get_shared_link(subject_id, by).await
+                    && let Ok(link) = svc.get_shared_link(id, by).await
                     && let Ok(v) = self.render_one(&link).await
                 {
                     out.push((link.created_at.timestamp(), v));
                 }
-            } else if let Some(g) = self.any_user_share(grant).await
+            } else if let Some(g) = self.any_user_share(id).await
                 && let Some(v) = self.render_user_share(&g).await
             {
                 out.push((g.granted_at, v));
@@ -1609,6 +1626,7 @@ async fn list(
         .collect();
     let metas = load_meta(&ctx.state, &ids).await;
     let mails = share_mail::load(&ctx.state, &ids).await;
+    let rights = ctx.rights(&ids).await;
     let wanted = |item: &Item| match &want_path {
         None => true,
         Some(p) if subfiles => {
@@ -1629,7 +1647,9 @@ async fn list(
         let meta = id
             .and_then(|id| metas.get(&id).cloned())
             .unwrap_or_default();
-        let mut v = ctx.render(share, &item, &meta).await;
+        let bits = id.and_then(|id| rights.get(&id).copied());
+        let bits = bits.unwrap_or(link_rights::READ_ONLY);
+        let mut v = ctx.render(share, &item, &meta, bits).await;
         if let Some(to) = id.and_then(|id| mails.get(&id)) {
             share_mail::mark(&mut v, to);
         }
@@ -1706,6 +1726,22 @@ async fn create(
     if share_type == SHARE_TYPE_GROUP {
         return create_group_share(&ctx, auth, &uri, &p, &item_id, &item).await;
     }
+    let bits = match link_rights::asked(&p, !item.is_file) {
+        Ok(b) => b.unwrap_or(link_rights::READ_ONLY),
+        Err(e) => return ocs_error(&uri, StatusCode::BAD_REQUEST, e),
+    };
+    let Some(resource) = resource_of(!item.is_file, &item_id) else {
+        return ocs_error(
+            &uri,
+            StatusCode::NOT_FOUND,
+            "Wrong path, file/folder does not exist",
+        );
+    };
+    let me = ctx.session.user.id;
+    let engine = &ctx.state.authorization;
+    if let Err(e) = link_rights::require(engine, me, resource, bits).await {
+        return ocs_from(&uri, e.into());
+    }
     // A share by mail is a link that remembers its recipient.
     let mail = if share_type == share_mail::SHARE_TYPE_MAIL {
         let to = p.get("shareWith").map(|s| s.trim()).unwrap_or_default();
@@ -1759,6 +1795,22 @@ async fn create(
         Ok(s) => s,
         Err(e) => return ocs_from(&uri, e.into()),
     };
+    if bits != link_rights::READ_ONLY {
+        let set = match Uuid::parse_str(&share.id) {
+            Ok(id) => link_rights::change(engine, me, id, resource, bits).await,
+            Err(_) => Err(DomainError::internal_error("Share", "link id")),
+        };
+        if let Err(e) = set {
+            // As it is, it could show what it must not.
+            if let Ok(id) = Uuid::parse_str(&share.id)
+                && let Err(e) = svc.delete_shared_link(id, me).await
+            {
+                tracing::error!(target: "oxicloud::inplace", error = %e, share_id = %id,
+                    "could not withdraw a link whose rights were not set");
+            }
+            return ocs_from(&uri, e.into());
+        }
+    }
     let mut meta = Meta::default();
     if apply_meta(&mut meta, &p)
         && let Ok(id) = Uuid::parse_str(&share.id)
@@ -1766,7 +1818,7 @@ async fn create(
     {
         return ocs_from(&uri, e);
     }
-    let mut out = ctx.render(&share, &item, &meta).await;
+    let mut out = ctx.render(&share, &item, &meta, bits).await;
     if let Some(to) = &mail {
         if let Err(r) = send_by_mail(&ctx, &uri, &share, &item, &meta, to, &p).await {
             return r;
@@ -1907,15 +1959,27 @@ async fn update(
             None => ocs_from(&uri, e.into()),
         };
     }
-    if let Some((_, resource)) = ctx.link_of(id).await
-        && let Err(e) = reshare::require(
-            &ctx.state.authorization,
-            ctx.session.user.id,
-            resource,
-            reshare::Give::Link,
-        )
-        .await
-    {
+    let Some((_, resource)) = ctx.link_of(id).await else {
+        return ocs_error(
+            &uri,
+            StatusCode::NOT_FOUND,
+            "Wrong share ID, share does not exist",
+        );
+    };
+    let bits = match link_rights::asked(&p, matches!(resource, Resource::Folder(_))) {
+        Ok(b) => b,
+        Err(e) => return ocs_error(&uri, StatusCode::BAD_REQUEST, e),
+    };
+    let engine = &ctx.state.authorization;
+    let bits = match bits {
+        Some(b) => b,
+        None => match link_rights::of(engine.pool(), id).await {
+            Ok(b) => b,
+            Err(e) => return ocs_from(&uri, e.into()),
+        },
+    };
+    // Also when the rights stay: who lost them does not look after the link.
+    if let Err(e) = link_rights::change(engine, ctx.session.user.id, id, resource, bits).await {
         return ocs_from(&uri, e.into());
     }
     let expires_at = match p.get("expireDate").filter(|s| !s.is_empty()) {
@@ -1959,7 +2023,7 @@ async fn update(
     }
     match ctx.item_of(&share).await {
         Some(item) => {
-            let mut v = ctx.render(&share, &item, &meta).await;
+            let mut v = ctx.render(&share, &item, &meta, bits).await;
             if let Some(to) = share_mail::load(&ctx.state, &[id]).await.get(&id) {
                 let mut mails = Vec::new();
                 if let Some(password) = p.get("password").filter(|s| !s.is_empty()) {

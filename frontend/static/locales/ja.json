@@ -444,7 +444,16 @@
     "inherited_link_on_drive_title": "このリンクはドライブ「{{name}}」にあります",
     "inherited_link_manage": "「{{name}}」を開いてこのリンクを管理または削除します",
     "inherited_from_folder_title": "フォルダ「{{name}}」から継承 — 変更するにはそこを開いてください",
-    "inherited_from_drive_title": "ドライブ「{{name}}」から継承 — ドライブ設定で変更してください"
+    "inherited_from_drive_title": "ドライブ「{{name}}」から継承 — ドライブ設定で変更してください",
+    "link_access": "このリンクの訪問者ができること",
+    "link_access_read": "閲覧のみ",
+    "link_access_edit": "閲覧、アップロード、編集",
+    "link_access_drop": "アップロードのみ（中身は見えません）",
+    "link_access_custom": "別のアプリで設定",
+    "drop_title": "「{{name}}」にファイルをアップロード",
+    "drop_hint": "アップロードしたものはフォルダーの所有者だけが見られます。",
+    "drop_name": "お名前（任意）",
+    "link_edit_failed": "実行できませんでした。名前が既に使われている可能性があります。"
   },
   "share_dialogTitle": "共有リンク",
   "share_linkLabel": "共有リンク:",

@@ -200,8 +200,8 @@ fn files_sharing() -> Value {
             "expire_date_internal": off(),
             "expire_date_remote": off(),
             "send_mail": false,
-            "upload": false,
-            "upload_files_drop": false,
+            "upload": true,
+            "upload_files_drop": true,
             "custom_tokens": false,
         },
         // User and group shares take an expiry date.
@@ -218,12 +218,12 @@ fn files_sharing() -> Value {
             "always_show_unique": true,
             "minSearchStringLength": 0,
         },
-        // Shares by mail (src/inplace/share_mail.rs). Links take no
-        // uploads here, so neither do they.
+        // Shares by mail (src/inplace/share_mail.rs) are links, and take
+        // uploads as those do.
         "sharebymail": {
             "enabled": true,
             "send_password_by_mail": true,
-            "upload_files_drop": off(),
+            "upload_files_drop": { "enabled": true },
             "password": { "enabled": true, "enforced": false },
             "expire_date": { "enabled": true, "enforced": false },
         },

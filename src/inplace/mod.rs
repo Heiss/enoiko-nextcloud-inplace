@@ -23,6 +23,8 @@ pub mod flow;
 pub mod ical;
 pub mod import;
 pub mod legacy_webdav;
+pub mod link_rights;
+pub mod link_web;
 pub mod links;
 pub mod mount_transfer;
 pub mod multistatus;
@@ -42,6 +44,7 @@ pub mod previews;
 pub mod profile;
 pub mod props;
 pub mod provisioning;
+mod public_dav;
 pub mod push;
 pub mod reminders;
 pub mod reshare;
@@ -87,6 +90,7 @@ pub fn routes(
         .merge(provisioning::routes(state.clone()))
         .merge(shares::routes(state))
         .merge(links::routes())
+        .merge(public_dav::routes())
         .merge(previews::public_routes())
         .merge(profile::ocs::public_routes())
         .merge(oauth2::routes())

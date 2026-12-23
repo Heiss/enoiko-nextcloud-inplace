@@ -444,7 +444,16 @@
     "inherited_link_on_drive_title": "यह लिंक ड्राइव \"{{name}}\" पर है",
     "inherited_link_manage": "इस लिंक को प्रबंधित या हटाने के लिए \"{{name}}\" खोलें",
     "inherited_from_folder_title": "फ़ोल्डर \"{{name}}\" से विरासत में प्राप्त — बदलने के लिए उसे खोलें",
-    "inherited_from_drive_title": "ड्राइव \"{{name}}\" से विरासत में प्राप्त — ड्राइव सेटिंग में बदलें"
+    "inherited_from_drive_title": "ड्राइव \"{{name}}\" से विरासत में प्राप्त — ड्राइव सेटिंग में बदलें",
+    "link_access": "इस लिंक के आगंतुक क्या कर सकते हैं",
+    "link_access_read": "केवल देखना",
+    "link_access_edit": "देखना, अपलोड और संपादन",
+    "link_access_drop": "केवल अपलोड, कुछ न देखना",
+    "link_access_custom": "किसी अन्य ऐप ने सेट किया",
+    "drop_title": "“{{name}}” में फ़ाइलें अपलोड करें",
+    "drop_hint": "आप जो अपलोड करते हैं उसे केवल फ़ोल्डर का मालिक देखता है।",
+    "drop_name": "आपका नाम (वैकल्पिक)",
+    "link_edit_failed": "नहीं हो सका। शायद यह नाम पहले से है।"
   },
   "share_dialogTitle": "शेयर लिंक",
   "share_linkLabel": "शेयर लिंक:",

@@ -444,7 +444,16 @@
     "inherited_link_on_drive_title": "此連結位於磁碟機「{{name}}」",
     "inherited_link_manage": "開啟「{{name}}」以管理或移除此連結",
     "inherited_from_folder_title": "繼承自資料夾「{{name}}」— 開啟它以變更此設定",
-    "inherited_from_drive_title": "繼承自磁碟機「{{name}}」— 在磁碟機設定中變更"
+    "inherited_from_drive_title": "繼承自磁碟機「{{name}}」— 在磁碟機設定中變更",
+    "link_access": "此連結的訪客可以做什麼",
+    "link_access_read": "僅檢視",
+    "link_access_edit": "檢視、上傳和編輯",
+    "link_access_drop": "僅上傳，看不到任何內容",
+    "link_access_custom": "由其他應用程式設定",
+    "drop_title": "上傳檔案到「{{name}}」",
+    "drop_hint": "只有資料夾的擁有者看得到你上傳的內容。",
+    "drop_name": "你的名字（選填）",
+    "link_edit_failed": "無法完成，名稱可能已被使用。"
   },
   "share_dialogTitle": "共享連結",
   "share_linkLabel": "共享連結：",
