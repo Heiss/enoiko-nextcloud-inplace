@@ -444,7 +444,16 @@
     "inherited_link_on_drive_title": "Dieser Link gehört zum Laufwerk „{{name}}\"",
     "inherited_link_manage": "„{{name}}\" öffnen, um diesen Link zu verwalten oder zu entfernen",
     "inherited_from_folder_title": "Vom Ordner „{{name}}\" geerbt — dort öffnen, um dies zu ändern",
-    "inherited_from_drive_title": "Vom Laufwerk „{{name}}\" geerbt — in den Laufwerkseinstellungen ändern"
+    "inherited_from_drive_title": "Vom Laufwerk „{{name}}\" geerbt — in den Laufwerkseinstellungen ändern",
+    "link_access": "Was Besucher dieses Links dürfen",
+    "link_access_read": "Nur ansehen",
+    "link_access_edit": "Ansehen und bearbeiten",
+    "link_access_drop": "Nur hochladen",
+    "link_access_custom": "Von einer anderen App eingestellt",
+    "drop_title": "Dateien in „{{name}}“ hochladen",
+    "drop_hint": "Nur wem der Ordner gehört, sieht, was du hochlädst.",
+    "drop_name": "Dein Name (optional)",
+    "link_edit_failed": "Das hat nicht geklappt. Vielleicht ist der Name schon vergeben."
   },
   "share_dialogTitle": "Link teilen",
   "share_linkLabel": "Geteilter Link:",

@@ -92,10 +92,9 @@ pub async fn create_grant(
     let expires_at = dto.expires_at;
 
     // Caller must have Share on the resource (owners pass via short-circuit).
-    if let Err(e) = authz
-        .require(Subject::User(caller_id), Permission::Share, resource)
-        .await
-    {
+    // inplace seam: or pass on a share they got with the right to do so.
+    let give = crate::inplace::reshare::Give::from_input(&dto.subject, role);
+    if let Err(e) = crate::inplace::reshare::require(authz, caller_id, resource, give).await {
         return AppError::from(e).into_response();
     }
 
@@ -867,10 +866,9 @@ pub async fn set_role(
     let expires_at = dto.expires_at;
 
     // Caller must have Share on the resource.
-    if let Err(e) = authz
-        .require(Subject::User(caller_id), Permission::Share, resource)
-        .await
-    {
+    // inplace seam: or change a share they passed on.
+    let give = crate::inplace::reshare::Give::role(subject, role);
+    if let Err(e) = crate::inplace::reshare::require(authz, caller_id, resource, give).await {
         return AppError::from(e).into_response();
     }
 

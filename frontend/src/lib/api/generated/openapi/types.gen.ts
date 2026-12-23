@@ -4001,6 +4001,18 @@ export type JobSummary = {
 };
 
 /**
+ * What the owner of a link chooses for it in Enoiko's own pages.
+ */
+export type LinkAccess = 'read' | 'edit' | 'drop' | 'custom';
+
+export type LinkAccessDto = {
+    /**
+     * `custom` is an answer only.
+     */
+    access: LinkAccess;
+};
+
+/**
  * DTO for locale information
  */
 export type LocaleDto = {
@@ -5328,6 +5340,16 @@ export type ProgressHeader = {
     percent: number;
     target: string;
     total: number;
+};
+
+/**
+ * What the visitors of a link may do with what is behind it.
+ */
+export type PublicLinkRightsDto = {
+    create: boolean;
+    delete: boolean;
+    read: boolean;
+    update: boolean;
 };
 
 /**
@@ -15571,6 +15593,82 @@ export type FindNextcloudFileResponses = {
 
 export type FindNextcloudFileResponse = FindNextcloudFileResponses[keyof FindNextcloudFileResponses];
 
+export type GetLinkAccessData = {
+    body?: never;
+    path: {
+        /**
+         * The share's id
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/api/nextcloud/links/{id}';
+};
+
+export type GetLinkAccessErrors = {
+    /**
+     * Not signed in
+     */
+    401: ApiErrorBody;
+    /**
+     * No link of the caller's
+     */
+    404: ApiErrorBody;
+};
+
+export type GetLinkAccessError = GetLinkAccessErrors[keyof GetLinkAccessErrors];
+
+export type GetLinkAccessResponses = {
+    /**
+     * What it allows
+     */
+    200: LinkAccessDto;
+};
+
+export type GetLinkAccessResponse = GetLinkAccessResponses[keyof GetLinkAccessResponses];
+
+export type SetLinkAccessData = {
+    body: LinkAccessDto;
+    path: {
+        /**
+         * The share's id
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/api/nextcloud/links/{id}';
+};
+
+export type SetLinkAccessErrors = {
+    /**
+     * Not possible for this item
+     */
+    400: ApiErrorBody;
+    /**
+     * Not signed in
+     */
+    401: ApiErrorBody;
+    /**
+     * More than the caller may do
+     */
+    403: ApiErrorBody;
+    /**
+     * No link of the caller's
+     */
+    404: ApiErrorBody;
+};
+
+export type SetLinkAccessError = SetLinkAccessErrors[keyof SetLinkAccessErrors];
+
+export type SetLinkAccessResponses = {
+    /**
+     * What it allows now
+     */
+    200: LinkAccessDto;
+};
+
+export type SetLinkAccessResponse = SetLinkAccessResponses[keyof SetLinkAccessResponses];
+
 export type DeleteFileReminderData = {
     body?: never;
     path: {
@@ -16996,6 +17094,36 @@ export type GetProfileResponses = {
 };
 
 export type GetProfileResponse = GetProfileResponses[keyof GetProfileResponses];
+
+export type GetPublicLinkRightsData = {
+    body?: never;
+    path: {
+        /**
+         * The link's token
+         */
+        token: string;
+    };
+    query?: never;
+    url: '/api/public-link/{token}';
+};
+
+export type GetPublicLinkRightsErrors = {
+    /**
+     * No such link
+     */
+    404: ApiErrorBody;
+};
+
+export type GetPublicLinkRightsError = GetPublicLinkRightsErrors[keyof GetPublicLinkRightsErrors];
+
+export type GetPublicLinkRightsResponses = {
+    /**
+     * What visitors may do
+     */
+    200: PublicLinkRightsDto;
+};
+
+export type GetPublicLinkRightsResponse = GetPublicLinkRightsResponses[keyof GetPublicLinkRightsResponses];
 
 export type GetPublicProfileData = {
     body?: never;

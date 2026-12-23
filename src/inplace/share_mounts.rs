@@ -64,6 +64,8 @@ pub struct Mount {
     pub name: String,
     pub owner_uid: String,
     pub role: String,
+    /// Whether the recipient may pass the item on ([`crate::inplace::reshare`]).
+    pub resharable: bool,
     /// The grant the mount comes from (the strongest one, when several).
     pub grant_id: Uuid,
     /// When that grant was made, Unix seconds.
@@ -72,6 +74,8 @@ pub struct Mount {
     pub group_name: Option<String>,
     /// The owner's account.
     pub owner_id: Uuid,
+    /// Who made the grant: the owner, or someone who passed the item on.
+    pub granted_by: Uuid,
 }
 
 impl Mount {
@@ -94,6 +98,9 @@ impl Mount {
             "contributor" => (false, true),
             _ => (false, false),
         };
+        if self.resharable {
+            p.push('R');
+        }
         p.push('G');
         if write {
             p.push_str("DNV");
@@ -112,12 +119,13 @@ impl Mount {
 
     /// `ocs:share-permissions`: Nextcloud's numeric bits of the share.
     pub fn share_bits(&self, is_folder: bool) -> u8 {
-        match (self.role.as_str(), is_folder) {
+        let bits = match (self.role.as_str(), is_folder) {
             ("editor" | "owner", true) => 15,
             ("editor" | "owner", false) => 3,
             ("contributor", true) => 5,
             _ => 1,
-        }
+        };
+        bits | if self.resharable { 16 } else { 0 }
     }
 }
 
@@ -144,10 +152,12 @@ struct Row {
     name: String,
     owner_uid: String,
     role: String,
+    resharable: bool,
     grant_id: Uuid,
     stime: i64,
     group_name: Option<String>,
     owner_id: Uuid,
+    granted_by: Uuid,
 }
 
 /// The caller's incoming user shares, with their target paths, placing new
@@ -167,10 +177,12 @@ pub async fn mounts(state: &Arc<AppState>, session: &NcSession) -> Result<Vec<Mo
             name: r.name,
             owner_uid: r.owner_uid,
             role: r.role,
+            resharable: r.resharable,
             grant_id: r.grant_id,
             stime: r.stime,
             group_name: r.group_name,
             owner_id: r.owner_id,
+            granted_by: r.granted_by,
         };
         match r.target {
             Some(t) if !t.is_empty() => out.push(m),
@@ -209,7 +221,8 @@ async fn load(pool: &PgPool, recipient: Uuid) -> Result<Vec<Row>, AppError> {
              SELECT DISTINCT ON (g.resource_type::text, g.resource_id)
                     g.resource_type::text AS resource_type, g.resource_id,
                     g.role::text AS role, g.granted_at, g.id AS grant_id,
-                    g.subject_type::text AS subject_type, g.subject_id
+                    g.subject_type::text AS subject_type, g.subject_id,
+                    g.granted_by
                FROM storage.role_grants g
               WHERE ((g.subject_type::text = 'user' AND g.subject_id = $1)
                   OR (g.subject_type::text = 'group'
@@ -222,8 +235,10 @@ async fn load(pool: &PgPool, recipient: Uuid) -> Result<Vec<Row>, AppError> {
                 COALESCE(fo.name, fi.name) AS name,
                 COALESCE(n.nc_uid, u.username) AS owner_uid,
                 r.role, r.grant_id,
+                EXISTS (SELECT 1 FROM inplace.nc_reshare_roles($1, r.resource_type, r.resource_id))
+                    AS resharable,
                 EXTRACT(EPOCH FROM r.granted_at)::bigint AS stime,
-                sg.name::text AS group_name, u.id AS owner_id
+                sg.name::text AS group_name, u.id AS owner_id, r.granted_by
            FROM reached r
            LEFT JOIN auth.subject_groups sg
                   ON r.subject_type = 'group' AND sg.id = r.subject_id
@@ -506,7 +521,7 @@ fn refuse_transfer() -> Response<Body> {
 
 /// The chroot and subpath one side of a transfer resolves in: a mount's
 /// (with the path below it), or the caller's own.
-async fn side(
+pub(super) async fn side(
     state: &Arc<AppState>,
     session: &NcSession,
     mount: Option<&Mount>,
@@ -632,7 +647,7 @@ async fn mount_chroot(
 
 /// `DELETE` of a mount root: the recipient no longer sees the share. The
 /// grant and the owner's data stay as they are.
-async fn hide(
+pub(super) async fn hide(
     state: &AppState,
     session: &NcSession,
     m: &Mount,
@@ -1119,10 +1134,12 @@ mod tests {
             name: "ShareMe".into(),
             owner_uid: "bob".into(),
             role: role.into(),
+            resharable: false,
             grant_id: Uuid::nil(),
             stime: 0,
             group_name: None,
             owner_id: Uuid::nil(),
+            granted_by: Uuid::nil(),
         }
     }
 
@@ -1147,6 +1164,13 @@ mod tests {
         let rw = mount("/S", true, "editor");
         assert_eq!(rw.permissions(true, true), "SGDNVCK");
         assert_eq!(rw.permissions(false, false), "SGDNVW");
+        let again = Mount {
+            resharable: true,
+            ..rw
+        };
+        assert_eq!(again.permissions(true, true), "SRGDNVCK");
+        assert_eq!(again.permissions(false, false), "SRGDNVW");
+        assert_eq!((again.share_bits(true), again.share_bits(false)), (31, 19));
     }
 
     #[test]

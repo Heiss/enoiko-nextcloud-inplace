@@ -544,7 +544,16 @@
     "policy_no_links": "This drive does not allow public links.",
     "policy_password_required": "This drive requires a password on public links.",
     "policy_expiry_required": "This drive caps public links — set an expiry on or before {{date}}.",
-    "policy_expiry_too_far": "This drive caps public links at {{date}}."
+    "policy_expiry_too_far": "This drive caps public links at {{date}}.",
+    "link_access": "What visitors of this link may do",
+    "link_access_read": "View only",
+    "link_access_edit": "View and edit",
+    "link_access_drop": "Upload only",
+    "link_access_custom": "Set by another app",
+    "drop_title": "Upload files to “{{name}}”",
+    "drop_hint": "Only the owner of the folder sees what you upload.",
+    "drop_name": "Your name (optional)",
+    "link_edit_failed": "Could not be done. Perhaps the name is taken."
   },
   "share_dialogTitle": "Share Link",
   "share_linkLabel": "Share Link:",

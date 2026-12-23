@@ -444,7 +444,16 @@
     "inherited_link_on_drive_title": "此链接位于驱动器 \"{{name}}\"",
     "inherited_link_manage": "打开 \"{{name}}\" 以管理或删除此链接",
     "inherited_from_folder_title": "继承自文件夹 \"{{name}}\" — 打开它以更改此设置",
-    "inherited_from_drive_title": "继承自驱动器 \"{{name}}\" — 在驱动器设置中更改"
+    "inherited_from_drive_title": "继承自驱动器 \"{{name}}\" — 在驱动器设置中更改",
+    "link_access": "此链接的访客可以做什么",
+    "link_access_read": "仅查看",
+    "link_access_edit": "查看、上传和编辑",
+    "link_access_drop": "仅上传，看不到任何内容",
+    "link_access_custom": "由其他应用设置",
+    "drop_title": "上传文件到“{{name}}”",
+    "drop_hint": "只有文件夹的所有者能看到你上传的内容。",
+    "drop_name": "你的名字（可选）",
+    "link_edit_failed": "操作失败，名称可能已被使用。"
   },
   "share_dialogTitle": "共享链接",
   "share_linkLabel": "共享链接：",

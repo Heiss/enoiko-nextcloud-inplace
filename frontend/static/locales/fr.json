@@ -446,7 +446,16 @@
     "inherited_link_on_drive_title": "Ce lien se trouve sur le lecteur « {{name}} »",
     "inherited_link_manage": "Ouvrez « {{name}} » pour gérer ou supprimer ce lien",
     "inherited_from_folder_title": "Hérité du dossier « {{name}} » — ouvrez-le pour le modifier",
-    "inherited_from_drive_title": "Hérité du lecteur « {{name}} » — modifiez-le dans les paramètres du lecteur"
+    "inherited_from_drive_title": "Hérité du lecteur « {{name}} » — modifiez-le dans les paramètres du lecteur",
+    "link_access": "Ce que peuvent faire les visiteurs de ce lien",
+    "link_access_read": "Consulter uniquement",
+    "link_access_edit": "Consulter, envoyer et modifier",
+    "link_access_drop": "Envoyer uniquement, sans rien voir",
+    "link_access_custom": "Défini par une autre application",
+    "drop_title": "Envoyer des fichiers vers « {{name}} »",
+    "drop_hint": "Seul le propriétaire du dossier voit ce que vous envoyez.",
+    "drop_name": "Votre nom (facultatif)",
+    "link_edit_failed": "Impossible. Le nom est peut-être déjà pris."
   },
   "share_dialogTitle": "Lien de partage",
   "share_linkLabel": "Lien partagé :",

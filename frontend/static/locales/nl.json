@@ -444,7 +444,16 @@
     "inherited_link_on_drive_title": "Deze link staat op schijf \"{{name}}\"",
     "inherited_link_manage": "Open \"{{name}}\" om deze link te beheren of te verwijderen",
     "inherited_from_folder_title": "Overgenomen van map \"{{name}}\" — open deze om dit te wijzigen",
-    "inherited_from_drive_title": "Overgenomen van schijf \"{{name}}\" — wijzig in de schijfinstellingen"
+    "inherited_from_drive_title": "Overgenomen van schijf \"{{name}}\" — wijzig in de schijfinstellingen",
+    "link_access": "Wat bezoekers van deze link mogen",
+    "link_access_read": "Alleen bekijken",
+    "link_access_edit": "Bekijken, uploaden en bewerken",
+    "link_access_drop": "Alleen uploaden, niets zien",
+    "link_access_custom": "Ingesteld door een andere app",
+    "drop_title": "Bestanden uploaden naar ‘{{name}}’",
+    "drop_hint": "Alleen de eigenaar van de map ziet wat je uploadt.",
+    "drop_name": "Je naam (optioneel)",
+    "link_edit_failed": "Dat is niet gelukt. Misschien is de naam al in gebruik."
   },
   "share_dialogTitle": "Deellink",
   "share_linkLabel": "Deellink:",

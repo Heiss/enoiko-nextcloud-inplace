@@ -66,6 +66,7 @@
 * [File properties the clients ask for are answered as Nextcloud does](nc-asked-props.md) - lock types, reminder dates, share attributes.
 * [The apps find a logo where the capabilities say](nc-theming-logo.md) - account header logo in the apps.
 * [Download limits of public links over files_downloadlimit](nc-download-limit.md) - Nextcloud's download-limit API over Enoiko's per-link cap.
+* [Recipients share on, and links take uploads, beside upstream's roles](nc-resharing-and-link-uploads.md) - The share bit and link rights in the layer, the one gate for both, and public.php/dav.
 * [Shares by mail as upstream links that remember their recipient](nc-share-by-mail.md) - sharebymail (shareType 4) over Enoiko's links.
 * [The share sheet's recipient search answers like Nextcloud's](nc-sharees.md) - sharees with Nextcloud uids, display names, groups and addresses.
 * [Comments on files in the layer, as Nextcloud's comments app](nc-comments.md) - /remote.php/dav/comments, oc:comments-* props, mention notifications.

@@ -444,7 +444,16 @@
     "inherited_link_on_drive_title": "Ten link znajduje się na dysku „{{name}}\"",
     "inherited_link_manage": "Otwórz „{{name}}\", aby zarządzać tym linkiem lub go usunąć",
     "inherited_from_folder_title": "Dziedziczone z folderu „{{name}}\" — otwórz go, aby to zmienić",
-    "inherited_from_drive_title": "Dziedziczone z dysku „{{name}}\" — zmień w ustawieniach dysku"
+    "inherited_from_drive_title": "Dziedziczone z dysku „{{name}}\" — zmień w ustawieniach dysku",
+    "link_access": "Co mogą robić odwiedzający ten link",
+    "link_access_read": "Tylko przeglądać",
+    "link_access_edit": "Przeglądać, przesyłać i edytować",
+    "link_access_drop": "Tylko przesyłać, nic nie widzieć",
+    "link_access_custom": "Ustawione przez inną aplikację",
+    "drop_title": "Prześlij pliki do „{{name}}”",
+    "drop_hint": "Tylko właściciel folderu widzi, co przesyłasz.",
+    "drop_name": "Twoje imię (opcjonalnie)",
+    "link_edit_failed": "Nie udało się. Być może nazwa jest już zajęta."
   },
   "share_dialogTitle": "Link udostępniania",
   "share_linkLabel": "Link udostępniania:",
