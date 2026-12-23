@@ -24,6 +24,7 @@ use axum::Router;
 use axum::extract::{Path, RawQuery};
 use axum::response::{Redirect, Response};
 use axum::routing::get;
+use uuid::Uuid;
 
 use super::previews::icons;
 use crate::common::di::AppState;
@@ -157,15 +158,15 @@ async fn download(
     let Some(pool) = state.db_pool.as_deref() else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    let found: Option<(String, bool)> = sqlx::query_as(
-        "SELECT item_type, password_hash IS NOT NULL FROM storage.shares WHERE token = $1",
+    let found: Option<(Uuid, String, bool)> = sqlx::query_as(
+        "SELECT id, item_type, password_hash IS NOT NULL FROM storage.shares WHERE token = $1",
     )
     .bind(&token)
     .fetch_optional(pool)
     .await
     .ok()
     .flatten();
-    let Some((kind, locked)) = found else {
+    let Some((id, kind, locked)) = found else {
         return StatusCode::NOT_FOUND.into_response();
     };
     let token = urlencoding::encode(&token);
@@ -175,6 +176,19 @@ async fn download(
             crate::common::config::server_base_path()
         ))
         .into_response();
+    }
+    // As Nextcloud: a link that forbids downloading says so, one that only
+    // hides the download is not there.
+    let says = super::share_attributes::of_link(pool, id).await;
+    if says.forbidden() {
+        return (
+            StatusCode::FORBIDDEN,
+            axum::Json("Share has no download permission"),
+        )
+            .into_response();
+    }
+    if says.hidden {
+        return StatusCode::NOT_FOUND.into_response();
     }
     // Relative: the client resolves it against the address it used.
     let base = format!(

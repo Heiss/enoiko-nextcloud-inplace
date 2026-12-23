@@ -50,6 +50,9 @@
 		/** Asked to show `file` instead. The host owns `file` — `/files` drives
 		 *  it from `?file=` — so the viewer asks rather than swapping it. */
 		onnavigate?: (file: FileItem) => void;
+		/** inplace seam: no download button, for a public link that forbids
+		 *  or hides downloading (`$lib/inplace/linkEditor.svelte.ts`). */
+		noDownload?: boolean;
 	}
 
 	let {
@@ -59,7 +62,8 @@
 		readOnly = false,
 		shareId = null,
 		files = [],
-		onnavigate
+		onnavigate,
+		noDownload = false
 	}: Props = $props();
 
 	type Kind = 'image' | 'video' | 'audio' | 'pdf' | 'text' | 'other';
@@ -398,16 +402,18 @@
 								{t('files.edit', 'Edit')}
 							</button>
 						{/if}
-						<a
-							class="btn btn-secondary btn-sm"
-							data-testid="file-viewer-download-link"
-							href={fileDownloadUrl(file.id, shareId)}
-							download
-							rel="external"
-						>
-							<Icon name="download" />
-							{t('common.download', 'Download')}
-						</a>
+						{#if !noDownload}
+							<a
+								class="btn btn-secondary btn-sm"
+								data-testid="file-viewer-download-link"
+								href={fileDownloadUrl(file.id, shareId)}
+								download
+								rel="external"
+							>
+								<Icon name="download" />
+								{t('common.download', 'Download')}
+							</a>
+						{/if}
 						<a
 							class="btn btn-secondary btn-sm"
 							data-testid="file-viewer-open-new-tab-link"
@@ -467,17 +473,19 @@
 								>
 									<Icon name="external-link-alt" />
 								</a>
-								<a
-									class="fv__tool"
-									data-testid="file-viewer-collab-download-link"
-									href={fileDownloadUrl(file.id, shareId)}
-									download
-									rel="external"
-									title={t('common.download', 'Download')}
-									aria-label={t('common.download', 'Download')}
-								>
-									<Icon name="download" />
-								</a>
+								{#if !noDownload}
+									<a
+										class="fv__tool"
+										data-testid="file-viewer-collab-download-link"
+										href={fileDownloadUrl(file.id, shareId)}
+										download
+										rel="external"
+										title={t('common.download', 'Download')}
+										aria-label={t('common.download', 'Download')}
+									>
+										<Icon name="download" />
+									</a>
+								{/if}
 								{#if canEdit && !readOnly}
 									<button
 										class="fv__tool"

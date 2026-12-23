@@ -415,7 +415,13 @@
 			<Icon name="file" class="share__big-icon" />
 			<h1>{viewerFile.name}</h1>
 			<div class="share__file-actions">
-				{#if downloadsExhausted}
+				{#if !editor.rights.download}
+					<!-- inplace seam: the link forbids or hides downloading. -->
+					<button type="button" class="share__btn" onclick={() => (viewerOpen = true)}>
+						<Icon name="expand" />
+						{t('share.preview', 'Preview')}
+					</button>
+				{:else if downloadsExhausted}
 					<p class="share__limit" role="status">
 						{t('share.download_limit_reached', 'This link has reached its download limit.')}
 					</p>
@@ -513,7 +519,7 @@
 								{t('actions.new_folder', 'New folder')}
 							</button>
 						{/if}
-						{#if folderId}
+						{#if folderId && editor.rights.download}
 							{@const zipFolderId = folderId}
 							{#if downloadsExhausted}
 								<span class="share__limit" role="status">
@@ -540,14 +546,26 @@
 	{/if}
 </main>
 
-<PhotoLightbox items={mediaFiles} bind:index={lightboxIndex} readOnly shareId={meta?.id} />
+<PhotoLightbox
+	items={mediaFiles}
+	bind:index={lightboxIndex}
+	readOnly
+	shareId={meta?.id}
+	noDownload={!editor.rights.download}
+/>
 
 <!--
 	One viewer for both shapes of share. Bound, so its own close button drives
 	`viewerOpen` back to false and the page beneath reappears — the folder grid
 	or the single-file card.
 -->
-<FileViewer bind:open={viewerOpen} file={viewerFile} readOnly shareId={meta?.id} />
+<FileViewer
+	bind:open={viewerOpen}
+	file={viewerFile}
+	readOnly
+	shareId={meta?.id}
+	noDownload={!editor.rights.download}
+/>
 
 <style>
 	/*
