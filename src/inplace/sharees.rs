@@ -22,11 +22,12 @@ use std::sync::Arc;
 
 use axum::extract::State;
 use axum::http::{StatusCode, Uri};
-use axum::response::Response;
+use axum::response::{IntoResponse, Response};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::federation::outgoing;
+use super::language::Language;
 use super::share_mail;
 use super::shares::{ocs, ocs_error};
 use crate::common::di::AppState;
@@ -34,6 +35,8 @@ use crate::interfaces::middleware::auth::AuthUser;
 
 const USER: i64 = 0;
 const GROUP: i64 = 1;
+/// Entries of each kind in `complete`, when the client names no limit.
+const COMPLETE_LIMIT: i64 = 10;
 
 /// What the request asks for.
 #[derive(Debug, PartialEq)]
@@ -57,8 +60,10 @@ impl Query {
             match k.as_ref() {
                 "search" => q.search = v.trim().to_string(),
                 "itemType" if !v.is_empty() => q.item_type = Some(v.into_owned()),
-                "shareType" | "shareType[]" => q.share_types.extend(v.parse::<i64>().ok()),
-                "perPage" => q.per_page = v.parse().unwrap_or(200).clamp(1, 200),
+                "shareType" | "shareType[]" | "shareTypes" | "shareTypes[]" => {
+                    q.share_types.extend(v.parse::<i64>().ok())
+                }
+                "perPage" | "limit" => q.per_page = v.parse().unwrap_or(200).clamp(1, 200),
                 _ => {}
             }
         }
@@ -86,6 +91,15 @@ impl Person {
             .any(|v| v.eq_ignore_ascii_case(search))
     }
 
+    /// What tells two people of the same name apart.
+    fn unique(&self) -> &str {
+        if self.email.is_empty() {
+            &self.uid
+        } else {
+            &self.email
+        }
+    }
+
     fn entry(&self) -> Value {
         json!({
             "label": self.display,
@@ -93,7 +107,7 @@ impl Person {
             "icon": "icon-user",
             "value": { "shareType": USER, "shareWith": self.uid },
             "shareWithDisplayNameUnique":
-                if self.email.is_empty() { &self.uid } else { &self.email },
+                self.unique(),
             "status": [],
         })
     }
@@ -304,6 +318,72 @@ fn answer(
         "rooms": [],
         "lookupEnabled": false,
     })
+}
+
+/// `GET /ocs/v{1,2}.php/core/autocomplete/get`: people (and groups, when
+/// asked for) in one list, for mentions and pickers.
+pub async fn complete(
+    State(state): State<Arc<AppState>>,
+    user: AuthUser,
+    Language(language): Language,
+    uri: Uri,
+) -> Response {
+    let mut q = Query::parse(&uri);
+    let named = |key: &str| {
+        url::form_urlencoded::parse(uri.query().unwrap_or("").as_bytes()).any(|(k, _)| k == key)
+    };
+    if !named("search") {
+        return StatusCode::BAD_REQUEST.into_response();
+    }
+    if q.share_types.is_empty() {
+        q.share_types.push(USER);
+    }
+    let limit = if named("limit") {
+        q.per_page
+    } else {
+        COMPLETE_LIMIT
+    };
+    let mut out = Vec::new();
+    if q.wants(USER) {
+        let mut found = people(&state, &q.search, limit + 1).await;
+        found.retain(|p| p.id != user.id);
+        found.truncate(limit as usize);
+        let ids: Vec<Uuid> = found.iter().map(|p| p.id).collect();
+        let statuses = match state.db_pool.as_deref() {
+            Some(pool) => super::user_status::beside(pool, &ids, language).await,
+            None => Default::default(),
+        };
+        out.extend(found.iter().map(|p| {
+            json!({
+                "id": p.uid,
+                "label": p.display,
+                "icon": "icon-user",
+                "source": "users",
+                "status": statuses.get(&p.id).cloned().unwrap_or_else(|| "".into()),
+                "subline": "",
+                "shareWithDisplayNameUnique": p.unique(),
+            })
+        }));
+    }
+    if q.wants(GROUP) {
+        out.extend(
+            groups(&state, &q.search, limit as u32)
+                .await
+                .iter()
+                .map(|g| {
+                    json!({
+                        "id": g,
+                        "label": g,
+                        "icon": "",
+                        "source": "groups",
+                        "status": "",
+                        "subline": "",
+                        "shareWithDisplayNameUnique": "",
+                    })
+                }),
+        );
+    }
+    ocs(&uri, StatusCode::OK, "", Value::Array(out))
 }
 
 /// `GET /ocs/v2.php/apps/files_sharing/api/v1/sharees`.

@@ -143,6 +143,20 @@ async fn family_of_session(pool: &PgPool, sid: Uuid) -> Option<Uuid> {
         .map(|r| r.get("family_id"))
 }
 
+/// Whether the session the impersonation was started from still lasts.
+async fn origin_lasts(pool: &PgPool, impersonation: Uuid) -> Result<bool, AppError> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM inplace.nc_impersonations i
+                          JOIN auth.sessions s ON s.family_id = i.origin_family
+                               AND s.user_id = i.impersonator
+                         WHERE i.family_id = $1 AND NOT s.revoked AND s.expires_at > now())",
+    )
+    .bind(impersonation)
+    .fetch_one(pool)
+    .await
+    .map_err(|e| AppError::internal_error(format!("impersonation origin: {e}")))
+}
+
 /// The impersonation the caller's session belongs to: `(family, impersonator)`.
 async fn current(pool: &PgPool, user: &AuthUser) -> Result<Option<(Uuid, Uuid)>, AppError> {
     let Some(sid) = user.token.session_id else {
@@ -254,13 +268,19 @@ pub async fn impersonate(
     let Some(family) = family_of_token(&state, &pool, &session.access_token).await else {
         return Err(AppError::internal_error("impersonation session not found"));
     };
+    let origin = match caller.token.session_id {
+        Some(sid) => family_of_session(&pool, sid).await,
+        None => None,
+    };
     sqlx::query(
-        "INSERT INTO inplace.nc_impersonations (family_id, impersonator, impersonated)
-         VALUES ($1, $2, $3)",
+        "INSERT INTO inplace.nc_impersonations
+                (family_id, impersonator, impersonated, origin_family)
+         VALUES ($1, $2, $3, $4)",
     )
     .bind(family)
     .bind(caller.id)
     .bind(target)
+    .bind(origin)
     .execute(&*pool)
     .await
     .map_err(|e| AppError::internal_error(format!("impersonation record: {e}")))?;
@@ -331,6 +351,7 @@ pub async fn end_impersonation(
             "This session is no impersonation",
         ));
     };
+    let signed_in = origin_lasts(&pool, family).await?;
     // The impersonation ends whatever happens next.
     sqlx::query("DELETE FROM inplace.nc_impersonations WHERE family_id = $1")
         .bind(family)
@@ -359,6 +380,15 @@ pub async fn end_impersonation(
         "👮🏻‍♂️ impersonation of {} ended",
         user.username,
     );
+    if !signed_in {
+        return Err(deny(
+            impersonator,
+            user.id,
+            "impersonator_signed_out",
+            StatusCode::FORBIDDEN,
+            "Insufficient permissions to impersonate user",
+        ));
+    }
     // Back only to an administrator who still is one and may sign in.
     let admin = auth
         .auth_application_service

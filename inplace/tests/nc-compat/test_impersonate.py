@@ -176,3 +176,33 @@ def test_an_administrator_is_not_switched_to(target):
     finally:
         for _, i, _ in made:
             owner.s.delete(f"{base}/api/admin/users/{i}", headers=owner._csrf())
+
+
+def test_the_way_back_ends_with_the_session_it_started_from(target):
+    """Regression it would catch: an administrator signed out everywhere
+    getting a new session from an impersonation still open."""
+    if not _enoiko(target):
+        pytest.skip("Nextcloud's switch cannot be shown to a scripted client")
+    base, bob = target["base_url"], target["users"]["bob"]["login"]
+    owner = _admin(target)
+    name = f"imp{uuid.uuid4().hex[:8]}"
+    r = owner.s.post(f"{base}/api/admin/users", headers=owner._csrf(), json={
+        "username": name, "password": FRESH_PASSWORD,
+        "email": f"{name}@example.com", "role": "admin"})
+    assert r.status_code == 201, r.text
+    uid = r.json()["user"]["id"]
+    try:
+        admin = _Enoiko(base, name, FRESH_PASSWORD)
+        assert admin.impersonate(bob).status_code == 200
+        r = owner.s.get(f"{base}/api/admin/sessions", params={"user_id": uid},
+                        headers=owner._csrf())
+        assert r.status_code == 200, r.text
+        sessions = r.json().get("sessions") or r.json().get("items")
+        for s in sessions:
+            d = owner.s.delete(f"{base}/api/admin/sessions/{s['id']}", headers=owner._csrf())
+            assert d.status_code in (200, 204), d.text
+        r = admin.back()
+        assert r.status_code == 403, r.text
+        assert admin.s.get(f"{base}/api/auth/me").status_code == 401
+    finally:
+        owner.s.delete(f"{base}/api/admin/users/{uid}", headers=owner._csrf())

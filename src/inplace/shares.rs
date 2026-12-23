@@ -67,6 +67,12 @@ const V1_SEND: &str = "/ocs/v1.php/apps/files_sharing/api/v1/shares/{id}/send-em
 const V2_SHARES: &str = "/ocs/v2.php/apps/files_sharing/api/v1/shares";
 const V2_SHARE: &str = "/ocs/v2.php/apps/files_sharing/api/v1/shares/{id}";
 const V2_SEND: &str = "/ocs/v2.php/apps/files_sharing/api/v1/shares/{id}/send-email";
+const V1_PENDING: &str = "/ocs/v1.php/apps/files_sharing/api/v1/shares/pending";
+const V1_DELETED: &str = "/ocs/v1.php/apps/files_sharing/api/v1/deletedshares";
+const V1_RESTORE: &str = "/ocs/v1.php/apps/files_sharing/api/v1/deletedshares/{id}";
+const V2_PENDING: &str = "/ocs/v2.php/apps/files_sharing/api/v1/shares/pending";
+const V2_DELETED: &str = "/ocs/v2.php/apps/files_sharing/api/v1/deletedshares";
+const V2_RESTORE: &str = "/ocs/v2.php/apps/files_sharing/api/v1/deletedshares/{id}";
 
 /// `shareType` of a public link.
 const SHARE_TYPE_LINK: i64 = 3;
@@ -90,6 +96,12 @@ pub fn routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
         .route(V2_SHARE, get(fetch).put(update).delete(remove))
         .route(V1_SEND, post(send_email))
         .route(V2_SEND, post(send_email))
+        .route(V1_PENDING, get(pending))
+        .route(V2_PENDING, get(pending))
+        .route(V1_DELETED, get(deleted))
+        .route(V2_DELETED, get(deleted))
+        .route(V1_RESTORE, post(restore))
+        .route(V2_RESTORE, post(restore))
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
             crate::interfaces::middleware::policy::policy_gate_layer,
@@ -99,7 +111,7 @@ pub fn routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
 
 /// The `sharing` area, as upstream's `/api/shares` declares it: read to
 /// list, write to change.
-const POLICIES: [(&str, &str, Access); 12] = [
+const POLICIES: [(&str, &str, Access); 18] = [
     ("GET", V1_SHARES, Access::ReadOnly),
     ("POST", V1_SHARES, Access::ReadWrite),
     ("GET", V1_SHARE, Access::ReadOnly),
@@ -112,6 +124,12 @@ const POLICIES: [(&str, &str, Access); 12] = [
     ("DELETE", V2_SHARE, Access::ReadWrite),
     ("POST", V1_SEND, Access::ReadWrite),
     ("POST", V2_SEND, Access::ReadWrite),
+    ("GET", V1_PENDING, Access::ReadOnly),
+    ("GET", V2_PENDING, Access::ReadOnly),
+    ("GET", V1_DELETED, Access::ReadOnly),
+    ("GET", V2_DELETED, Access::ReadOnly),
+    ("POST", V1_RESTORE, Access::ReadWrite),
+    ("POST", V2_RESTORE, Access::ReadWrite),
 ];
 
 pub fn declare_policies(reg: &mut PolicyRegistry) {
@@ -2003,6 +2021,62 @@ async fn send_by_mail(
 }
 
 /// `GET shares/{id}` — a list of one, as Nextcloud answers.
+/// Shares waiting for the caller's consent. A share is in the recipient's
+/// tree at once here, as with Nextcloud's default setting.
+async fn pending(uri: Uri) -> Response {
+    ocs(&uri, StatusCode::OK, "", json!([]))
+}
+
+/// What Nextcloud puts before the id of a share it lists as deleted.
+const DELETED_PREFIX: &str = "ocinternal:";
+
+/// The shares the caller took out of their tree.
+async fn deleted(
+    State(state): State<Arc<AppState>>,
+    session: SharedNcSession,
+    uri: Uri,
+) -> Response {
+    let ctx = Ctx::new(state, session).await;
+    let hidden = match share_mounts::hidden(&ctx.state, ctx.session.user.id).await {
+        Ok(h) => h,
+        Err(e) => return ocs_from(&uri, e),
+    };
+    let mut out = Vec::new();
+    for m in &hidden {
+        if let Some(mut v) = ctx.render_incoming(m).await {
+            v["id"] = format!("{DELETED_PREFIX}{}", m.grant_id).into();
+            v["permissions"] = 0.into();
+            out.push(v);
+        }
+    }
+    ocs(&uri, StatusCode::OK, "", Value::Array(out))
+}
+
+/// Put one of them back.
+async fn restore(
+    State(state): State<Arc<AppState>>,
+    session: SharedNcSession,
+    uri: Uri,
+    Path(id): Path<String>,
+) -> Response {
+    let me = session.user.id;
+    let id = Uuid::parse_str(id.strip_prefix(DELETED_PREFIX).unwrap_or(&id));
+    let hidden = match share_mounts::hidden(&state, me).await {
+        Ok(h) => h,
+        Err(e) => return ocs_from(&uri, e),
+    };
+    let Some(m) = id
+        .ok()
+        .and_then(|id| hidden.iter().find(|m| m.grant_id == id))
+    else {
+        return ocs_error(&uri, StatusCode::NOT_FOUND, "Share not found");
+    };
+    match share_mounts::restore(&state, me, m).await {
+        Ok(()) => ocs(&uri, StatusCode::OK, "", json!([])),
+        Err(e) => ocs_from(&uri, e),
+    }
+}
+
 async fn fetch(
     State(state): State<Arc<AppState>>,
     session: SharedNcSession,

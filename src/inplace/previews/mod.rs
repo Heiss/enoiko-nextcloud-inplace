@@ -8,7 +8,7 @@
 //! made from upstream's picture, which is quick on a small machine; a larger
 //! one from the file itself, once, and kept beside upstream's.
 
-mod icons;
+pub(super) mod icons;
 mod render;
 mod routes;
 mod size;

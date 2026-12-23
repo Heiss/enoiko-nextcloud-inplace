@@ -1830,6 +1830,29 @@ const STEPS: &[(i32, &str)] = &[
              FOR EACH ROW WHEN (OLD.drop_in IS NOT NULL)
              EXECUTE FUNCTION inplace.nc_link_after_rights();",
     ),
+    (
+        210,
+        // The session an administrator impersonates from: ending the
+        // impersonation leads back only while that one lasts. NULL: none.
+        "ALTER TABLE inplace.nc_impersonations ADD COLUMN origin_family UUID;",
+    ),
+    (
+        211,
+        // The instance's own name, colours and pictures (theming.rs).
+        "CREATE TABLE inplace.nc_theming (
+             key   TEXT PRIMARY KEY,
+             value TEXT NOT NULL
+         );
+         CREATE TABLE inplace.nc_theming_images (
+             kind TEXT PRIMARY KEY CHECK (kind IN ('logo', 'background')),
+             mime TEXT NOT NULL,
+             data BYTEA NOT NULL
+         );
+         CREATE TABLE inplace.nc_theming_revision (
+             one      BOOLEAN PRIMARY KEY CHECK (one),
+             revision BIGINT NOT NULL
+         );",
+    ),
 ];
 
 /// Arbitrary, fixed: the advisory-lock key of the layer's migrator.

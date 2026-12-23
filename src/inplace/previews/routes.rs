@@ -87,6 +87,9 @@ pub fn public_routes() -> Router<Arc<AppState>> {
         .route("/s/{token}/preview", get(of_linked_file))
         .route("/core/img/{group}/{name}", get(icons::icon))
         .route("/index.php/core/img/{group}/{name}", get(icons::icon))
+        .route("/apps/{app}/img/{name}", get(icons::of_app))
+        .route("/index.php/apps/{app}/img/{name}", get(icons::of_app))
+        .route("/custom_apps/{app}/img/{name}", get(icons::of_app))
 }
 
 pub fn declare_policies(reg: &mut PolicyRegistry) {

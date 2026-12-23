@@ -431,3 +431,38 @@ def test_shared_with_me_lists_mounts(target):
     assert all(x["file_target"] != f"/{name}" for x in r.json()["ocs"]["data"])
     r = bob.get(url + f"&path=/{name}", headers=OCS)
     assert [x["file_target"] for x in r.json()["ocs"]["data"]] == [f"/{name}"]
+
+
+def test_a_share_taken_out_of_the_tree_can_come_back(target):
+    """Nextcloud keeps only group shares for this; a share with a person
+    ends when that person removes it. Here both can come back, because the
+    owner's share stays in place (decision nc-share-mounts)."""
+    base = target["base_url"]
+    api = f"{base}/ocs/v2.php/apps/files_sharing/api/v1"
+    alice, alice_uid = _session(target, "Alice")
+    bob, bob_uid = _session(target, "bob")
+    h = {**OCS, "Accept": "application/json"}
+    name = f"back-{uuid.uuid4().hex[:8]}"
+    assert alice.request("MKCOL", f"{base}/remote.php/dav/files/{alice_uid}/{name}").status_code == 201
+    try:
+        _share(target, "Alice", "bob", name)
+        mount = f"{base}/remote.php/dav/files/{bob_uid}/{name}"
+        assert bob.request("PROPFIND", mount, headers={"Depth": "0"}).status_code == 207
+        assert bob.delete(mount).status_code == 204
+        listed = [s for s in bob.get(f"{api}/deletedshares", headers=h).json()["ocs"]["data"]
+                  if s["file_target"] == f"/{name}"]
+        assert bob.get(f"{api}/shares/pending", headers=h).json()["ocs"]["data"] == []
+        assert bob.post(f"{api}/deletedshares/999999", headers=h).status_code == 404
+        if target.get("target") != "enoiko":
+            assert listed == []
+            return
+        assert len(listed) == 1 and listed[0]["id"].startswith("ocinternal:")
+        assert listed[0]["permissions"] == 0
+        restore = f"{api}/deletedshares/{listed[0]['id']}"
+        # Only the recipient's own: the owner cannot name it.
+        assert alice.post(restore, headers=h).status_code == 404
+        assert bob.post(restore, headers=h).status_code == 200
+        assert bob.request("PROPFIND", mount, headers={"Depth": "0"}).status_code == 207
+        assert bob.post(restore, headers=h).status_code == 404
+    finally:
+        alice.delete(f"{base}/remote.php/dav/files/{alice_uid}/{name}")
