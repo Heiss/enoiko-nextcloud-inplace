@@ -132,7 +132,7 @@ pub async fn apply(pool: &PgPool, file: Uuid, hash: &str, names: &[&str]) -> sql
         .rows_affected()
             > 0;
         if first_time {
-            changed.extend(attach(&mut tx, Object::File(file), &[tag]).await?);
+            changed.extend(attach(&mut tx, None, Object::File(file), &[tag]).await?);
         }
     }
     touch(&mut tx, &changed).await?;

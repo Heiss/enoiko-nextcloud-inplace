@@ -15,7 +15,8 @@ use sqlx::PgPool;
 use utoipa::ToSchema;
 
 use super::rule::{CHECK_PREFIX, Check};
-use super::store::{self, ADMIN_GROUP, Draft, Rule, Scope as Whose};
+use super::script;
+use super::store::{self, ADMIN_GROUP, Action, Draft, Rule, Scope as Whose};
 use crate::application::ports::scope_ports::{Condition, MinRole, Scope};
 use crate::common::di::AppState;
 use crate::domain::entities::subject_group::INTERNAL_GROUP_ID;
@@ -75,6 +76,28 @@ pub struct TagRuleCheckDto {
     pub value: String,
 }
 
+/// What happens to a file. `Deleted` also happens to folders.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub enum TagRuleEvent {
+    Created,
+    /// Also after `Created`.
+    Written,
+    /// Or moved.
+    Renamed,
+    Copied,
+    Deleted,
+    Tagged,
+}
+
+const EVENTS: [(TagRuleEvent, &str); 6] = [
+    (TagRuleEvent::Created, script::CREATED),
+    (TagRuleEvent::Written, script::WRITTEN),
+    (TagRuleEvent::Renamed, script::RENAMED),
+    (TagRuleEvent::Copied, script::COPIED),
+    (TagRuleEvent::Deleted, script::DELETED),
+    (TagRuleEvent::Tagged, script::TAGGED),
+];
+
 #[derive(Debug, Serialize, ToSchema)]
 pub struct TagRuleDto {
     pub id: i64,
@@ -83,7 +106,12 @@ pub struct TagRuleDto {
     pub checks: Vec<TagRuleCheckDto>,
     /// Names of the tags it sets.
     pub tags: Vec<String>,
-    /// False when one of its tags was deleted: the rule then does nothing
+    /// What it runs instead of setting tags; null for a rule that tags.
+    pub command: Option<String>,
+    /// What a command waits for.
+    pub events: Vec<TagRuleEvent>,
+    /// False when one of its tags was deleted, or the server's operator does
+    /// not allow commands: the rule then does nothing
     /// until it is saved again.
     pub active: bool,
 }
@@ -95,6 +123,9 @@ pub struct TagRulesDto {
     pub tags: Vec<String>,
     /// Groups to choose from: all for an administrator, else the caller's.
     pub groups: Vec<String>,
+    /// Whether rules can run commands: only those for everyone, and only if
+    /// the server's operator allows it.
+    pub commands: bool,
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
@@ -102,7 +133,13 @@ pub struct SaveTagRuleDto {
     #[serde(default)]
     pub name: String,
     pub checks: Vec<TagRuleCheckDto>,
+    #[serde(default)]
     pub tags: Vec<String>,
+    /// Run this instead of setting tags.
+    #[serde(default)]
+    pub command: Option<String>,
+    #[serde(default)]
+    pub events: Vec<TagRuleEvent>,
 }
 
 fn pool(state: &AppState) -> Result<&PgPool, AppError> {
@@ -134,6 +171,7 @@ async fn tags(pool: &PgPool, whose: Whose) -> Result<Vec<(i64, String)>, AppErro
 }
 
 fn dto(rule: Rule, names: &HashMap<i64, String>) -> TagRuleDto {
+    let events = rule.event_names();
     let checks = rule.checks.0.into_iter().filter_map(|c| {
         let kind = serde_json::from_value(c.kind().into()).ok()?;
         let value = match kind {
@@ -155,7 +193,16 @@ fn dto(rule: Rule, names: &HashMap<i64, String>) -> TagRuleDto {
         id: rule.id,
         name: rule.name,
         checks: checks.collect(),
-        active: rule.tags.iter().all(|id| names.contains_key(id)),
+        active: match rule.command {
+            Some(_) => script::enabled(),
+            None => rule.tags.iter().all(|id| names.contains_key(id)),
+        },
+        events: EVENTS
+            .iter()
+            .filter(|(_, name)| events.iter().any(|e| e == name))
+            .map(|(event, _)| *event)
+            .collect(),
+        command: rule.command,
         // A tag deleted since has no name.
         tags: rule
             .tags
@@ -194,6 +241,7 @@ async fn listed(
         rules: rules.into_iter().map(|r| dto(r, &names)).collect(),
         tags: tags.into_iter().map(|(_, name)| name).collect(),
         groups,
+        commands: whose == Whose::Everyone && script::enabled(),
     })
 }
 
@@ -231,7 +279,12 @@ async fn save(
         c.compile().map_err(AppError::bad_request)?;
     }
     let mut ids = Vec::new();
-    for name in body.tags.iter().map(|n| n.trim()).filter(|n| !n.is_empty()) {
+    let set = if body.command.is_none() {
+        &body.tags[..]
+    } else {
+        &[]
+    };
+    for name in set.iter().map(|n| n.trim()).filter(|n| !n.is_empty()) {
         let id = match number(name) {
             Some(id) => id,
             None => make_tag(pool, name).await?,
@@ -240,22 +293,22 @@ async fn save(
             ids.push(id);
         }
     }
+    let events = EVENTS
+        .iter()
+        .filter(|(event, _)| body.events.contains(event))
+        .map(|(_, name)| (*name).to_owned())
+        .collect();
+    let (action, events) = match body.command {
+        Some(command) => (Action::Run(command.trim().to_owned()), events),
+        None => (Action::Tag(ids), Vec::new()),
+    };
     let draft = Draft {
         name: body.name.trim().to_owned(),
         checks,
-        tags: ids,
-        events: serde_json::json!([]),
+        action,
+        events,
     };
-    let rule = store::save(pool, whose, id, draft).await?;
-    if whose == Whose::Everyone {
-        tracing::info!(
-            target: "audit",
-            event = "tag_rule.saved",
-            caller_id = %caller.id,
-            rule = rule.id,
-            "rule that tags files saved",
-        );
-    }
+    let rule = store::save(pool, caller.id, whose, id, draft).await?;
     let names = tags(pool, whose).await?.into_iter().collect();
     Ok(dto(rule, &names))
 }
@@ -283,16 +336,7 @@ async fn removed(
     whose: Whose,
     id: i64,
 ) -> Result<StatusCode, AppError> {
-    store::delete(pool(state)?, whose, id).await?;
-    if whose == Whose::Everyone {
-        tracing::info!(
-            target: "audit",
-            event = "tag_rule.deleted",
-            caller_id = %caller.id,
-            rule = id,
-            "rule that tags files deleted",
-        );
-    }
+    store::delete(pool(state)?, caller.id, whose, id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

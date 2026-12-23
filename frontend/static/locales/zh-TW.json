@@ -2240,7 +2240,20 @@
     "op_between": "介於",
     "op_between_not": "不介於",
     "op_range": "在 {{version}} 範圍內",
-    "op_range_not": "不在 {{version}} 範圍內"
+    "op_range_not": "不在 {{version}} 範圍內",
+    "action": "則",
+    "action_tag": "設定標籤",
+    "action_run": "執行命令",
+    "events": "在以下事件後",
+    "event_created": "檔案已建立",
+    "event_written": "內容已寫入，包括新檔案",
+    "event_renamed": "檔案已重新命名或移動",
+    "event_copied": "檔案已複製",
+    "event_deleted": "檔案或資料夾已刪除",
+    "event_tagged": "檔案已加上標籤",
+    "command": "命令",
+    "command_hint": "在伺服器上執行。%f 是檔案的副本，%n 是路徑，%x 是舊路徑，%i 是編號，%a 是操作者，%o 是擁有者，%e 是事件。不要為它們加上引號。",
+    "commands_off": "沒有作用，因為此伺服器不允許命令 (ENOIKO_NEXTCLOUD_FLOW_SCRIPTS)。"
   },
   "upgrade": {
     "title": "升級為完整帳號",

@@ -2240,7 +2240,20 @@
     "op_between": "entre",
     "op_between_not": "não entre",
     "op_range": "no intervalo {{version}}",
-    "op_range_not": "fora do intervalo {{version}}"
+    "op_range_not": "fora do intervalo {{version}}",
+    "action": "Então",
+    "action_tag": "atribuir etiquetas",
+    "action_run": "executar um comando",
+    "events": "Depois de",
+    "event_created": "Ficheiro criado",
+    "event_written": "Conteúdo escrito, também de um ficheiro novo",
+    "event_renamed": "Ficheiro renomeado ou movido",
+    "event_copied": "Ficheiro copiado",
+    "event_deleted": "Ficheiro ou pasta eliminados",
+    "event_tagged": "Ficheiro etiquetado",
+    "command": "Comando",
+    "command_hint": "É executado no servidor. %f é uma cópia do ficheiro, %n o seu caminho, %x o caminho antigo, %i o seu número, %a quem o fez, %o o proprietário, %e o evento. Não os coloque entre aspas.",
+    "commands_off": "Não faz nada porque este servidor não permite comandos (ENOIKO_NEXTCLOUD_FLOW_SCRIPTS)."
   },
   "upgrade": {
     "title": "Atualizar para conta completa",
