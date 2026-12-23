@@ -42,6 +42,10 @@ pub const ACTED_ON: &[(&str, &str)] = &[
     ("core", "shareapi_enforce_expire_date"),
     ("core", "shareapi_expire_after_n_days"),
     ("core", "link_defaultExpDays"),
+    ("core", "shareapi_default_remote_expire_date"),
+    ("core", "shareapi_enforce_remote_expire_date"),
+    ("core", "shareapi_remote_expire_after_n_days"),
+    ("core", "remote_defaultExpDays"),
     ("core", "shareapi_exclude_groups"),
     ("core", "shareapi_exclude_groups_list"),
     ("core", "shareapi_allow_share_dialog_user_enumeration"),
@@ -70,6 +74,7 @@ pub const ACTED_ON: &[(&str, &str)] = &[
         "shareapi_only_share_with_group_members_exclude_group_list",
     ),
     ("core", "shareapi_allow_group_sharing"),
+    ("core", "shareapi_enforce_links_password"),
 ];
 
 /// What an app id may look like: Nextcloud's `cleanAppId` leaves it as it is.
@@ -111,8 +116,43 @@ pub async fn value(pool: &PgPool, app: &str, key: &str) -> Option<String> {
 /// `key` must be in [`ACTED_ON`].
 pub async fn flag(state: &AppState, app: &str, key: &str, default: bool) -> bool {
     match state.db_pool.as_deref() {
-        Some(pool) => value(pool, app, key).await.map_or(default, |v| v == "yes"),
+        Some(pool) => value(pool, app, key)
+            .await
+            .map_or(default, |v| is_on(app, key, &v)),
         None => default,
+    }
+}
+
+/// Settings Nextcloud 35 stores as typed booleans: whatever is set, the
+/// row holds "1" or "0" (measured on the reference). The others keep the
+/// text, and only "yes" is on.
+const TYPED_BOOL: &[(&str, &str)] = &[
+    ("core", "shareapi_default_expire_date"),
+    ("core", "shareapi_enforce_expire_date"),
+    ("core", "shareapi_enforce_links_password"),
+    ("core", "shareapi_enable_link_password_by_default"),
+];
+
+fn typed_bool(app: &str, key: &str) -> bool {
+    TYPED_BOOL.contains(&(app, key))
+}
+
+/// A typed boolean as Nextcloud reads one being set, `None` if it is none.
+fn as_bool(v: &str) -> Option<bool> {
+    match v.to_ascii_lowercase().as_str() {
+        "1" | "true" | "yes" | "on" => Some(true),
+        "0" | "false" | "no" | "off" => Some(false),
+        _ => None,
+    }
+}
+
+/// Whether a stored value means on. A typed boolean also takes "yes", the
+/// spelling an older import may have left.
+fn is_on(app: &str, key: &str, v: &str) -> bool {
+    if typed_bool(app, key) {
+        as_bool(v).unwrap_or(false)
+    } else {
+        v == "yes"
     }
 }
 
@@ -231,6 +271,23 @@ pub async fn set_value(
     if !settable(&app, &key, &v) {
         return refused(&uri, "The given key can not be set");
     }
+    let v = if typed_bool(&app, &key) {
+        match as_bool(&v) {
+            Some(on) => if on { "1" } else { "0" }.to_owned(),
+            // Nextcloud fails the same way (996 on v2, 500).
+            None => {
+                return envelope(
+                    &uri,
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    996,
+                    "Internal Server Error\n",
+                    json!([]),
+                );
+            }
+        }
+    } else {
+        v
+    };
     let Some(pool) = pool(&state) else {
         return internal(&uri, "no database");
     };
@@ -282,10 +339,33 @@ pub async fn delete_key(
 mod tests {
     use super::*;
 
+    /// Nextcloud 35 keeps four sharing switches as typed booleans ("1" /
+    /// "0" whatever is set) and the rest as text where only "yes" is on;
+    /// reading a typed one as text turned enforced passwords off after an
+    /// import.
+    #[test]
+    fn typed_booleans_read_as_nextcloud_stores_them() {
+        let k = "shareapi_enforce_links_password";
+        for on in ["1", "yes", "true"] {
+            assert!(is_on("core", k, on), "{on}");
+        }
+        assert!(!is_on("core", k, "0"));
+        assert_eq!(as_bool("On"), Some(true));
+        assert_eq!(as_bool("maybe"), None);
+        let text = "shareapi_default_internal_expire_date";
+        assert!(is_on("core", text, "yes"));
+        assert!(!is_on("core", text, "1"));
+    }
+
     /// Every key the layer reads is one the importer takes over.
     #[test]
     fn shares_reads_only_listed_keys() {
-        let src = [include_str!("shares.rs"), include_str!("share_rules.rs")].concat();
+        let src = [
+            include_str!("shares.rs"),
+            include_str!("share_rules.rs"),
+            include_str!("capabilities.rs"),
+        ]
+        .concat();
         for (start, _) in src.match_indices("\"shareapi_") {
             let key = &src[start + 1..];
             let key = &key[..key.find('"').unwrap()];

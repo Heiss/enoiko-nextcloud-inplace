@@ -11,6 +11,7 @@
 //! advertised as off rather than left out, because a client reads a
 //! missing key as Nextcloud's default, which is often "on".
 
+use crate::common::di::AppState;
 use serde_json::{Value, json};
 
 /// The Notes API version the layer implements: 1.3 (custom suffixes).
@@ -293,6 +294,65 @@ fn files_sharing() -> Value {
             "expire_date": { "enabled": true, "enforced": false },
         },
     })
+}
+
+/// The sharing capabilities that follow the administrator's settings
+/// (app config, decision `nc-app-config.md`), filled in on each answer:
+/// enforced link passwords, default and enforced expiry, group sharing.
+/// Seam beside `theming::themed` in `interfaces/nextcloud/ocs_handler.rs`.
+pub async fn configured(state: &AppState, body: bytes::Bytes) -> bytes::Bytes {
+    use super::app_config::{flag, number};
+    let Ok(mut v) = serde_json::from_slice::<Value>(&body) else {
+        return body;
+    };
+    let password = flag(state, "core", "shareapi_enforce_links_password", false).await;
+    let expiry = async |default: &str, enforce: &str, days: &str, chosen: Option<&str>| {
+        if !flag(state, "core", default, false).await {
+            return json!({ "enabled": false });
+        }
+        let max = number(state, "core", days, 7).await;
+        let mut e = json!({
+            "enabled": true,
+            "days": max,
+            "enforced": flag(state, "core", enforce, false).await,
+        });
+        if let Some(chosen) = chosen {
+            e["default_days"] = number(state, "core", chosen, max).await.min(max).into();
+        }
+        e
+    };
+    let link = expiry(
+        "shareapi_default_expire_date",
+        "shareapi_enforce_expire_date",
+        "shareapi_expire_after_n_days",
+        Some("link_defaultExpDays"),
+    )
+    .await;
+    let internal = expiry(
+        "shareapi_default_internal_expire_date",
+        "shareapi_enforce_internal_expire_date",
+        "shareapi_internal_expire_after_n_days",
+        None,
+    )
+    .await;
+    let groups = super::app_config::value_or(state, "core", "shareapi_allow_group_sharing", "yes")
+        .await
+        != "no";
+    let Some(caps) = v.pointer_mut("/ocs/data/capabilities") else {
+        return body;
+    };
+    if let Some(sharing) = caps.get_mut("files_sharing") {
+        sharing["public"]["password"]["enforced"] = password.into();
+        sharing["public"]["expire_date"] = link.clone();
+        sharing["public"]["expire_date_internal"] = internal;
+        sharing["group_sharing"] = groups.into();
+        sharing["group"]["enabled"] = groups.into();
+    }
+    if let Some(mail) = caps.get_mut("sharebymail") {
+        mail["password"]["enforced"] = password.into();
+        mail["expire_date"]["enforced"] = link["enforced"].as_bool().unwrap_or(false).into();
+    }
+    serde_json::to_vec(&v).map_or(body, bytes::Bytes::from)
 }
 
 #[cfg(test)]

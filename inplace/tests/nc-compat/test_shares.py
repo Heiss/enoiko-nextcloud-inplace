@@ -138,3 +138,14 @@ def test_user_share_round_trip(target):
         assert r.json()["ocs"]["data"] == []
     finally:
         s.request("DELETE", f"{files}/pin-ushare")
+
+
+def test_home_folder_cannot_be_shared(target):
+    """Nextcloud refuses to share the home folder itself (an empty path or
+    "/") with 403; Enoiko answered 404 "Please specify a file or folder
+    path"."""
+    base, s = _session(target)
+    for path in ("/", ""):
+        r = s.post(f"{base}{V2}", params={"format": "json"}, data={"path": path, "shareType": 3})
+        meta = r.json()["ocs"]["meta"]
+        assert (r.status_code, meta["message"]) == (403, "You cannot share your home folder.")

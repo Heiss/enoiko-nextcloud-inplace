@@ -62,7 +62,7 @@ use super::federation::reshare as federated_reshare;
 use super::reshare::{self, Give};
 use super::share_mounts::{self, Mount};
 use super::share_notes;
-use super::{grant_rights, link_rights, share_mail};
+use super::{grant_rights, link_rights, share_attributes, share_mail};
 
 const V1_SHARES: &str = "/ocs/v1.php/apps/files_sharing/api/v1/shares";
 const V1_SHARE: &str = "/ocs/v1.php/apps/files_sharing/api/v1/shares/{id}";
@@ -256,6 +256,8 @@ fn format_expire(t: DateTime<Utc>) -> String {
 pub(crate) enum Expiry {
     /// Shares with people and groups.
     Internal,
+    /// Shares with another server.
+    Remote,
     /// Links and shares by mail.
     Link,
 }
@@ -269,6 +271,12 @@ impl Expiry {
                 "shareapi_enforce_internal_expire_date",
                 "shareapi_internal_expire_after_n_days",
                 "internal_defaultExpDays",
+            ),
+            Expiry::Remote => (
+                "shareapi_default_remote_expire_date",
+                "shareapi_enforce_remote_expire_date",
+                "shareapi_remote_expire_after_n_days",
+                "remote_defaultExpDays",
             ),
             Expiry::Link => (
                 "shareapi_default_expire_date",
@@ -562,6 +570,28 @@ impl Ctx {
             .check(me, Permission::Share, resource)
             .await
             .unwrap_or(false)
+    }
+
+    /// The item of someone else's share `id` (a user or group share, or a
+    /// link) that the caller received with the right to share it: on
+    /// Nextcloud they see every share of it, but change only their own.
+    async fn reshared_item(&self, id: Uuid) -> Option<(Uuid, Resource)> {
+        let (by, resource) = match self.state.authorization.find_grant_full_by_id(id).await {
+            Ok(Some((Subject::User(_) | Subject::Group(_), resource, by))) => (by, resource),
+            _ => self.link_of(id).await?,
+        };
+        (by != self.session.user.id && self.reshares(resource).await).then_some((by, resource))
+    }
+
+    /// Whether the caller received `resource` (or a folder above it) with
+    /// the right to share it.
+    async fn reshares(&self, resource: Resource) -> bool {
+        let Some(pool) = self.state.db_pool.as_deref() else {
+            return false;
+        };
+        reshare::held(pool, self.session.user.id, resource)
+            .await
+            .is_ok_and(|h| !h.is_empty())
     }
 
     /// Nobody passes on more than they hold. Whoever may not share the item
@@ -870,7 +900,9 @@ impl Ctx {
         if let Value::Object(e) = extra {
             v.extend(e);
         }
-        Some(Value::Object(v))
+        let mut v = Value::Object(v);
+        share_attributes::mark_one(&self.state, m.grant_id, &mut v).await;
+        Some(v)
     }
 
     /// The fields every share type carries, for `item` shared by `by`.
@@ -965,10 +997,20 @@ impl Ctx {
         if let Value::Object(e) = extra {
             m.extend(e);
         }
-        Value::Object(m)
+        let mut v = Value::Object(m);
+        if let Ok(id) = Uuid::parse_str(&share.id) {
+            share_attributes::mark_one(&self.state, id, &mut v).await;
+        }
+        v
     }
 
     async fn render_user(&self, g: &UserShare, item: &Item) -> Value {
+        let mut v = self.render_user_fields(g, item).await;
+        share_attributes::mark_one(&self.state, g.id, &mut v).await;
+        v
+    }
+
+    async fn render_user_fields(&self, g: &UserShare, item: &Item) -> Value {
         let kind = if g.group {
             SHARE_TYPE_GROUP
         } else {
@@ -1365,11 +1407,13 @@ impl Ctx {
             let Some(resource) = resource_of(kind == "folder", &item.to_string()) else {
                 continue;
             };
-            if !self.owns(resource).await {
+            if !self.owns(resource).await && !self.reshares(resource).await {
                 continue;
             }
             if is_link {
-                let by = self.maker(id).await;
+                let Some((by, _)) = self.link_of(id).await else {
+                    continue;
+                };
                 if let Ok(svc) = self.shares()
                     && let Ok(link) = svc.get_shared_link(id, by).await
                     && let Ok(v) = self.render_one(&link).await
@@ -1541,6 +1585,10 @@ async fn grant_share(
         Ok(t) => t,
         Err((status, message)) => return ocs_error(uri, status, &message),
     };
+    let attributes = match share_attributes::parse(p.get("attributes")) {
+        Ok(a) => a,
+        Err(message) => return ocs_error(uri, StatusCode::BAD_REQUEST, message),
+    };
     let Ok(resource_id) = Uuid::parse_str(item_id) else {
         return ocs_error(
             uri,
@@ -1609,7 +1657,14 @@ async fn grant_share(
     if let Err(e) = grant_rights::change(engine, id, bits).await {
         return ocs_from(uri, e.into());
     }
-    if let Err(e) = reshare::allow(engine.pool(), id, bits & 16 != 0).await {
+    let pool = engine.pool();
+    if let Err(e) = reshare::allow(pool, id, bits & 16 != 0).await {
+        return ocs_from(uri, e.into());
+    }
+    let inherited = share_attributes::view_only(pool, ctx.session.user.id, resource).await;
+    if let Some(a) = share_attributes::settle(attributes, inherited)
+        && let Err(e) = share_attributes::save(pool, id, &a).await
+    {
         return ocs_from(uri, e.into());
     }
     if let Some(refused) = keep_note(ctx, uri, p, id).await {
@@ -1646,6 +1701,10 @@ async fn update_user_share(
             }
         },
         None => g.expires_at,
+    };
+    let attributes = match share_attributes::parse(p.get("attributes")) {
+        Ok(a) => a,
+        Err(message) => return ocs_error(uri, StatusCode::BAD_REQUEST, message),
     };
     let asked = match p
         .get("permissions")
@@ -1717,12 +1776,22 @@ async fn update_user_share(
             "🔁 owner changed a share that a recipient made",
         );
     }
+    let pool = ctx.state.authorization.pool();
     if let Some(bits) = asked {
         let engine = &ctx.state.authorization;
         if let Err(e) = grant_rights::change(engine, g.id, bits).await {
             return ocs_from(uri, e.into());
         }
-        if let Err(e) = reshare::allow(engine.pool(), g.id, bits & 16 != 0).await {
+        if let Err(e) = reshare::allow(pool, g.id, bits & 16 != 0).await {
+            return ocs_from(uri, e.into());
+        }
+    }
+    // What its maker received view-only stays so (`share_attributes`).
+    if attributes.is_some() {
+        let inherited = share_attributes::view_only(pool, g.by, g.resource()).await;
+        if let Some(a) = share_attributes::settle(attributes, inherited)
+            && let Err(e) = share_attributes::save(pool, g.id, &a).await
+        {
             return ocs_from(uri, e.into());
         }
     }
@@ -1927,13 +1996,20 @@ async fn create(
     }
     let p = params(&uri, &headers, &body);
     let ctx = Ctx::new(state, session).await;
-    let Some(path) = p.get("path").filter(|s| !s.trim_matches('/').is_empty()) else {
+    let Some(path) = p.get("path") else {
         return ocs_error(
             &uri,
             StatusCode::NOT_FOUND,
             "Please specify a file or folder path",
         );
     };
+    if path.trim_matches('/').is_empty() {
+        return ocs_error(
+            &uri,
+            StatusCode::FORBIDDEN,
+            "You cannot share your home folder.",
+        );
+    }
     let share_type: i64 = p
         .get("shareType")
         .and_then(|s| s.parse().ok())
@@ -2038,10 +2114,23 @@ async fn create(
     } else {
         None
     };
-    let expires_at = match new_expiry(&ctx.state, Expiry::Link, p.get("expireDate")).await {
+    let kind = if remote { Expiry::Remote } else { Expiry::Link };
+    let expires_at = match new_expiry(&ctx.state, kind, p.get("expireDate")).await {
         Ok(t) => t,
         Err((status, message)) => return ocs_error(&uri, status, &message),
     };
+    // Links and shares by mail, as Nextcloud enforces it.
+    if !remote
+        && p.get("password").is_none_or(|s| s.is_empty())
+        && super::app_config::flag(&ctx.state, "core", "shareapi_enforce_links_password", false)
+            .await
+    {
+        return ocs_error(
+            &uri,
+            StatusCode::FORBIDDEN,
+            "Passwords are enforced for link and mail shares",
+        );
+    }
     let dto = CreateShareDto {
         item_id,
         item_name: Some(item.name.clone()),
@@ -2050,16 +2139,32 @@ async fn create(
         expires_at,
         max_downloads: None,
     };
+    let attributes = match share_attributes::parse(p.get("attributes")) {
+        Ok(a) => a,
+        Err(message) => return ocs_error(&uri, StatusCode::BAD_REQUEST, message),
+    };
+    let pool = engine.pool();
+    let inherited = share_attributes::view_only(pool, me, resource).await;
     let share = match new_link(&ctx.state, me, resource, dto, bits).await {
         Ok(s) => s,
         Err(e) => return ocs_from(&uri, e),
     };
     let mut meta = Meta::default();
-    if apply_meta(&mut meta, &p)
+    // A link of something view-only hides its download, as on Nextcloud.
+    let hide = inherited && !meta.hide_download;
+    if (apply_meta(&mut meta, &p) || hide)
         && let Ok(id) = Uuid::parse_str(&share.id)
-        && let Err(e) = save_meta(&ctx.state, id, &meta).await
     {
-        return ocs_from(&uri, e);
+        meta.hide_download |= inherited;
+        if let Err(e) = save_meta(&ctx.state, id, &meta).await {
+            return ocs_from(&uri, e);
+        }
+    }
+    if let Some(a) = share_attributes::settle(attributes, inherited)
+        && let Ok(id) = Uuid::parse_str(&share.id)
+        && let Err(e) = share_attributes::save(pool, id, &a).await
+    {
+        return ocs_from(&uri, e.into());
     }
     let mut out = ctx.render(&share, &item, &meta, bits).await;
     if remote {
@@ -2424,6 +2529,23 @@ async fn fetch(
                 let v = federated_reshare::render(&r, &ctx.uid, &ctx.display_name);
                 ocs(&uri, StatusCode::OK, "", json!([v]))
             }
+            None if let Some((by, _)) = ctx.reshared_item(id).await => {
+                let link = match ctx.shares() {
+                    Ok(svc) => svc.get_shared_link(id, by).await.ok(),
+                    Err(_) => None,
+                };
+                let v = match link {
+                    Some(link) => ctx.render_one(&link).await.ok(),
+                    None => match ctx.any_user_share(id).await {
+                        Some(g) => ctx.render_user_share(&g).await,
+                        None => None,
+                    },
+                };
+                match v {
+                    Some(v) => ocs(&uri, StatusCode::OK, "", json!([v])),
+                    None => ocs_from(&uri, e),
+                }
+            }
             // What someone shares with the caller.
             None => {
                 let m = ctx.mounts().await.ok();
@@ -2475,8 +2597,17 @@ async fn update(
             None if ctx
                 .mounts()
                 .await
-                .is_ok_and(|m| m.iter().any(|m| m.grant_id == id)) =>
+                .is_ok_and(|m| m.iter().any(|m| m.grant_id == id))
+                || ctx.reshared_item(id).await.is_some() =>
             {
+                tracing::info!(
+                    target: "audit",
+                    event = "nc_share.rejected",
+                    reason = "edit_others_share",
+                    caller_id = %ctx.session.user.id,
+                    share_id = %id,
+                    "👮🏻‍♂️ a recipient may not edit someone else's share",
+                );
                 ocs_error(
                     &uri,
                     StatusCode::FORBIDDEN,
@@ -2522,6 +2653,13 @@ async fn update(
         },
         None => None,
     };
+    // Removing the password of a link while passwords are enforced.
+    if p.get("password").is_some_and(|s| s.is_empty())
+        && super::app_config::flag(&ctx.state, "core", "shareapi_enforce_links_password", false)
+            .await
+    {
+        return ocs_error(&uri, StatusCode::BAD_REQUEST, "Failed to update share.");
+    }
     let share = if p.contains_key("password") || expires_at.is_some() {
         let dto = UpdateShareDto {
             password: p.get("password").cloned(),
@@ -2543,10 +2681,26 @@ async fn update(
         .remove(&id)
         .unwrap_or_default();
     let note_before = meta.note.clone();
-    if apply_meta(&mut meta, &p)
+    let attributes = match share_attributes::parse(p.get("attributes")) {
+        Ok(a) => a,
+        Err(message) => return ocs_error(&uri, StatusCode::BAD_REQUEST, message),
+    };
+    // A link of something its maker received view-only keeps its
+    // download hidden, as on Nextcloud.
+    let inherited = share_attributes::view_only(engine.pool(), maker, resource).await;
+    let changed = apply_meta(&mut meta, &p);
+    let hidden_again = inherited && !meta.hide_download;
+    meta.hide_download |= inherited;
+    if (changed || hidden_again)
         && let Err(e) = save_meta(&ctx.state, id, &meta).await
     {
         return ocs_from(&uri, e);
+    }
+    if attributes.is_some()
+        && let Some(a) = share_attributes::settle(attributes, inherited)
+        && let Err(e) = share_attributes::save(engine.pool(), id, &a).await
+    {
+        return ocs_from(&uri, e.into());
     }
     match ctx.item_of(&share).await {
         Some(item) => {
@@ -2683,6 +2837,20 @@ async fn remove(
                     Ok(()) => ocs(&uri, StatusCode::OK, "", json!([])),
                     Err(e) => ocs_from(&uri, AppError::internal_error(e.to_string())),
                 };
+            }
+            if let Some((by, resource)) = ctx.reshared_item(id).await {
+                tracing::info!(
+                    target: "audit",
+                    event = "nc_share.rejected",
+                    reason = "delete_others_share",
+                    caller_id = %ctx.session.user.id,
+                    share_id = %id,
+                    granter_id = %by,
+                    resource_type = resource.type_str(),
+                    resource_id = %resource.id(),
+                    "👮🏻‍♂️ a resharer may not delete someone else's share",
+                );
+                return ocs_error(&uri, StatusCode::FORBIDDEN, "Could not delete share");
             }
             return ocs_error(
                 &uri,

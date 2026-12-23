@@ -232,7 +232,8 @@ pub fn nc_href_into(out: &mut String, encoded_user: &str, subpath: &str) {
         if i > 0 {
             out.push('/');
         }
-        out.push_str(&urlencoding::encode(seg));
+        // inplace seam: segments encoded as Nextcloud encodes them.
+        out.push_str(&crate::inplace::dav::delegate::encode_segment(seg));
     }
 }
 
@@ -1103,9 +1104,12 @@ async fn handle_put(
     let existed = existing.is_some();
 
     // ── Quota enforcement ─────────────────────────────────────────────
+    // inplace seam: a write into a share counts against its owner's quota.
+    let quota_owner =
+        crate::inplace::share_mounts::quota_owner(&state, chroot.drive_id, session.user.id).await;
     if let Some(storage_svc) = state.storage_usage_service.as_ref()
         && let Err(err) = storage_svc
-            .check_storage_quota(session.user.id, ingested.size)
+            .check_storage_quota(quota_owner, ingested.size)
             .await
     {
         discard_ingested(&state.core.blob_handler, &ingested).await;
