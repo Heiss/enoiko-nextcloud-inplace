@@ -1007,6 +1007,15 @@ const STEPS: &[(i32, &str)] = &[
                 CHECK (kind IN ('member', 'share', 'dav', 'reminder', 'photo', 'album',
                                 'own_name', 'lock'));",
     ),
+    (
+        113,
+        // The language chosen in Nextcloud, with the regional form
+        // `auth.users.preferred_locale` cannot hold (src/inplace/language.rs).
+        "CREATE TABLE inplace.nc_languages (
+            user_id UUID PRIMARY KEY REFERENCES auth.users (id) ON DELETE CASCADE,
+            code    TEXT NOT NULL
+         );",
+    ),
     // 200-299: the photo catalogue (src/inplace/photos/).
     (
         200,

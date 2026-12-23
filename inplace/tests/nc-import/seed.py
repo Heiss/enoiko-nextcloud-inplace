@@ -676,12 +676,12 @@ class Seeder:
 
 
     def speak_german(self, uid: str):
-        """Last: Enoiko words activities and online statuses in English only."""
+        """Formal German: `de_DE` says "Sie" where `de` says "du"."""
         want = self.expected["users"][uid]
         Client(self.base, uid, want["password"]).request(
             "PUT", f"/ocs/v2.php/cloud/users/{uid}", ok=(200,), headers={"Content-Type": "application/json"},
             body=json.dumps({"key": "language", "value": "de_DE"}).encode())
-        want["language"] = "de"
+        want["language"] = "de_DE"
         now = Client(self.base, uid, want["app_passwords"][0]).account()
         for kind in ("calendars", "addressbooks"):
             for uri, c in want[kind].items():
@@ -705,6 +705,7 @@ def main():
         for u, got in zip(active, pool.map(s.fill, active)):
             s.expected["users"][u["uid"]] = got
     s.oidc_accounts()
+    s.speak_german("bob")
     s.statuses()
     s.events()
     s.shares()
@@ -718,7 +719,6 @@ def main():
     for uid, u in s.expected["users"].items():
         if u.get("app_passwords") and not u.get("disabled"):
             u["activities"] = Client(a.base_url, uid, u["app_passwords"][0]).activities()
-    s.speak_german("bob")
     Path(a.out).write_text(json.dumps(s.expected, indent=1, ensure_ascii=False))
     print(f"[nc-import seed] {len(s.expected['users'])} accounts → {a.out}")
 

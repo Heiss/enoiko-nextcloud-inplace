@@ -28,15 +28,8 @@ pub async fn import(
 ) -> Result<(), String> {
     let db = |e: sqlx::Error| format!("Enoiko database: {e}");
 
-    if let Some(code) = src.preference(uid, "core", "lang").await?
-        && let Some(locale) = language::preferred_locale(&code)
-    {
-        sqlx::query("UPDATE auth.users SET preferred_locale = $2 WHERE id = $1")
-            .bind(user)
-            .bind(locale)
-            .execute(dst.pool.as_ref())
-            .await
-            .map_err(db)?;
+    if let Some(code) = src.preference(uid, "core", "lang").await? {
+        language::adopt(&dst.pool, user, &code).await.map_err(db)?;
     }
 
     // Nextcloud hides them unless told otherwise, Enoiko shows them.

@@ -25,6 +25,7 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
 
+use super::language::{self, Language};
 use super::reminders;
 use super::shares::{ocs, ocs_error};
 use crate::application::ports::scope_ports::{Condition, Op};
@@ -80,7 +81,11 @@ fn failed(uri: &Uri, e: &dyn std::fmt::Display) -> Response {
 }
 
 /// The caller's unread notifications that can be shown, with their numbers.
-async fn unread(state: &AppState, user: &AuthUser) -> Result<Vec<(i64, Value)>, String> {
+async fn unread(
+    state: &AppState,
+    user: &AuthUser,
+    language: Language,
+) -> Result<Vec<(i64, Value)>, String> {
     let (Some(pool), Some(service)) = (state.db_pool.as_deref(), &state.notification_service)
     else {
         return Ok(Vec::new());
@@ -110,7 +115,7 @@ async fn unread(state: &AppState, user: &AuthUser) -> Result<Vec<(i64, Value)>, 
         .into_iter()
         .filter_map(|(row, words)| {
             let id = *numbers.get(&row.id)?;
-            Some((id, words.render(id, &uid, &row)))
+            Some((id, words.render(id, &uid, &row, language.0)))
         })
         .collect())
 }
@@ -155,7 +160,9 @@ pub(super) async fn for_push(state: &AppState, pool: &PgPool, id: Uuid) -> Optio
     let nid = *numbers(pool, &[n.id]).await.ok()?.get(&n.id)?;
     let username: Arc<str> = Arc::from(username.unwrap_or_default().as_str());
     let uid = super::nc_uid::resolve(Some(pool), user_id, &username).await;
-    Some((nid, words.render(nid, &uid, &n)))
+    // The phone is not asking: only the account's own choice counts.
+    let language = language::of(Some(pool), user_id, &HeaderMap::new()).await;
+    Some((nid, words.render(nid, &uid, &n, language)))
 }
 
 /// A mention is shown only while its account can see the item, as on
@@ -204,9 +211,8 @@ struct Words {
     params: Vec<(&'static str, Value)>,
     link: String,
     action: Option<&'static str>,
-    /// The plain subject, where Nextcloud's differs from the rich one with
-    /// the names put in.
-    plain: Option<String>,
+    /// Whether the plain subject writes the user as `@name`.
+    at: bool,
     /// `(plain, rich, parameters)` of the message line.
     message: Option<(String, String, Value)>,
 }
@@ -233,8 +239,12 @@ async fn words(pool: &PgPool, base: &str, n: &Notification) -> Option<Words> {
                     }),
                 )],
                 link: format!("{base}{}", path_of(&n.payload)),
-                action: Some("View file"),
-                plain: None,
+                action: Some(if param(&n.payload, "resource_type") == "folder" {
+                    "View folder"
+                } else {
+                    "View file"
+                }),
+                at: false,
                 message: None,
             })
         }
@@ -267,7 +277,7 @@ async fn words(pool: &PgPool, base: &str, n: &Notification) -> Option<Words> {
                 ],
                 link: format!("{base}/shared-with-me"),
                 action: None,
-                plain: None,
+                at: false,
                 message: None,
             })
         }
@@ -326,9 +336,7 @@ fn mention_words(base: &str, p: &Value) -> Option<Words> {
         ],
         link,
         action: Some("Go to file"),
-        plain: Some(format!(
-            "@{author} mentioned you in a comment on \"{file}\""
-        )),
+        at: true,
         message: Some((plain, rich, Value::Object(params))),
     })
 }
@@ -345,13 +353,17 @@ fn path_of(payload: &Value) -> String {
 }
 
 impl Words {
-    fn render(&self, id: i64, uid: &str, n: &Notification) -> Value {
-        let mut subject = self.subject.to_owned();
+    fn render(&self, id: i64, uid: &str, n: &Notification, language: &str) -> Value {
+        let rich = language::phrase(language, self.subject);
+        let mut subject = rich.to_owned();
         for (key, p) in &self.params {
-            subject = subject.replace(&format!("{{{key}}}"), param(p, "name"));
-        }
-        if let Some(plain) = &self.plain {
-            subject.clone_from(plain);
+            let at = if self.at && param(p, "type") == "user" {
+                "@"
+            } else {
+                ""
+            };
+            let name = format!("{at}{}", param(p, "name"));
+            subject = subject.replace(&format!("{{{key}}}"), &name);
         }
         let (message, message_rich, message_params) = match &self.message {
             Some((m, r, p)) => (m.clone(), r.clone(), p.clone()),
@@ -365,7 +377,7 @@ impl Words {
         let actions: Vec<Value> = self
             .action
             .iter()
-            .map(|label| json!({ "label": label, "link": self.link, "type": "WEB", "primary": true }))
+            .map(|label| json!({ "label": language::phrase(language, label), "link": self.link, "type": "WEB", "primary": true }))
             .collect();
         json!({
             "notification_id": id,
@@ -377,7 +389,7 @@ impl Words {
             "subject": subject,
             "message": message,
             "link": self.link,
-            "subjectRich": self.subject,
+            "subjectRich": rich,
             "subjectRichParameters": params,
             "messageRich": message_rich,
             "messageRichParameters": message_params,
@@ -392,10 +404,11 @@ impl Words {
 pub async fn list(
     State(state): State<Arc<AppState>>,
     user: AuthUser,
+    language: Language,
     uri: Uri,
     headers: HeaderMap,
 ) -> Response {
-    let rows = match unread(&state, &user).await {
+    let rows = match unread(&state, &user, language).await {
         Ok(r) => r,
         Err(e) => return failed(&uri, &e),
     };
@@ -420,10 +433,11 @@ pub async fn list(
 async fn fetch(
     State(state): State<Arc<AppState>>,
     user: AuthUser,
+    language: Language,
     uri: Uri,
     Path(id): Path<i64>,
 ) -> Response {
-    match unread(&state, &user).await {
+    match unread(&state, &user, language).await {
         Ok(rows) => match rows.into_iter().find(|(n, _)| *n == id) {
             Some((_, v)) => ocs(&uri, StatusCode::OK, "", v),
             None => ocs(&uri, StatusCode::NOT_FOUND, "", Value::Null),
@@ -436,6 +450,7 @@ async fn fetch(
 async fn exist(
     State(state): State<Arc<AppState>>,
     user: AuthUser,
+    language: Language,
     uri: Uri,
     body: Bytes,
 ) -> Response {
@@ -443,7 +458,7 @@ async fn exist(
         .ok()
         .and_then(|v| serde_json::from_value(v.get("ids")?.clone()).ok())
         .unwrap_or_default();
-    match unread(&state, &user).await {
+    match unread(&state, &user, language).await {
         Ok(rows) => {
             let there: Vec<i64> = rows
                 .iter()
@@ -517,10 +532,10 @@ mod tests {
             )],
             link: "https://x/files/1".into(),
             action: Some("View file"),
-            plain: None,
+            at: false,
             message: None,
         };
-        let v = words.render(4, "bob", &n);
+        let v = words.render(4, "bob", &n, "en");
         assert_eq!(v["subject"], "Reminder for rem.txt");
         assert_eq!(v["subjectRich"], "Reminder for {name}");
         assert_eq!(v["subjectRichParameters"]["name"]["id"], "96");
@@ -561,7 +576,16 @@ mod tests {
         };
         let v = mention_words("http://h", &payload)
             .unwrap()
-            .render(14, "Alice", &n);
+            .render(14, "Alice", &n, "en");
+        // Regression: the lock screen read English on a German account.
+        let de = mention_words("http://h", &payload)
+            .unwrap()
+            .render(14, "Alice", &n, "de");
+        assert_eq!(
+            de["subject"],
+            "@bob hat dich in einem Kommentar zu \"c.txt\" erwähnt"
+        );
+        assert_eq!(de["actions"][0]["label"], "Zur Datei wechseln");
         assert_eq!(v["app"], "comments");
         assert_eq!(v["object_type"], "comment");
         assert_eq!(v["object_id"], "1");

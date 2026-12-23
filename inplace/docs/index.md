@@ -29,7 +29,7 @@ x-inplace-upstream: https://github.com/Enoiko/enoiko
 * [A subscribed web calendar is an Enoiko calendar the server keeps up to date](decisions/nc-calendar-subscriptions.md) - Creating calendars and webcal subscriptions over DAV; feeds are fetched from public addresses only.
 * [Shared calendars and address books keep their Nextcloud address](decisions/nc-shared-collections.md) - `<uri>_shared_by_<owner>` in the recipient's home, with their own name and colour; removing one hides it for them only.
 * [Order, visibility, transparency and time zone of a calendar are kept](decisions/nc-calendar-settings.md) - stored per account, also on calendars shared with it.
-* [Clients are answered in the account's language](decisions/nc-language.md) - the chosen language comes over; Nextcloud's own collections keep their translated names.
+* [Clients are answered in the account's language](decisions/nc-language.md) - activities, notifications, the dashboard and the names of its own collections are worded as Nextcloud words them.
 * [Photo ML runs as pure-Rust inference in the binary](decisions/photo-ml-in-rust.md) - Face recognition and semantic search run inside the static binary by default; an external ML worker is optional by config.
 * [HEIC and AVIF are decoded by heifer, once it is measured](decisions/heic-and-avif.md) - Which decoder could give iPhone photos previews, faces and tags, what is checked about it and what is not.
 * [Photo albums are lists of files in the layer's own tables](decisions/nc-photo-albums.md) - Albums under /remote.php/dav/photos, authorized on every read; what differs from Nextcloud and what is missing.

@@ -4,14 +4,24 @@
 //! one of `Accept-Language` it has; the names it gives to the collections it
 //! makes itself (`Personal`, `Contacts`, …) are translated on the way out,
 //! as long as nobody renamed them. Measured on the 35.0.4 reference; the
-//! names in `names.tsv` are its answers.
+//! names in `names.tsv` and the sentences in `phrases.json` are its answers.
 //!
-//! The choice is upstream's `auth.users.preferred_locale`. Decision:
+//! The choice is upstream's `auth.users.preferred_locale`; which regional
+//! form of it the importer found is kept beside it. Decision:
 //! `inplace/docs/decisions/nc-language.md`.
 
+use std::collections::HashMap;
+use std::sync::{Arc, LazyLock};
+
+use axum::extract::FromRequestParts;
+use axum::http::request::Parts;
 use axum::http::{HeaderMap, header};
+use serde::Deserialize;
 use sqlx::PgPool;
 use uuid::Uuid;
+
+use crate::common::di::AppState;
+use crate::interfaces::middleware::auth::{AuthError, AuthUser};
 
 const ENGLISH: &str = "en";
 
@@ -75,17 +85,109 @@ fn choose(own: Option<&str>, headers: &HeaderMap) -> &'static str {
 
 /// The language to answer this account in, as Nextcloud's code.
 pub async fn of(pool: Option<&PgPool>, user: Uuid, headers: &HeaderMap) -> &'static str {
-    let own: Option<String> = match pool {
-        Some(pool) => sqlx::query_scalar("SELECT preferred_locale FROM auth.users WHERE id = $1")
-            .bind(user)
-            .fetch_optional(pool)
-            .await
-            .ok()
-            .flatten()
-            .flatten(),
+    let own: Option<(Option<String>, Option<String>)> = match pool {
+        Some(pool) => sqlx::query_as(
+            "SELECT u.preferred_locale, l.code FROM auth.users u
+               LEFT JOIN inplace.nc_languages l ON l.user_id = u.id
+              WHERE u.id = $1",
+        )
+        .bind(user)
+        .fetch_optional(pool)
+        .await
+        .unwrap_or_else(|e| {
+            tracing::warn!(target: "oxicloud::inplace", error = %e, "reading the language failed");
+            None
+        }),
         None => None,
     };
-    choose(own.as_deref(), headers)
+    let (locale, code) = own.unwrap_or_default();
+    choose(chosen(locale, code).as_deref(), headers)
+}
+
+/// The account's choice: Nextcloud's code while it still is a form of the
+/// language chosen in Enoiko, which may have changed since.
+fn chosen(locale: Option<String>, code: Option<String>) -> Option<String> {
+    match code {
+        Some(c) if locale.is_some() && preferred_locale(&c) == locale => Some(c),
+        _ => locale,
+    }
+}
+
+/// Take over the language an account chose in Nextcloud.
+pub async fn adopt(pool: &PgPool, user: Uuid, code: &str) -> Result<(), sqlx::Error> {
+    let Some(locale) = preferred_locale(code) else {
+        return Ok(());
+    };
+    let mut tx = pool.begin().await?;
+    sqlx::query("UPDATE auth.users SET preferred_locale = $2 WHERE id = $1")
+        .bind(user)
+        .bind(locale)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query(
+        "INSERT INTO inplace.nc_languages (user_id, code) VALUES ($1, $2)
+         ON CONFLICT (user_id) DO UPDATE SET code = excluded.code",
+    )
+    .bind(user)
+    .bind(code)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await
+}
+
+/// The language of the signed-in account's request, as an extractor.
+#[derive(Clone, Copy, Debug)]
+pub struct Language(pub &'static str);
+
+impl FromRequestParts<Arc<AppState>> for Language {
+    type Rejection = AuthError;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &Arc<AppState>,
+    ) -> Result<Self, Self::Rejection> {
+        let user = AuthUser::from_request_parts(parts, state).await?;
+        Ok(Self(
+            of(state.db_pool.as_deref(), user.id, &parts.headers).await,
+        ))
+    }
+}
+
+/// English, then language, then the translation. What is missing here
+/// Nextcloud leaves in English.
+#[derive(Deserialize)]
+struct Phrases {
+    phrases: HashMap<String, HashMap<String, String>>,
+    /// English plural with `{n}`, then language, then its forms.
+    counts: HashMap<String, HashMap<String, Vec<Form>>>,
+}
+
+/// A wording and the numbers it is for; the form without any is for the rest.
+#[derive(Deserialize)]
+struct Form(String, Vec<i64>);
+
+static PHRASES: LazyLock<Phrases> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("phrases.json")).expect("phrases.json is checked by a test")
+});
+
+/// `english` in `language`, its `{placeholders}` kept.
+pub fn phrase<'a>(language: &str, english: &'a str) -> &'a str {
+    PHRASES
+        .phrases
+        .get(english)
+        .and_then(|t| t.get(language))
+        .map_or(english, String::as_str)
+}
+
+/// `n` counted in `language`; `english` is the plural with `{n}` in it.
+/// `None` where Nextcloud leaves it in English.
+pub fn counted(language: &str, english: &str, n: i64) -> Option<String> {
+    let forms = PHRASES.counts.get(english)?.get(language)?;
+    let Form(text, _) = forms
+        .iter()
+        .find(|f| f.1.contains(&n))
+        .or_else(|| forms.iter().find(|f| f.1.is_empty()))?;
+    Some(text.replace("{n}", &n.to_string()))
 }
 
 pub fn name(language: &str, name: Name) -> &'static str {
@@ -108,7 +210,7 @@ pub fn shown(language: &str, stored: &str, given: Name) -> String {
 
 /// `auth.users.preferred_locale` for one of Nextcloud's codes. Enoiko tells
 /// only Chinese apart by region.
-pub fn preferred_locale(nextcloud: &str) -> Option<String> {
+fn preferred_locale(nextcloud: &str) -> Option<String> {
     let primary = nextcloud.split(['_', '-']).next()?.to_ascii_lowercase();
     if !(2..=3).contains(&primary.len()) || !primary.bytes().all(|b| b.is_ascii_lowercase()) {
         return None;
@@ -136,6 +238,46 @@ mod tests {
         assert_eq!(name("en", Name::Birthdays), "Contact birthdays");
     }
 
+    // Every activity, notification and dashboard text was English whatever
+    // the account's language. A translation that lost a placeholder would
+    // show it without the file or the person.
+    #[test]
+    fn phrases_keep_their_placeholders() {
+        let holes = |s: &str| {
+            let mut v: Vec<String> = s
+                .split('{')
+                .skip(1)
+                .filter_map(|p| Some(p.split_once('}')?.0.to_owned()))
+                .collect();
+            v.sort();
+            v
+        };
+        for (english, by) in &PHRASES.phrases {
+            for (language, text) in by {
+                assert!(known(language).is_some(), "{language}");
+                assert_eq!(holes(english), holes(text), "{english} in {language}");
+            }
+        }
+        for (english, by) in &PHRASES.counts {
+            assert_eq!(holes(english), ["n"]);
+            for (language, forms) in by {
+                let rest = forms.iter().filter(|f| f.1.is_empty()).count();
+                assert_eq!(rest, 1, "{english} in {language}");
+            }
+        }
+        assert_eq!(
+            phrase("de", "You created {file}"),
+            "Du hast {file} erstellt"
+        );
+        assert_eq!(phrase("de", "unheard of"), "unheard of");
+        let ru = |n| counted("ru", "in {n} days", n).unwrap();
+        assert_eq!(
+            [ru(2), ru(5), ru(21)],
+            ["через 2 дня", "через 5 дней", "через 21 день"]
+        );
+        assert_eq!(counted("en", "in {n} days", 2), None);
+    }
+
     #[test]
     fn the_accounts_choice_wins_over_the_clients() {
         let mut h = HeaderMap::new();
@@ -147,6 +289,17 @@ mod tests {
         assert_eq!(choose(None, &h), "de");
         assert_eq!(choose(Some("zh-tw"), &h), "zh_TW");
         assert_eq!(choose(Some("en"), &h), "en");
+    }
+
+    // Regression: `de_DE` became `de`, and people Nextcloud called "Sie"
+    // were called "du" after the move.
+    #[test]
+    fn the_regional_form_lasts_until_another_language_is_chosen() {
+        let s = |v: &str| Some(v.to_owned());
+        assert_eq!(chosen(s("de"), s("de_DE")), s("de_DE"));
+        assert_eq!(chosen(s("fr"), s("de_DE")), s("fr"));
+        assert_eq!(chosen(None, s("de_DE")), None);
+        assert_eq!(chosen(s("de"), None), s("de"));
     }
 
     #[test]
