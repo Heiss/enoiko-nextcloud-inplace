@@ -215,8 +215,7 @@ pub fn prop(s: Option<&Stored>) -> String {
 
 /// Nextcloud's refusal of a download or copy below a view-only share.
 pub fn refusal() -> Response {
-    const MESSAGE: &str =
-        "Access to this shared resource has been denied because its download permission is disabled.";
+    const MESSAGE: &str = "Access to this shared resource has been denied because its download permission is disabled.";
     let body = format!(
         "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<d:error xmlns:d=\"DAV:\" \
          xmlns:s=\"http://sabredav.org/ns\" xmlns:o=\"http://owncloud.org/ns\">\n  \
@@ -240,8 +239,13 @@ pub async fn refuses(state: &AppState, method: &str, stored: Option<&Stored>) ->
     match method {
         "COPY" => true,
         "GET" => {
-            super::app_config::value_or(state, "core", "shareapi_allow_view_without_download", "yes")
-                .await
+            super::app_config::value_or(
+                state,
+                "core",
+                "shareapi_allow_view_without_download",
+                "yes",
+            )
+            .await
                 == "no"
         }
         _ => false,
@@ -291,7 +295,12 @@ mod tests {
             hide_download: true,
         };
         mark(&mut v, &s);
-        assert!(v["attributes"].as_str().unwrap().ends_with(OFF.trim_start_matches('[')));
+        assert!(
+            v["attributes"]
+                .as_str()
+                .unwrap()
+                .ends_with(OFF.trim_start_matches('['))
+        );
         let list: Vec<Value> = serde_json::from_str(v["attributes"].as_str().unwrap()).unwrap();
         assert_eq!(list.len(), 2);
         assert_eq!(v["hide_download"], 1);

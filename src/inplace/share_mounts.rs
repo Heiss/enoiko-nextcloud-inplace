@@ -812,7 +812,10 @@ fn attributes_rule(stored: Option<&crate::inplace::share_attributes::Stored>) ->
     (list != "[]").then(|| {
         rule(
             "<nc:share-attributes>[]</nc:share-attributes>",
-            format!("<nc:share-attributes>{}</nc:share-attributes>", crate::inplace::dav::xml::escape(&list)),
+            format!(
+                "<nc:share-attributes>{}</nc:share-attributes>",
+                crate::inplace::dav::xml::escape(&list)
+            ),
             false,
         )
     })
