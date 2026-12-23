@@ -74,6 +74,23 @@ pub async fn warm(pool: Option<&PgPool>, user_id: Uuid, uid: &str) {
     display_name(pool, user_id, uid).await;
 }
 
+/// Give `user_id` another display name. Call [`forget`] once it is stored.
+pub async fn rename(
+    db: impl sqlx::PgExecutor<'_>,
+    user_id: Uuid,
+    name: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO inplace.nc_profiles (user_id, display_name) VALUES ($1, $2)
+         ON CONFLICT (user_id) DO UPDATE SET display_name = EXCLUDED.display_name, updated_at = now()",
+    )
+    .bind(user_id)
+    .bind(name.trim())
+    .execute(db)
+    .await
+    .map(|_| ())
+}
+
 /// Drop the cached display name of `user_id` (uid `uid`) after it changed.
 pub fn forget(user_id: Uuid, uid: &str) {
     BY_USER.invalidate(&user_id);

@@ -53,6 +53,12 @@ vi.mock('$lib/inplace/tagRules', async (actual) => ({
 	loadTagRules: vi.fn().mockResolvedValue({ rules: [], tags: [], groups: [] })
 }));
 
+// inplace seam: the card of the profile fields loads them on mount.
+vi.mock('$lib/inplace/profile', async (actual) => ({
+	...(await actual<typeof import('$lib/inplace/profile')>()),
+	loadOwnProfile: vi.fn().mockResolvedValue({ uid: 'me', fields: [] })
+}));
+
 import * as profile from '$lib/api/endpoints/profile';
 import ProfilePage from './+page.svelte';
 

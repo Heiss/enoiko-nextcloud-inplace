@@ -22,6 +22,7 @@ mod collection;
 pub mod comments;
 pub mod contacts_import;
 pub(crate) mod delegate;
+pub mod live_photos;
 mod photo_props;
 pub(in crate::inplace) mod photos;
 mod places;

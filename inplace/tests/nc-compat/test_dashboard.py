@@ -158,7 +158,8 @@ def test_upcoming_events(target):
     tag = uuid.uuid4().hex[:6]
     now = dt.datetime.now(dt.UTC).replace(microsecond=0)
     f = lambda d: d.strftime("%Y%m%dT%H%M%SZ")  # noqa: E731
-    daily_first = now - dt.timedelta(days=3) + dt.timedelta(hours=1)
+    # Half a minute more, or a second on the way here makes it "in 59 minutes".
+    daily_first = now - dt.timedelta(days=3) + dt.timedelta(hours=1, seconds=30)
     events = {
         f"daily-{tag}": f"DTSTART:{f(daily_first)}\r\nRRULE:FREQ=DAILY\r\nSUMMARY:Daily {tag}\r\n",
         f"run-{tag}": f"DTSTART:{f(now - dt.timedelta(minutes=30))}\r\n"

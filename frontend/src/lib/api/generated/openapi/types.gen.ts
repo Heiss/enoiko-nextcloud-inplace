@@ -838,6 +838,16 @@ export type ChangePasswordDto = {
 };
 
 /**
+ * What to change of a field; what is missing stays.
+ */
+export type ChangeProfileFieldDto = {
+    name: string;
+    scope?: string | null;
+    value?: string | null;
+    visibility?: Visibility;
+};
+
+/**
  * Response returned after a single chunk is uploaded.
  */
 export type ChunkUploadResponseDto = {
@@ -4737,6 +4747,14 @@ export type OutgoingResourceItemDto = {
     resource_type: ResourceTypeDto;
 };
 
+export type OwnProfileDto = {
+    fields: Array<ProfileFieldDto>;
+    /**
+     * The name in the address of the page.
+     */
+    uid: string;
+};
+
 /**
  * A DTO to represent pagination information
  */
@@ -5261,6 +5279,42 @@ export type PreflightKindConflictDto = {
 };
 
 /**
+ * A field of one's own profile.
+ */
+export type ProfileFieldDto = {
+    /**
+     * `phone`, `address`, `website`, …; `profile_enabled` is `1` or `0`.
+     */
+    name: string;
+    /**
+     * How far it may travel: `v2-private`, `v2-local`, `v2-federated` or
+     * `v2-published`.
+     */
+    scope: string;
+    value: string;
+    /**
+     * Who sees it on the profile page; missing where the page has no such
+     * field.
+     */
+    visibility?: Visibility;
+};
+
+/**
+ * A way to reach someone.
+ */
+export type ProfileLinkDto = {
+    /**
+     * `email`, `phone`, `website`, `twitter`, `bluesky` or `fediverse`.
+     */
+    id: string;
+    target: string;
+    /**
+     * What it says there.
+     */
+    text: string;
+};
+
+/**
  * Shared progress shape used by both `migration` and `rotation`
  * header fields — same struct name, same JSON field names. Frontend
  * treats them identically at the render layer.
@@ -5270,6 +5324,32 @@ export type ProgressHeader = {
     percent: number;
     target: string;
     total: number;
+};
+
+/**
+ * What someone shows of themselves.
+ */
+export type PublicProfileDto = {
+    address?: string | null;
+    biography?: string | null;
+    /**
+     * Null when hidden.
+     */
+    display_name?: string | null;
+    headline?: string | null;
+    /**
+     * Null when there is none or it is hidden.
+     */
+    image?: string | null;
+    links: Array<ProfileLinkDto>;
+    organisation?: string | null;
+    /**
+     * Whether it is the caller's own.
+     */
+    own: boolean;
+    pronouns?: string | null;
+    role?: string | null;
+    uid: string;
 };
 
 /**
@@ -7420,6 +7500,10 @@ export type UpdateProfileDto = {
     username?: string | null;
 };
 
+export type UpdateProfileFieldsDto = {
+    fields: Array<ChangeProfileFieldDto>;
+};
+
 export type UpdateShareDto = {
     /**
      * See [`CreateShareDto::expires_at`] for the lenient wire contract.
@@ -7555,6 +7639,8 @@ export type UserRoleDto = 'owner' | 'admin' | 'user';
 export type VerifyPasswordRequest = {
     password: string;
 };
+
+export type Visibility = 'show' | 'show_users_only' | 'hide';
 
 /**
  * One drive that would remain laxer than the candidate default.
@@ -16847,6 +16933,65 @@ export type RemoveTrackResponses = {
 };
 
 export type RemoveTrackResponse = RemoveTrackResponses[keyof RemoveTrackResponses];
+
+export type GetOwnProfileData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/profile';
+};
+
+export type GetOwnProfileResponses = {
+    200: OwnProfileDto;
+};
+
+export type GetOwnProfileResponse = GetOwnProfileResponses[keyof GetOwnProfileResponses];
+
+export type UpdateOwnProfileData = {
+    body: UpdateProfileFieldsDto;
+    path?: never;
+    query?: never;
+    url: '/api/profile';
+};
+
+export type UpdateOwnProfileErrors = {
+    /**
+     * A field cannot say that; the message is its name
+     */
+    400: ApiErrorBody;
+};
+
+export type UpdateOwnProfileError = UpdateOwnProfileErrors[keyof UpdateOwnProfileErrors];
+
+export type UpdateOwnProfileResponses = {
+    200: OwnProfileDto;
+};
+
+export type UpdateOwnProfileResponse = UpdateOwnProfileResponses[keyof UpdateOwnProfileResponses];
+
+export type GetProfileData = {
+    body?: never;
+    path: {
+        /**
+         * The account's name
+         */
+        uid: string;
+    };
+    query?: never;
+    url: '/api/profile/{uid}';
+};
+
+export type GetProfileErrors = {
+    404: ApiErrorBody;
+};
+
+export type GetProfileError = GetProfileErrors[keyof GetProfileErrors];
+
+export type GetProfileResponses = {
+    200: PublicProfileDto;
+};
+
+export type GetProfileResponse = GetProfileResponses[keyof GetProfileResponses];
 
 export type ClearRecentItemsData = {
     body?: never;

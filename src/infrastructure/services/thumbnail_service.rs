@@ -1054,7 +1054,8 @@ impl ThumbnailService {
     /// thumbnail — and the full-resolution bitmap (the dominant time/RAM cost)
     /// is never materialised. PNG/GIF/WebP (no DCT scaling) and unusual JPEG
     /// colour spaces (CMYK / 16-bit grey) fall back to a full decode.
-    fn decode_oriented(
+    // inplace seam: `inplace::previews` decodes with it.
+    pub(crate) fn decode_oriented(
         data: &[u8],
         target_long: u32,
     ) -> Result<image::DynamicImage, ThumbnailError> {
@@ -1645,7 +1646,13 @@ impl ThumbnailService {
             // backend can't hang the task or leak its temp file forever.
             let tmp = match tokio::time::timeout(
                 STREAM_TO_TEMP_TIMEOUT,
-                Self::stream_blob_to_temp(&dedup, &blob_hash, max_bytes, &self.thumbnails_root),
+                // inplace seam: `.thumbnails` is no longer created (upstream bug).
+                Self::stream_blob_to_temp(
+                    &dedup,
+                    &blob_hash,
+                    max_bytes,
+                    crate::inplace::video_preview::temp_dir(&self.thumbnails_root),
+                ),
             )
             .await
             {

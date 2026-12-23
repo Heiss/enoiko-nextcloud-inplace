@@ -17,6 +17,7 @@ pub mod analyzer;
 pub mod cities;
 pub mod cli;
 mod config;
+pub mod facts;
 mod index;
 #[cfg(all(test, feature = "integration_tests"))]
 mod index_tests;

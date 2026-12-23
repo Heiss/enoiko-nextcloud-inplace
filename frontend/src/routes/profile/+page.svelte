@@ -22,6 +22,8 @@
 	import { formatBytes } from '$lib/utils/format';
 	// inplace seam: one's own rules that tag files (frontend/src/lib/inplace/).
 	import TagRulesCard from '$lib/inplace/TagRulesCard.svelte';
+	// inplace seam: what one says about oneself (frontend/src/lib/inplace/).
+	import ProfileFieldsCard from '$lib/inplace/ProfileFieldsCard.svelte';
 	import { resizeImageToDataUrl } from '$lib/utils/imageResize';
 
 	let givenName = $state('');
@@ -484,6 +486,8 @@
 				</form>
 			{/if}
 		</div>
+		<!-- inplace seam: the fields of Nextcloud's profile. -->
+		{#if !session.isExternalUser}<ProfileFieldsCard />{/if}
 		<!-- inplace seam: rules that tag one's own uploads. -->
 		{#if !session.isExternalUser}<TagRulesCard scope="own" />{/if}
 	{:else}

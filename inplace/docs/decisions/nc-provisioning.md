@@ -84,9 +84,6 @@ Measured on the reference (35.0.4):
 `inplace/tests/nc-compat/test_provisioning.py` passes on both targets;
 `test_password_door_guards` pins the door's guards on Enoiko.
 
-Update (2026-12-23): `GET cloud/users/{userid}` stays upstream's (it
-decides who may see whom) but is completed like `cloud/user`: every account
-field with its visibility scope, the Nextcloud uid and display name
-(`src/inplace/ocs_user.rs`, seam in `interfaces/nextcloud/routes.rs`). The
-capabilities carry `provisioning_api` as the reference does. Changing a
-field over an app password is refused on both, so scopes are only shown.
+Update (2026-12-23): the capabilities carry `provisioning_api` as the
+reference does (the account fields and their scopes are answered by
+`one_user`).

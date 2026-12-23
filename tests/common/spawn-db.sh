@@ -90,11 +90,15 @@ create_azurite_container() {
   # fixed positions.
   sts="PUT\n\n\n\n\n\n\n\n\n\n\n\nx-ms-date:${date_hdr}\nx-ms-version:${ver}\n/${acc}/${acc}/${cont}\nrestype:container"
   sig=$(printf '%b' "$sts" | openssl dgst -sha256 -mac HMAC -macopt "hexkey:${hexkey}" -binary | base64)
+  # inplace seam: Docker opens the port before Azurite listens behind it, so
+  # the first requests can be cut off (curl exit 56). They are sent again;
+  # and a failure warns below instead of ending the script under `set -e`.
   code=$(curl -s -o /dev/null -w '%{http_code}' -X PUT \
+    --retry 15 --retry-delay 1 --retry-all-errors \
     -H "x-ms-date: ${date_hdr}" \
     -H "x-ms-version: ${ver}" \
     -H "Authorization: SharedKey ${acc}:${sig}" \
-    "http://127.0.0.1:10000/${acc}/${cont}?restype=container" 2>/dev/null)
+    "http://127.0.0.1:10000/${acc}/${cont}?restype=container" 2>/dev/null) || true
   case "$code" in
     201) echo "[setup] Azurite container '${cont}' created." ;;
     409) echo "[setup] Azurite container '${cont}' already exists." ;;

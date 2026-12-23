@@ -18182,6 +18182,147 @@
         }
       }
     },
+    "/api/profile": {
+      "get": {
+        "tags": [
+          "profile"
+        ],
+        "summary": "One's own profile, everything about it.",
+        "description": "Requires an INTERNAL user. An external (grant-only) account is refused: it is a guest invited to specific resources, and this surface aggregates more than that invitation implied.",
+        "operationId": "get_own_profile",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OwnProfileDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-enoiko-policy": {
+          "principal": "user",
+          "role": "internal",
+          "scope": [
+            "account:ro"
+          ]
+        }
+      },
+      "put": {
+        "tags": [
+          "profile"
+        ],
+        "summary": "Change some of one's own profile: all of it, or nothing.",
+        "description": "Requires an INTERNAL user. An external (grant-only) account is refused: it is a guest invited to specific resources, and this surface aggregates more than that invitation implied.",
+        "operationId": "update_own_profile",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateProfileFieldsDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OwnProfileDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A field cannot say that; the message is its name",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-enoiko-policy": {
+          "principal": "user",
+          "role": "internal",
+          "scope": [
+            "account:rw"
+          ]
+        }
+      }
+    },
+    "/api/profile/{uid}": {
+      "get": {
+        "tags": [
+          "profile"
+        ],
+        "summary": "What someone shows of themselves. 404 also when they have no profile page.",
+        "description": "Requires an INTERNAL user. An external (grant-only) account is refused: it is a guest invited to specific resources, and this surface aggregates more than that invitation implied.",
+        "operationId": "get_profile",
+        "parameters": [
+          {
+            "name": "uid",
+            "in": "path",
+            "description": "The account's name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicProfileDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-enoiko-policy": {
+          "principal": "user",
+          "role": "internal",
+          "scope": [
+            "sharing:ro"
+          ]
+        }
+      }
+    },
     "/api/recent/clear": {
       "delete": {
         "tags": [
@@ -21936,6 +22077,33 @@
           },
           "new_password": {
             "type": "string"
+          }
+        }
+      },
+      "ChangeProfileFieldDto": {
+        "type": "object",
+        "description": "What to change of a field; what is missing stays.",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "scope": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "value": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "visibility": {
+            "$ref": "#/components/schemas/Visibility"
           }
         }
       },
@@ -26773,6 +26941,25 @@
           }
         }
       },
+      "OwnProfileDto": {
+        "type": "object",
+        "required": [
+          "uid",
+          "fields"
+        ],
+        "properties": {
+          "fields": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProfileFieldDto"
+            }
+          },
+          "uid": {
+            "type": "string",
+            "description": "The name in the address of the page."
+          }
+        }
+      },
       "PaginationDto": {
         "type": "object",
         "description": "A DTO to represent pagination information",
@@ -27510,6 +27697,54 @@
           }
         }
       },
+      "ProfileFieldDto": {
+        "type": "object",
+        "description": "A field of one's own profile.",
+        "required": [
+          "name",
+          "value",
+          "scope"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "`phone`, `address`, `website`, …; `profile_enabled` is `1` or `0`."
+          },
+          "scope": {
+            "type": "string",
+            "description": "How far it may travel: `v2-private`, `v2-local`, `v2-federated` or\n`v2-published`."
+          },
+          "value": {
+            "type": "string"
+          },
+          "visibility": {
+            "$ref": "#/components/schemas/Visibility",
+            "description": "Who sees it on the profile page; missing where the page has no such\nfield."
+          }
+        }
+      },
+      "ProfileLinkDto": {
+        "type": "object",
+        "description": "A way to reach someone.",
+        "required": [
+          "id",
+          "text",
+          "target"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "`email`, `phone`, `website`, `twitter`, `bluesky` or `fediverse`."
+          },
+          "target": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string",
+            "description": "What it says there."
+          }
+        }
+      },
       "ProgressHeader": {
         "type": "object",
         "description": "Shared progress shape used by both `migration` and `rotation`\nheader fields — same struct name, same JSON field names. Frontend\ntreats them identically at the render layer.",
@@ -27537,6 +27772,80 @@
             "type": "integer",
             "format": "int64",
             "minimum": 0
+          }
+        }
+      },
+      "PublicProfileDto": {
+        "type": "object",
+        "description": "What someone shows of themselves.",
+        "required": [
+          "uid",
+          "links",
+          "own"
+        ],
+        "properties": {
+          "address": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "biography": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "display_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Null when hidden."
+          },
+          "headline": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "image": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Null when there is none or it is hidden."
+          },
+          "links": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProfileLinkDto"
+            }
+          },
+          "organisation": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "own": {
+            "type": "boolean",
+            "description": "Whether it is the caller's own."
+          },
+          "pronouns": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "role": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "uid": {
+            "type": "string"
           }
         }
       },
@@ -30376,6 +30685,20 @@
           }
         }
       },
+      "UpdateProfileFieldsDto": {
+        "type": "object",
+        "required": [
+          "fields"
+        ],
+        "properties": {
+          "fields": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ChangeProfileFieldDto"
+            }
+          }
+        }
+      },
       "UpdateShareDto": {
         "type": "object",
         "properties": {
@@ -30594,6 +30917,14 @@
             "type": "string"
           }
         }
+      },
+      "Visibility": {
+        "type": "string",
+        "enum": [
+          "show",
+          "show_users_only",
+          "hide"
+        ]
       },
       "WeakerDriveDto": {
         "type": "object",
