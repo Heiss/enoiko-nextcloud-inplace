@@ -55,6 +55,14 @@ pub struct TagProps {
     workspace: Option<(Uuid, bool)>,
     /// `d:supportedlock`: long, so only when asked for.
     supportedlock: bool,
+    /// `oc:checksums` (`super::checksums`).
+    checksums: bool,
+    /// `oc:size` and `d:quota-*` of folders (`super::folder_sizes`). Asked
+    /// for too by a request that names no properties.
+    sizes: bool,
+    /// The caller, when `oc:share-types` or `nc:sharees` was asked for
+    /// (`super::share_props`).
+    shares: Option<Uuid>,
     photos: photo_props::Asked,
 }
 
@@ -93,6 +101,15 @@ pub async fn requested(
                 .then_some((caller.id, flat))
         },
         supportedlock: names("supportedlock"),
+        checksums: names("checksums"),
+        sizes: ["size", "quota-used-bytes", "quota-available-bytes"]
+            .into_iter()
+            .any(names)
+            || (parts.method.as_str() == "PROPFIND" && !names("prop")),
+        shares: ["share-types", "sharees"]
+            .into_iter()
+            .any(names)
+            .then_some(caller.id),
         photos: photo_props::Asked::by(names),
     };
     let req = Request::from_parts(parts, Body::from(bytes));
@@ -102,6 +119,9 @@ pub async fn requested(
         || asked.reminders.is_some()
         || asked.workspace.is_some()
         || asked.supportedlock
+        || asked.checksums
+        || asked.sizes
+        || asked.shares.is_some()
         || asked.photos.any();
     Ok((req, any.then_some(asked)))
 }
@@ -149,6 +169,9 @@ impl TagProps {
             reminders,
             workspace,
             supportedlock,
+            checksums,
+            sizes,
+            shares,
             photos,
             ..
         } = self;
@@ -157,6 +180,9 @@ impl TagProps {
             && reminders.is_none()
             && workspace.is_none()
             && !supportedlock
+            && !checksums
+            && !sizes
+            && shares.is_none()
             && !photos.any()
         {
             return r;
@@ -188,6 +214,15 @@ impl TagProps {
                     blocks =
                         crate::inplace::rich_workspace::decorate(&state, &pool, user, flat, blocks)
                             .await;
+                }
+                if checksums {
+                    blocks = super::checksums::decorate(&pool, blocks).await;
+                }
+                if let Some(user) = shares {
+                    blocks = super::share_props::decorate(&pool, user, blocks).await;
+                }
+                if sizes {
+                    blocks = super::folder_sizes::decorate(&pool, blocks).await;
                 }
                 if supportedlock {
                     blocks = blocks

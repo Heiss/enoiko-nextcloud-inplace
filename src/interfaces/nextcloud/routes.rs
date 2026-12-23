@@ -253,6 +253,11 @@ pub fn nextcloud_routes_with_state(state: Arc<AppState>) -> Router<Arc<AppState>
             basic_auth_middleware,
         ));
     let state_for_inplace = state;
+    // inplace seam: `OC-Checksum` kept and sent (src/inplace/dav/checksums.rs).
+    let protected = protected.layer(middleware::from_fn_with_state(
+        state_for_inplace.clone(),
+        crate::inplace::dav::checksums::layer,
+    ));
 
     // inplace seam: `/remote.php/dav/` itself, principals, calendar and
     // address-book homes (src/inplace/dav/), replacing the bare probe route,
@@ -264,6 +269,8 @@ pub fn nextcloud_routes_with_state(state: Arc<AppState>) -> Router<Arc<AppState>
         .merge(crate::inplace::routes(state_for_inplace))
         // XML for the OCS API unless JSON is asked for (src/inplace/ocs_format.rs).
         .layer(middleware::from_fn(crate::inplace::ocs_format::layer))
+        // Failed WebDAV requests as Nextcloud answers them (src/inplace/dav/errors.rs).
+        .layer(middleware::from_fn(crate::inplace::dav::errors::layer))
 }
 
 // ──────────────── Handler glue ────────────────

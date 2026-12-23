@@ -408,6 +408,16 @@ async fn handle_assemble(
     let dest_subpath = extract_files_subpath(&destination, &session.raw_username)
         .ok_or_else(|| AppError::bad_request("Invalid Destination URL"))?;
 
+    // inplace seam: names Nextcloud refuses, and parts that are not all there.
+    crate::inplace::files::assembly_refusal(
+        &state,
+        req.headers(),
+        session,
+        &dest_subpath,
+        upload_id,
+    )
+    .await?;
+
     // Stream the chunk parts, in order, straight into the CDC chunk store —
     // no assembled temp file is ever written. Chunking (FastCDC), BLAKE3
     // hashing, dedup checks and MIME sniffing (magic bytes off the first

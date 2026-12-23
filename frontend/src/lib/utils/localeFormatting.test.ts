@@ -1,7 +1,17 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { i18n } from '$lib/i18n/index.svelte';
 import { formatDate } from './display';
 import { relativeTimeAgo } from './time';
+
+// `setLocale` also tells the server and does not wait for it. Without a mock
+// that is a real request, whose failure was sometimes logged after this file
+// had ended; Vitest then fails a run in which every test passed. Stubbing
+// `globalThis.fetch` does not help: the API client keeps the `fetch` it found
+// when it was loaded.
+vi.mock('$lib/api/client', async (original) => ({
+	...(await original<typeof import('$lib/api/client')>()),
+	apiFetch: async () => new Response('{}')
+}));
 
 /**
  * Dates and relative times must follow the language the user CHOSE, not
@@ -24,14 +34,9 @@ import { relativeTimeAgo } from './time';
  * English.
  */
 describe('formatters follow the app language', () => {
-	// `setLocale` also tells the server and does not wait for it. Without a
-	// stub that is a real request, whose failure was sometimes logged after
-	// this file had ended; Vitest then fails a run in which every test passed.
 	beforeEach(async () => {
-		vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response('{}'));
 		await i18n.setLocale('en');
 	});
-	afterEach(() => vi.restoreAllMocks());
 
 	it('formats an absolute date in the selected language', async () => {
 		const iso = '2026-11-30T10:00:00Z';

@@ -1,0 +1,13 @@
+# Suites of build/integration/config/behat.yml that Enoiko is measured with.
+default
+comments
+dav
+files
+files_reminders
+capabilities
+collaboration
+sharees
+sharing
+filesdrop
+routing
+theming

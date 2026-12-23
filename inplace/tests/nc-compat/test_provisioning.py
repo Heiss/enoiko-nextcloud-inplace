@@ -320,3 +320,41 @@ def test_an_unknown_account_is_not_found(target):
         meta = r.json()["ocs"]["meta"]
         assert (r.status_code, meta["statuscode"]) == (status, 404)
         assert meta["message"] == "User does not exist"
+
+
+def test_details_of_groups(target):
+    # Regression: 998 for the addresses the administration reads its lists
+    # of groups and of their accounts from.
+    s = _session(target, "admin")
+    base = f"{target['base_url']}/ocs/v2.php/cloud"
+    gid, uid = f"det{uuid.uuid4().hex[:8]}", f"det{uuid.uuid4().hex[:8]}"
+    s.post(f"{base}/groups", data={"groupid": gid})
+    s.post(f"{base}/users", data={"userid": uid, "password": PASSWORD, "groups[]": gid})
+    try:
+        r = s.get(f"{base}/groups/details", params={"format": "json", "search": gid})
+        assert r.json()["ocs"]["data"]["groups"] == [{
+            "id": gid, "displayname": gid, "usercount": 1, "disabled": 0,
+            "canAdd": True, "canRemove": True}]
+        s.put(f"{base}/users/{uid}/disable")
+        r = s.get(f"{base}/groups/details", params={"format": "json", "search": gid})
+        assert r.json()["ocs"]["data"]["groups"][0]["disabled"] == 1
+        r = s.get(f"{base}/groups/{gid}/users/details", params={"format": "json"})
+        users = r.json()["ocs"]["data"]["users"]
+        assert list(users) == [uid]
+        # No address was given, so none is made up.
+        assert not users[uid]["email"]
+        r = s.get(f"{base}/groups/no-such-group/users/details", params={"format": "json"})
+        assert (r.status_code, _meta(r)["statuscode"]) == (404, 998)
+    finally:
+        s.delete(f"{base}/users/{uid}")
+        s.delete(f"{base}/groups/{gid}")
+
+
+def test_the_fields_of_an_account(target):
+    base = f"{target['base_url']}/ocs/v2.php/cloud/user/fields"
+    own = _session(target, "Alice", "app_password")
+    fields = own.get(base, params={"format": "json"}).json()["ocs"]["data"]
+    assert {"displayname", "email", "phone", "additional_mail"} <= set(fields)
+    assert own.get(f"{base}/bob", params={"format": "json"}).status_code == 404
+    admin = _session(target, "admin", "app_password")
+    assert admin.get(f"{base}/bob", params={"format": "json"}).json()["ocs"]["data"] == fields

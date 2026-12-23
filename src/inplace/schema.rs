@@ -1965,6 +1965,81 @@ const STEPS: &[(i32, &str)] = &[
         "CREATE INDEX inplace_files_newest ON storage.files (drive_id, content_modified_at DESC)
              WHERE NOT is_trashed;",
     ),
+    // What a client said the checksum of its upload is, for the content it
+    // was said of (src/inplace/dav/checksums.rs).
+    (
+        214,
+        "CREATE TABLE inplace.nc_checksums (
+             file_id   UUID PRIMARY KEY REFERENCES storage.files(id) ON DELETE CASCADE,
+             blob_hash TEXT NOT NULL,
+             checksum  TEXT NOT NULL
+         );",
+    ),
+    // What a share with a person or group allows, in Nextcloud's bits,
+    // where upstream's role says it only roughly
+    // (src/inplace/grant_rights.rs). The bit for sharing on is `nc_resharable`.
+    // Another role is another share: the bits go.
+    (
+        215,
+        "CREATE TABLE inplace.nc_grant_rights (
+             grant_id UUID PRIMARY KEY REFERENCES storage.role_grants(id) ON DELETE CASCADE,
+             bits     INT NOT NULL CHECK (bits BETWEEN 1 AND 15 AND bits & 1 = 1)
+         );
+         CREATE FUNCTION inplace.nc_grant_rights_role() RETURNS TRIGGER AS $$
+         BEGIN
+             DELETE FROM inplace.nc_grant_rights WHERE grant_id = NEW.id;
+             RETURN NULL;
+         END;
+         $$ LANGUAGE plpgsql;
+         CREATE TRIGGER inplace_nc_grant_rights_role
+             AFTER UPDATE OF role ON storage.role_grants
+             FOR EACH ROW WHEN (OLD.role IS DISTINCT FROM NEW.role)
+             EXECUTE FUNCTION inplace.nc_grant_rights_role();
+         CREATE FUNCTION inplace.nc_role_bits(role storage.grant_role) RETURNS INT AS $$
+             SELECT CASE $1::text WHEN 'owner' THEN 15 WHEN 'editor' THEN 7
+                                    WHEN 'contributor' THEN 5 ELSE 1 END
+         $$ LANGUAGE sql IMMUTABLE;
+         CREATE FUNCTION inplace.nc_grants_to(who UUID, kind TEXT, item UUID)
+         RETURNS SETOF storage.role_grants AS $$
+             WITH RECURSIVE groups(id) AS (
+                 SELECT group_id FROM auth.subject_group_members WHERE member_user_id = who
+                 UNION
+                 SELECT m.group_id FROM auth.subject_group_members m
+                   JOIN groups ON m.member_group_id = groups.id
+             ),
+             above(id, parent_id) AS (
+                 SELECT f.id, f.parent_id FROM storage.folders f
+                  WHERE f.id = CASE WHEN kind = 'folder' THEN item
+                                    ELSE (SELECT folder_id FROM storage.files WHERE id = item) END
+                 UNION
+                 SELECT f.id, f.parent_id FROM storage.folders f JOIN above ON f.id = above.parent_id
+             )
+             SELECT g.* FROM storage.role_grants g
+              WHERE ((g.subject_type::text = 'user' AND g.subject_id = who)
+                  OR (g.subject_type::text = 'group' AND g.subject_id IN (SELECT id FROM groups)))
+                AND ((g.resource_type::text = kind AND g.resource_id = item)
+                  OR (g.resource_type::text = 'folder' AND g.resource_id IN (SELECT id FROM above)))
+                AND (g.expires_at IS NULL OR g.expires_at > now())
+         $$ LANGUAGE sql STABLE;
+         CREATE FUNCTION inplace.nc_has_rights(who UUID, kind TEXT, item UUID)
+         RETURNS BOOLEAN AS $$
+             SELECT EXISTS (SELECT 1 FROM inplace.nc_grants_to(who, kind, item) g
+                              JOIN inplace.nc_grant_rights n ON n.grant_id = g.id)
+         $$ LANGUAGE sql STABLE;
+         CREATE FUNCTION inplace.nc_reshare_rights(who UUID, kind TEXT, item UUID)
+         RETURNS TABLE (role storage.grant_role, bits INT) AS $$
+             SELECT g.role, COALESCE(n.bits, inplace.nc_role_bits(g.role))
+               FROM inplace.nc_grants_to(who, kind, item) g
+               LEFT JOIN inplace.nc_grant_rights n ON n.grant_id = g.id
+              WHERE g.granted_by <> who
+                AND (g.role = 'owner'
+                  OR EXISTS (SELECT 1 FROM inplace.nc_resharable r WHERE r.grant_id = g.id))
+         $$ LANGUAGE sql STABLE;
+         CREATE OR REPLACE FUNCTION inplace.nc_reshare_roles(who UUID, kind TEXT, item UUID)
+         RETURNS SETOF storage.grant_role AS $$
+             SELECT role FROM inplace.nc_reshare_rights(who, kind, item)
+         $$ LANGUAGE sql STABLE;",
+    ),
 ];
 
 /// Arbitrary, fixed: the advisory-lock key of the layer's migrator.

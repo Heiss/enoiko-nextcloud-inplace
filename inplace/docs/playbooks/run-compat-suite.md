@@ -13,6 +13,7 @@ Details are in `inplace/tests/nc-compat/README.md`; the short form:
 | Compare Enoiko with Nextcloud | `just inplace nc-compat` |
 | One area only | `just inplace nc-compat -k caldav` |
 | Re-record after changing a scenario or the reference pin | `just inplace nc-compat-record` |
+| Run one of Nextcloud's own Behat suites | `NC_SERVER_DIR=<checkout of nextcloud/server> bash inplace/tests/nc-behat/run.sh dav` ([results](../progress/behat-results.md)) |
 | Poke at the reference by hand | `just inplace nc-reference-up` → http://localhost:8095, credentials in `.work/nextcloud.json` |
 
 When a gap closes, pytest reports `XPASS(strict)` and fails: delete the

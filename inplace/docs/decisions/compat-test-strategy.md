@@ -44,14 +44,19 @@ document someone reads.
    shim is the seed for running Nextcloud's own Behat suites against
    Enoiko.
 
+6. **Nextcloud's Behat suites**[^nc-integration] run against Enoiko since
+   2026-12-23 (`inplace/tests/nc-behat/run.sh`). They sign in with login
+   passwords and set the server up through the `testing` app, neither of
+   which Enoiko takes from clients, so a small proxy (`door.py`) stands in
+   front: it exchanges a login password for an app password and passes
+   everything else on unchanged. The suites are fetched at the reference's
+   version and are not copied here. They are run by hand, not in CI: more
+   than half of the scenarios need `occ` or Nextcloud's own web pages. What
+   they show is measured on the reference and pinned in the suite above.
+   State: [Behat results](../progress/behat-results.md).
+
 # Deferred, with reason
 
-* **Nextcloud's Behat suites**[^nc-integration] create every fixture
-  through the provisioning API as `admin:admin` with user password
-  `123456`, call the `testing` app, and authenticate DAV with the login
-  password. Enoiko had none of that when this was decided. The provisioning
-  API has since landed ([decision](nc-provisioning.md)); what still keeps the
-  suites out is on the [roadmap](../progress/roadmap.md).
 * **CalDAVTester** is Python-2-era tooling; the existing python-caldav
   suite (`tests/caldav/`) plus the CalDAV scenarios here cover discovery
   and round trips. Revisit with the `/remote.php/dav` calendar work.
