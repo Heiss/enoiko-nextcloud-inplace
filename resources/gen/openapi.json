@@ -17706,6 +17706,250 @@
         }
       }
     },
+    "/api/photos/archive": {
+      "get": {
+        "tags": [
+          "photos"
+        ],
+        "summary": "GET /api/photos/archive — the photos the caller put away, 500 at a time.",
+        "operationId": "list_archived_photos",
+        "parameters": [
+          {
+            "name": "offset",
+            "in": "query",
+            "description": "How many to skip.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "File ids, last archived first",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "format": "uuid"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-enoiko-policy": {
+          "principal": "user",
+          "role": null,
+          "scope": [
+            "files:ro"
+          ]
+        }
+      },
+      "post": {
+        "tags": [
+          "photos"
+        ],
+        "summary": "POST /api/photos/archive — hide photos from the caller's photo pages, or\nshow them again. Nobody else notices.",
+        "operationId": "archive_photos",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ArchivePhotosDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Done"
+          },
+          "400": {
+            "description": "More than 1000 photos",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "A file the caller may not see; nothing changed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-enoiko-policy": {
+          "principal": "user",
+          "role": null,
+          "scope": [
+            "files:rw"
+          ]
+        }
+      }
+    },
+    "/api/photos/folders": {
+      "get": {
+        "tags": [
+          "photos"
+        ],
+        "summary": "GET /api/photos/folders — the folders whose photos the caller's photo\npages show. None means all.",
+        "operationId": "list_photo_folders",
+        "responses": {
+          "200": {
+            "description": "The folders, by path",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/PhotoFolderDto"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-enoiko-policy": {
+          "principal": "user",
+          "role": null,
+          "scope": [
+            "files:ro"
+          ]
+        }
+      },
+      "put": {
+        "tags": [
+          "photos"
+        ],
+        "summary": "PUT /api/photos/folders — choose them anew.",
+        "operationId": "set_photo_folders",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetPhotoFoldersDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The folders now, by path",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/PhotoFolderDto"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "More than 50 folders",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "A folder the caller may not see; nothing changed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-enoiko-policy": {
+          "principal": "user",
+          "role": null,
+          "scope": [
+            "files:rw"
+          ]
+        }
+      }
+    },
     "/api/photos/geo": {
       "get": {
         "tags": [
@@ -17761,6 +18005,74 @@
           },
           "401": {
             "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-enoiko-policy": {
+          "principal": "user",
+          "role": null,
+          "scope": [
+            "files:ro"
+          ]
+        }
+      }
+    },
+    "/api/photos/on-this-day": {
+      "get": {
+        "tags": [
+          "photos"
+        ],
+        "summary": "GET /api/photos/on-this-day — photos and videos of the days around this\none in earlier years.",
+        "operationId": "photos_on_this_day",
+        "parameters": [
+          {
+            "name": "date",
+            "in": "query",
+            "description": "Today where the reader is, `2026-12-23`.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Years with photos, the latest first",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/PhotosOfYearDto"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not a date",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
             "content": {
               "application/json": {
                 "schema": {
@@ -22174,6 +22486,27 @@
               "string",
               "null"
             ]
+          }
+        }
+      },
+      "ArchivePhotosDto": {
+        "type": "object",
+        "required": [
+          "file_ids",
+          "archived"
+        ],
+        "properties": {
+          "archived": {
+            "type": "boolean",
+            "description": "`false` brings them back."
+          },
+          "file_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "At most 1000."
           }
         }
       },
@@ -28178,6 +28511,26 @@
           }
         }
       },
+      "PhotoFolderDto": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "path"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          }
+        }
+      },
       "PhotoKind": {
         "type": "string",
         "description": "Media-kind filter for `GET /api/photos/resources` (§6).\n\nDefault `All` preserves the pre-filter behaviour — both image and\nvideo rows interleaved — so a client that never sends `?kind=` is\nunaffected. `Photo` and `Video` narrow to one mime family at the\nSQL layer; a client that wants a dedicated \"Videos\" tab stops\npulling and discarding video rows on the way to the next\n`?limit=` worth of photos.",
@@ -28258,6 +28611,28 @@
             ],
             "format": "int32",
             "description": "Image/video width in pixels, from `storage.content_metadata`.\n`None` when the row has no metadata (very old uploads, or a\nformat the metadata extractor doesn't understand)."
+          }
+        }
+      },
+      "PhotosOfYearDto": {
+        "type": "object",
+        "required": [
+          "years_ago",
+          "file_ids"
+        ],
+        "properties": {
+          "file_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Newest first."
+          },
+          "years_ago": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
           }
         }
       },
@@ -30158,6 +30533,22 @@
           },
           "url": {
             "type": "string"
+          }
+        }
+      },
+      "SetPhotoFoldersDto": {
+        "type": "object",
+        "required": [
+          "folder_ids"
+        ],
+        "properties": {
+          "folder_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "At most 50. None shows the photos of all folders."
           }
         }
       },

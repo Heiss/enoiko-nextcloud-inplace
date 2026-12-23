@@ -19,6 +19,7 @@
 * [Photo ML runs as pure-Rust inference in the binary](photo-ml-in-rust.md) - Face recognition and semantic search run inside the static binary by default; an external ML worker is optional by config.
 * [HEIC and AVIF are decoded by heifer, once it is measured](heic-and-avif.md) - Which decoder could give iPhone photos previews, faces and tags, what is checked about it and what is not.
 * [Photo albums are lists of files in the layer's own tables](nc-photo-albums.md) - Albums under /remote.php/dav/photos, authorized on every read; what differs from Nextcloud and what is missing.
+* [The photo page has an archive, chosen folders and this day in earlier years](photo-library.md) - in the layer's tables until upstream ships its own.
 * [Photo sizes are measured, videos get stills and dates, live photos stay together](nc-photo-facts.md) - What the photo clients are told about pictures and videos; how to add ffmpeg to the image.
 * [Previews in Nextcloud's sizes, for every address a client asks at](nc-previews.md) - One size rule for ids, paths, versions, trash and links; why no previewgenerator is needed.
 * [Nextcloud uids keep their case in a layer table](case-preserving-nc-uid.md) - Mixed-case uids are stored per migrated account in inplace.nc_uids and echoed on the Nextcloud surface.
@@ -49,6 +50,7 @@
 * [Shared calendars and address books keep their Nextcloud address](nc-shared-collections.md) - `<uri>_shared_by_<owner>` in the recipient's home, with their own name and colour; removing one hides it for them only.
 * [Order, visibility, transparency and time zone of a calendar are kept](nc-calendar-settings.md) - stored per account, also on calendars shared with it.
 * [Clients are answered in the account's language](nc-language.md) - activities, notifications, the dashboard and the names of its own collections are worded as Nextcloud words them.
+* [The OCS API answers in XML unless JSON is asked for](nc-ocs-xml.md) - for scripts and older libraries; unknown addresses answer 998.
 * [Incoming shares are mounted into the recipient's Nextcloud tree](nc-share-mounts.md) - per-recipient target paths (inplace.nc_share_targets); requests below a mount run against the owner's folder; DELETE of the mount root never reaches the owner's data.
 * [Accounts that had TOTP in Nextcloud keep a second factor](nc-totp.md) - native TOTP for password accounts: login second step, enrolment, backup codes; the importer keeps the secrets; app passwords and OIDC unaffected.
 * [Nextcloud OAuth2 clients keep working against the fork](nc-oauth2.md) - authorize and token endpoints of the oauth2 app, measured on the reference; every grant is backed by an Enoiko app password.
@@ -64,8 +66,10 @@
 * [App passwords may create shares and public links, as on Nextcloud](nc-app-password-sharing.md) - Nextcloud pairings carry sharing:rw; hand-made app passwords keep sharing:ro.
 * [Activity app, recorded from the file tables](nc-activity.md) - the activity API, filled from triggers on the file tables and fanned out per user.
 * [Dashboard API with the widgets the layer can fill](nc-dashboard.md) - activity, favourite files and recent statuses widgets; layout and statuses.
+* [Recommended files are what was changed or commented on last](nc-recommendations.md) - the recommendations app's list and its dashboard widget.
 * [File locks like Nextcloud's files_lock](nc-files-lock.md) - user locks over WebDAV and OCS, nc:lock properties, 423 for everyone but the owner.
 * [File properties the clients ask for are answered as Nextcloud does](nc-asked-props.md) - lock types, reminder dates, share attributes.
+* [A folder's Readme.md stands above its listing](nc-rich-workspace.md) - nc:rich-workspace and the workspace calls of the Text app.
 * [The apps find a logo where the capabilities say](nc-theming-logo.md) - account header logo in the apps.
 * [The instance's own name, colours and logo reach the apps](nc-theming.md) - Nextcloud's theming settings, set on the appearance page and answered in the capabilities.
 * [Download limits of public links over files_downloadlimit](nc-download-limit.md) - Nextcloud's download-limit API over Enoiko's per-link cap.

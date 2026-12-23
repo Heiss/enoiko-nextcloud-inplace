@@ -698,6 +698,8 @@ impl FileBlobReadRepository {
         // ORDER BY so the newest row per blob is at the head of each
         // group with no in-memory sort. Partial WHERE mirrors the
         // existing `idx_files_media_timeline_by_drive` filter.
+        // inplace seam: archive and chosen folders (src/inplace/photos/library.rs).
+        let shown = crate::inplace::photos::library::shown();
         let sql = format!(
             r#"
             WITH accessible AS MATERIALIZED (
@@ -763,6 +765,7 @@ impl FileBlobReadRepository {
                            AND NOT fi.is_trashed
                            {kind_pred}
                            {favorite_pred}
+                           {shown}
                          ORDER BY fi.blob_hash, fi.{sort_col} {dir}, fi.id {dir}
                      ) fi
                      WHERE TRUE
@@ -840,7 +843,9 @@ impl FileBlobReadRepository {
         bounds: GeoBounds,
         cell: f64,
     ) -> Result<Vec<GeoCluster>, DomainError> {
-        let rows: Vec<(i64, f64, f64, String)> = sqlx::query_as(
+        // inplace seam: the map shows what the timeline shows.
+        let shown = crate::inplace::photos::library::shown();
+        let rows: Vec<(i64, f64, f64, String)> = sqlx::query_as(&format!(
             r#"
             SELECT count(*)              AS n,
                    avg(fm.longitude)     AS clng,
@@ -873,9 +878,10 @@ impl FileBlobReadRepository {
                AND fm.longitude IS NOT NULL
                AND fm.longitude BETWEEN $2 AND $3
                AND fm.latitude  BETWEEN $4 AND $5
+               {shown}
              GROUP BY round(fm.longitude / $6), round(fm.latitude / $6)
             "#,
-        )
+        ))
         .bind(caller_id)
         .bind(bounds.west)
         .bind(bounds.east)
