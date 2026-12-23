@@ -60,7 +60,7 @@ use crate::interfaces::nextcloud::webdav_handler::{nc_resolve_or_fallback, nc_to
 use super::federation::outgoing;
 use super::federation::reshare as federated_reshare;
 use super::share_mounts::{self, Mount};
-use super::{link_rights, reshare, share_mail};
+use super::{link_rights, reshare, share_attributes, share_mail};
 
 const V1_SHARES: &str = "/ocs/v1.php/apps/files_sharing/api/v1/shares";
 const V1_SHARE: &str = "/ocs/v1.php/apps/files_sharing/api/v1/shares/{id}";
@@ -844,7 +844,9 @@ impl Ctx {
         if let Value::Object(e) = extra {
             v.extend(e);
         }
-        Some(Value::Object(v))
+        let mut v = Value::Object(v);
+        share_attributes::mark_one(&self.state, m.grant_id, &mut v).await;
+        Some(v)
     }
 
     /// The fields every share type carries, for `item` shared by `by`.
@@ -938,10 +940,20 @@ impl Ctx {
         if let Value::Object(e) = extra {
             m.extend(e);
         }
-        Value::Object(m)
+        let mut v = Value::Object(m);
+        if let Ok(id) = Uuid::parse_str(&share.id) {
+            share_attributes::mark_one(&self.state, id, &mut v).await;
+        }
+        v
     }
 
     async fn render_user(&self, g: &UserShare, item: &Item) -> Value {
+        let mut v = self.render_user_fields(g, item).await;
+        share_attributes::mark_one(&self.state, g.id, &mut v).await;
+        v
+    }
+
+    async fn render_user_fields(&self, g: &UserShare, item: &Item) -> Value {
         let kind = if g.group {
             SHARE_TYPE_GROUP
         } else {
@@ -1497,6 +1509,10 @@ async fn grant_share(
         Ok(t) => t,
         Err((status, message)) => return ocs_error(uri, status, &message),
     };
+    let attributes = match share_attributes::parse(p.get("attributes")) {
+        Ok(a) => a,
+        Err(message) => return ocs_error(uri, StatusCode::BAD_REQUEST, message),
+    };
     let Ok(resource_id) = Uuid::parse_str(item_id) else {
         return ocs_error(
             uri,
@@ -1558,7 +1574,14 @@ async fn grant_share(
     else {
         return ocs_error(uri, StatusCode::INTERNAL_SERVER_ERROR, "share not created");
     };
-    if let Err(e) = reshare::allow(ctx.state.authorization.pool(), id, bits & 16 != 0).await {
+    let pool = ctx.state.authorization.pool();
+    if let Err(e) = reshare::allow(pool, id, bits & 16 != 0).await {
+        return ocs_from(uri, e.into());
+    }
+    let inherited = share_attributes::view_only(pool, ctx.session.user.id, resource).await;
+    if let Some(a) = share_attributes::settle(attributes, inherited)
+        && let Err(e) = share_attributes::save(pool, id, &a).await
+    {
         return ocs_from(uri, e.into());
     }
     match ctx.user_share(id).await {
@@ -1592,6 +1615,10 @@ async fn update_user_share(
             }
         },
         None => g.expires_at,
+    };
+    let attributes = match share_attributes::parse(p.get("attributes")) {
+        Ok(a) => a,
+        Err(message) => return ocs_error(uri, StatusCode::BAD_REQUEST, message),
     };
     let asked = p.get("permissions").and_then(|s| s.parse::<i64>().ok());
     let role = role_for(asked.unwrap_or_else(|| g.bits()));
@@ -1650,9 +1677,18 @@ async fn update_user_share(
             "🔁 owner changed a share that a recipient made",
         );
     }
-    if let Some(bits) = asked {
-        let engine = &ctx.state.authorization;
-        if let Err(e) = reshare::allow(engine.pool(), g.id, bits & 16 != 0).await {
+    let pool = ctx.state.authorization.pool();
+    if let Some(bits) = asked
+        && let Err(e) = reshare::allow(pool, g.id, bits & 16 != 0).await
+    {
+        return ocs_from(uri, e.into());
+    }
+    // What its maker received view-only stays so (`share_attributes`).
+    if attributes.is_some() {
+        let inherited = share_attributes::view_only(pool, g.by, g.resource()).await;
+        if let Some(a) = share_attributes::settle(attributes, inherited)
+            && let Err(e) = share_attributes::save(pool, g.id, &a).await
+        {
             return ocs_from(uri, e.into());
         }
     }
@@ -1972,16 +2008,32 @@ async fn create(
         expires_at,
         max_downloads: None,
     };
+    let attributes = match share_attributes::parse(p.get("attributes")) {
+        Ok(a) => a,
+        Err(message) => return ocs_error(&uri, StatusCode::BAD_REQUEST, message),
+    };
+    let pool = engine.pool();
+    let inherited = share_attributes::view_only(pool, me, resource).await;
     let share = match new_link(&ctx.state, me, resource, dto, bits).await {
         Ok(s) => s,
         Err(e) => return ocs_from(&uri, e),
     };
     let mut meta = Meta::default();
-    if apply_meta(&mut meta, &p)
+    // A link of something view-only hides its download, as on Nextcloud.
+    let hide = inherited && !meta.hide_download;
+    if (apply_meta(&mut meta, &p) || hide)
         && let Ok(id) = Uuid::parse_str(&share.id)
-        && let Err(e) = save_meta(&ctx.state, id, &meta).await
     {
-        return ocs_from(&uri, e);
+        meta.hide_download |= inherited;
+        if let Err(e) = save_meta(&ctx.state, id, &meta).await {
+            return ocs_from(&uri, e);
+        }
+    }
+    if let Some(a) = share_attributes::settle(attributes, inherited)
+        && let Ok(id) = Uuid::parse_str(&share.id)
+        && let Err(e) = share_attributes::save(pool, id, &a).await
+    {
+        return ocs_from(&uri, e.into());
     }
     let mut out = ctx.render(&share, &item, &meta, bits).await;
     if remote {
@@ -2495,10 +2547,26 @@ async fn update(
         .remove(&id)
         .unwrap_or_default();
     let note_before = meta.note.clone();
-    if apply_meta(&mut meta, &p)
+    let attributes = match share_attributes::parse(p.get("attributes")) {
+        Ok(a) => a,
+        Err(message) => return ocs_error(&uri, StatusCode::BAD_REQUEST, message),
+    };
+    // A link of something its maker received view-only keeps its
+    // download hidden, as on Nextcloud.
+    let inherited = share_attributes::view_only(engine.pool(), maker, resource).await;
+    let changed = apply_meta(&mut meta, &p);
+    let hidden_again = inherited && !meta.hide_download;
+    meta.hide_download |= inherited;
+    if (changed || hidden_again)
         && let Err(e) = save_meta(&ctx.state, id, &meta).await
     {
         return ocs_from(&uri, e);
+    }
+    if attributes.is_some()
+        && let Some(a) = share_attributes::settle(attributes, inherited)
+        && let Err(e) = share_attributes::save(engine.pool(), id, &a).await
+    {
+        return ocs_from(&uri, e.into());
     }
     match ctx.item_of(&share).await {
         Some(item) => {

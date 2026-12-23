@@ -22,3 +22,10 @@ generated: { by: claude-code/claude-opus-5-5, at: "2026-12-23T16:20:00Z" }
   `share_mounts::quota_owner`).
 * **Fix**: the four typed sharing switches are stored and read as Nextcloud
   35 does ("1"/"0"), see the app config decision.
+* **Feature**: view-only shares. A share's `attributes` are kept (layer
+  schema step 34, `inplace.nc_share_attributes`, `share_attributes.rs`) and
+  answered as given; `nc:share-attributes` shows them below the share.
+  `permissions`/`download` false refuses `COPY` below the share, and `GET`
+  when `shareapi_allow_view_without_download` is off; a reshare stays
+  view-only and hides its download, a link of it keeps `hide_download`.
+  Pinned in `test_view_only.py`, against the reference too.

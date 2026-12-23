@@ -501,6 +501,19 @@ pub async fn enter(
         return Ok(Entered::Own(req, session, subpath, listing));
     };
     let mount = mount.clone();
+    let attributes = crate::inplace::share_attributes::load_one(state, mount.grant_id).await;
+    if crate::inplace::share_attributes::refuses(state, &method, attributes.as_ref()).await {
+        tracing::info!(
+            target: "audit",
+            event = "nc_share.rejected",
+            reason = "view_only",
+            caller_id = %session.user.id,
+            grant_id = %mount.grant_id,
+            method = %method,
+            "👮🏻‍♂️ download or copy below a view-only share refused",
+        );
+        return Ok(Entered::Done(crate::inplace::share_attributes::refusal()));
+    }
     if rest.is_empty() {
         match method.as_str() {
             "DELETE" => return hide(state, &session, &mount).await.map(Entered::Done),
@@ -562,7 +575,8 @@ pub async fn enter(
         (Some(file_name), _) => file_name,
         (None, _) => rest,
     };
-    let rules = rules_for(&session.raw_username, &session.user.username, &mount);
+    let mut rules = rules_for(&session.raw_username, &session.user.username, &mount);
+    rules.extend(attributes_rule(attributes.as_ref()));
     Ok(Entered::Inside(req, inner, inner_sub, Inside { rules }))
 }
 
@@ -789,6 +803,19 @@ struct Rule {
     from: Vec<u8>,
     to: Vec<u8>,
     once: bool,
+}
+
+/// `nc:share-attributes` below a share: the share's list
+/// (`crate::inplace::share_attributes`), where upstream writes `[]`.
+fn attributes_rule(stored: Option<&crate::inplace::share_attributes::Stored>) -> Option<Rule> {
+    let list = crate::inplace::share_attributes::prop(stored);
+    (list != "[]").then(|| {
+        rule(
+            "<nc:share-attributes>[]</nc:share-attributes>",
+            format!("<nc:share-attributes>{}</nc:share-attributes>", crate::inplace::dav::xml::escape(&list)),
+            false,
+        )
+    })
 }
 
 fn rule(from: impl Into<Vec<u8>>, to: impl Into<Vec<u8>>, once: bool) -> Rule {
@@ -1117,10 +1144,10 @@ async fn mount_entry(
     )
     .await
     .ok()?;
-    let r = rewrite(
-        r,
-        rules_for(&session.raw_username, &session.user.username, m),
-    );
+    let mut rules = rules_for(&session.raw_username, &session.user.username, m);
+    let attributes = crate::inplace::share_attributes::load_one(state, m.grant_id).await;
+    rules.extend(attributes_rule(attributes.as_ref()));
+    let r = rewrite(r, rules);
     let body = axum::body::to_bytes(r.into_body(), 1 << 20).await.ok()?;
     let start = crate::inplace::multistatus::find_bytes(&body, b"<d:response>")?;
     let end = crate::inplace::multistatus::find_bytes(&body, b"</d:multistatus>")?;

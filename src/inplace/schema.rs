@@ -1005,6 +1005,58 @@ const STEPS: &[(i32, &str)] = &[
             PRIMARY KEY (appid, configkey)
          );",
     ),
+    (
+        34,
+        // nc_share_attributes: a share's attributes as Nextcloud keeps them
+        // (`oc_share.attributes`), for user and group shares and links
+        // (src/inplace/share_attributes.rs): `permissions`/`download`
+        // false makes a share view-only. `hide_download`: set on a reshare
+        // of something view-only, which Nextcloud marks so. A share id is
+        // a grant's or a link's, so the rows go with either by trigger.
+        // nc_view_only: whether `who` reaches the item (or a folder above
+        // it) through a grant someone else made view-only; the same reach
+        // as `nc_reshare_roles` (step 208).
+        "CREATE TABLE inplace.nc_share_attributes (
+             share_id      UUID PRIMARY KEY,
+             attributes    JSONB NOT NULL,
+             hide_download BOOLEAN NOT NULL DEFAULT false
+         );
+         CREATE FUNCTION inplace.nc_share_attributes_gone() RETURNS trigger AS $$
+         BEGIN
+             DELETE FROM inplace.nc_share_attributes WHERE share_id = OLD.id;
+             RETURN OLD;
+         END $$ LANGUAGE plpgsql;
+         CREATE TRIGGER nc_share_attributes_gone AFTER DELETE ON storage.role_grants
+             FOR EACH ROW EXECUTE FUNCTION inplace.nc_share_attributes_gone();
+         CREATE TRIGGER nc_share_attributes_gone AFTER DELETE ON storage.shares
+             FOR EACH ROW EXECUTE FUNCTION inplace.nc_share_attributes_gone();
+         CREATE FUNCTION inplace.nc_view_only(who UUID, kind TEXT, item UUID)
+         RETURNS BOOLEAN AS $$
+             WITH RECURSIVE groups(id) AS (
+                 SELECT group_id FROM auth.subject_group_members WHERE member_user_id = who
+                 UNION
+                 SELECT m.group_id FROM auth.subject_group_members m
+                   JOIN groups ON m.member_group_id = groups.id
+             ),
+             above(id, parent_id) AS (
+                 SELECT f.id, f.parent_id FROM storage.folders f
+                  WHERE f.id = CASE WHEN kind = 'folder' THEN item
+                                    ELSE (SELECT folder_id FROM storage.files WHERE id = item) END
+                 UNION
+                 SELECT f.id, f.parent_id FROM storage.folders f JOIN above ON f.id = above.parent_id
+             )
+             SELECT EXISTS (
+                 SELECT 1 FROM storage.role_grants g
+                   JOIN inplace.nc_share_attributes a ON a.share_id = g.id
+                  WHERE ((g.subject_type::text = 'user' AND g.subject_id = who)
+                      OR (g.subject_type::text = 'group' AND g.subject_id IN (SELECT id FROM groups)))
+                    AND ((g.resource_type::text = kind AND g.resource_id = item)
+                      OR (g.resource_type::text = 'folder' AND g.resource_id IN (SELECT id FROM above)))
+                    AND (g.expires_at IS NULL OR g.expires_at > now())
+                    AND g.granted_by <> who
+                    AND a.attributes @> '[{\"scope\":\"permissions\",\"key\":\"download\",\"value\":false}]')
+         $$ LANGUAGE sql STABLE;",
+    ),
     // 100-199: the Nextcloud importer (src/inplace/import/).
     (
         100,

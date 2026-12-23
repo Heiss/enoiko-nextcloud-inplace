@@ -61,6 +61,13 @@ question of its own.
 Known limits: an expiry date can be set and changed but not removed,
 because `UpdateShareDto` has no way to clear it.
 
+* Share attributes (`attributes`) are kept per share and answered as
+  given (scope, key, value in that order). `permissions`/`download` false
+  makes a share view-only: no `COPY` below it, no `GET` when
+  `shareapi_allow_view_without_download` is "no", and resharing cannot
+  drop it (the reshare gets `download` false and `hide_download`), as
+  measured on the reference (`share_attributes.rs`).
+
 # Consequences
 
 `sharing.list` matches. `sharing.public-link` needs `sharing:rw`, which
