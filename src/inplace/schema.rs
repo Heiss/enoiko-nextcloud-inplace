@@ -1704,6 +1704,12 @@ const STEPS: &[(i32, &str)] = &[
              FOR EACH ROW WHEN (OLD.drop_in IS NOT NULL)
              EXECUTE FUNCTION inplace.nc_link_after_rights();",
     ),
+    (
+        210,
+        // The session an administrator impersonates from: ending the
+        // impersonation leads back only while that one lasts. NULL: none.
+        "ALTER TABLE inplace.nc_impersonations ADD COLUMN origin_family UUID;",
+    ),
 ];
 
 /// Arbitrary, fixed: the advisory-lock key of the layer's migrator.
