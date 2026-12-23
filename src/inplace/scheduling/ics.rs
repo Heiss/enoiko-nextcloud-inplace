@@ -19,7 +19,7 @@ impl Line {
         }
     }
 
-    fn read(line: &str) -> Option<Self> {
+    pub fn read(line: &str) -> Option<Self> {
         let mut parts: Vec<&str> = Vec::new();
         let (mut quoted, mut from, mut value) = (false, 0, None);
         for (i, c) in line.char_indices() {

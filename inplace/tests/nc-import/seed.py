@@ -172,6 +172,18 @@ def calendar_objects(uid: str) -> dict[str, bytes]:
     }
 
 
+def party(start: str, guest: str, *more: str) -> list[str]:
+    return ["BEGIN:VEVENT", "UID:party", "DTSTAMP:20260101T000000Z", *more, f"DTSTART;TZID=Europe/Berlin:{start}",
+            "DURATION:PT1H", "SUMMARY:Party", "ORGANIZER:mailto:alice@example.com",
+            f"ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:{guest}@example.net", "END:VEVENT"]
+
+
+# Guests without an account answer by the links in their mail: one is invited
+# to the series, the other to one evening of it.
+PARTY = cal(*party("20990310T180000", "guest", "RRULE:FREQ=DAILY;COUNT=5"),
+            *party("20990311T200000", "other", "RECURRENCE-ID;TZID=Europe/Berlin:20990311T180000"))
+
+
 def todo_objects(uid: str) -> dict[str, bytes]:
     p = uid.lower()
     return {
@@ -277,6 +289,9 @@ class Seeder:
         for name, body in calendar_objects(uid).items():
             c.request("PUT", f"{cals}/personal/{q(name)}", body=body, ok=(201,),
                       headers={"Content-Type": "text/calendar; charset=utf-8"})
+        if uid == "Alice":
+            c.request("PUT", f"{cals}/personal/party.ics", body=PARTY, ok=(201,),
+                      headers={"Content-Type": "text/calendar; charset=utf-8"})
         for name, body in todo_objects(uid).items():
             c.request("PUT", f"{cals}/work/{q(name)}", body=body, ok=(201,),
                       headers={"Content-Type": "text/calendar; charset=utf-8"})
@@ -343,6 +358,9 @@ class Seeder:
                                "pronouns": "er/ihm"}.items():
                 self.occ("user:profile", uid, key, value)
             self.occ("user:setting", uid, "core", "timezone", "Europe/Berlin")
+            Client(self.base, "admin", "CompatAdmin1!").request(
+                "PUT", f"/ocs/v2.php/cloud/users/{uid}", ok=(200,), headers={"Content-Type": "application/json"},
+                body=json.dumps({"key": "additional_mail", "value": "bob@home.example.org"}).encode())
             own = Client(self.base, uid, u["password"])
             for path, data in ((f"cloud/users/{uid}", {"key": "phoneScope", "value": "v2-private"}),
                                (f"cloud/users/{uid}", {"key": "roleScope", "value": "v2-published"}),
@@ -597,6 +615,10 @@ class Seeder:
         # This one is still there: Alice reads of it only once bob is, too.
         unshare(bob, share(bob, "/Documents/plan.md", shareType=0, shareWith="Alice", permissions=1))
 
+    def value(self, query: str) -> str:
+        return self.php("echo \\OCP\\Server::get(\\OCP\\IDBConnection::class)"
+                        "->executeQuery($argv[1])->fetchOne();", query).strip()
+
     def shares(self):
         """Cross-account state, imported by the separate last step."""
         users = self.expected["users"]
@@ -662,9 +684,10 @@ class Seeder:
         carol.delete_file(next(p for p in carol.tree() if p.startswith("Photos (")))
         # Visitors may only upload: must not become a link that shows it.
         share("/dup", shareType=3, permissions=4)
-        # Looking without downloading: Enoiko cannot enforce it.
-        share("/a", shareType=0, shareWith="bob", permissions=1, attributes=json.dumps(
-            [{"scope": "permissions", "key": "download", "value": False}]))
+        # Looking without downloading; Enoiko's page for links cannot do that.
+        look = json.dumps([{"scope": "permissions", "key": "download", "value": False}])
+        share("/a", shareType=0, shareWith="bob", permissions=1, attributes=look)
+        share("/a", shareType=3, attributes=look)
         # Three downloads, one of them used.
         limited = share("/Documents/plan.md", shareType=3, note="Please read")["token"]
         alice.request("PUT", f"/ocs/v2.php/apps/files_downloadlimit/api/v1/{limited}/limit",
@@ -680,6 +703,15 @@ class Seeder:
             '<?xml version="1.0"?><o:share xmlns:d="DAV:" xmlns:o="http://owncloud.org/ns">'
             "<o:set><d:href>principal:principals/users/bob</d:href><o:read-write/></o:set></o:share>"
         ).encode(), headers={"Content-Type": "application/xml"})
+        # And for everybody who has the link.
+        alice.request("POST", "/remote.php/dav/calendars/Alice/work/", ok=(202,), body=(
+            b'<cs:publish-calendar xmlns:cs="http://calendarserver.org/ns/"/>'),
+            headers={"Content-Type": "application/xml"})
+        self.expected["public_calendar"] = self.value("SELECT publicuri FROM oc_dav_shares WHERE access = 4")
+        # Tokens Nextcloud mailed when Alice invited to her party.
+        self.expected["invitations"] = {who: self.value(
+            f"SELECT token FROM oc_calendar_invitations WHERE attendee = 'mailto:{who}@example.net'")
+            for who in ("guest", "other")}
         # What he sets on it is for him alone.
         bob.arrange("work_shared_by_Alice", hidden="", order="5", free="")
         self.expected["shared_calendar"] = bob.collections(

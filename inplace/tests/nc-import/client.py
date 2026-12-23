@@ -261,7 +261,7 @@ class Client:
         ocs = lambda p: json.loads(  # noqa: E731
             self.request("GET", f"/ocs/v2.php/{p}?format=json", ok=(200,))[1])["ocs"]["data"]
         fields = ("phone", "address", "website", "twitter", "bluesky", "fediverse", "organisation", "role", "headline",
-                  "biography", "profile_enabled", "pronouns", "timezone")
+                  "biography", "profile_enabled", "pronouns", "timezone", "additional_mail")
         account, page = ocs("cloud/user"), ocs(f"profile/{q(self.uid)}")
         page["actions"] = [[a[k] for k in ("id", "title", "target")] for a in page["actions"]]
         return {"page": page} | {k: v for k, v in account.items() if k in fields or k.endswith("Scope")}

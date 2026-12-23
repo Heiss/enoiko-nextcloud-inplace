@@ -80,9 +80,10 @@ from another server come with that share (`nc_remote_favorites`).
 
 **Never more than before.** Left out, and counted in the report:
 
-* shares that forbid downloading, which Enoiko cannot enforce;
+* links that forbid downloading: Enoiko's page for links would offer it.
+  Between people such a share comes over and stays for looking only;
 * expired and declined shares, and links whose password hash is too old;
-* public calendar links, team and chat shares, shares with groups on other
+* team and chat shares, shares with groups on other
   servers: no counterpart.
 
 The same item shared twice with one recipient on different terms is one

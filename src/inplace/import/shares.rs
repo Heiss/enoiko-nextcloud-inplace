@@ -32,11 +32,13 @@ use crate::domain::entities::subject_group::{GroupMember, SubjectGroup};
 use crate::domain::repositories::subject_group_repository::SubjectGroupRepository;
 use crate::domain::services::authorization::{Permission, Resource, Role, Subject};
 use crate::inplace::dav::calendar_settings;
+use crate::inplace::dav::public_calendars;
 use crate::inplace::dav::shared as collections;
 use crate::inplace::dav::systemtags::Object;
 use crate::inplace::federation::outgoing;
 use crate::inplace::federation::reshare::{self as passed_on, PassedOn};
 use crate::inplace::link_rights;
+use crate::inplace::share_attributes::{self, Stored};
 use crate::inplace::share_mail::{self, Sent};
 use crate::inplace::share_numbers;
 use crate::inplace::shares::{Meta, asks_for_files, role_for, write_meta};
@@ -571,9 +573,14 @@ impl Run<'_> {
         if expires.is_some_and(|t| t <= Utc::now()) {
             return Err(Skip::Never("shares had expired"));
         }
-        if download_forbidden(&r.text("attributes")) {
+        let between_people = matches!(
+            r.int("share_type"),
+            kind::USER | kind::GROUP | kind::USER_OF_GROUP
+        );
+        if !between_people && download_forbidden(&r.text("attributes")) {
             return Err(Skip::Never(
-                "shares allow looking but not downloading, which Enoiko cannot enforce; not imported",
+                "links allow looking but not downloading, which Enoiko's page for them cannot; \
+                 not imported",
             ));
         }
         let item: Option<(String, Uuid)> = sqlx::query_as(
@@ -618,6 +625,9 @@ impl Run<'_> {
             .await?;
         if let Some(grant) = grant {
             self.keep_number(grant, r).await?;
+            if let Some(attributes) = r.opt("attributes") {
+                self.keep_attributes(grant, r, &attributes).await?;
+            }
             grant_rights::write(&self.dst.pool, grant, bits)
                 .await
                 .map_err(|e| e.to_string())?;
@@ -633,6 +643,19 @@ impl Run<'_> {
         self.record("share", id, by, recipient, Some(resource.id()))
             .await?;
         Ok(())
+    }
+
+    /// What Nextcloud keeps with a share, such as that it is for looking
+    /// only.
+    async fn keep_attributes(&self, share: Uuid, r: &Rec, attributes: &str) -> Result<(), String> {
+        let list = share_attributes::parse(Some(&as_the_api_says(attributes)))?;
+        let stored = Stored {
+            attributes: list.unwrap_or_default(),
+            hide_download: r.int("hide_download") != 0,
+        };
+        share_attributes::save(&self.dst.pool, share, &stored)
+            .await
+            .map_err(|e| e.to_string())
     }
 
     /// Clients name a share by its number, which stays.
@@ -924,7 +947,7 @@ impl Run<'_> {
             .src
             .rows(
                 "SELECT int(s.id) AS id, s.principaluri AS with_principal, s.type, \
-                        int(s.access) AS access, \
+                        int(s.access) AS access, s.publicuri AS token, \
                         COALESCE(c.uri, b.uri) AS uri, \
                         COALESCE(c.principaluri, b.principaluri) AS owner \
                  FROM {dav_shares} s \
@@ -955,12 +978,8 @@ impl Run<'_> {
         // 5 declined.
         let role = match r.int("access") {
             2 => Role::Editor,
-            3 => Role::Viewer,
-            4 => {
-                return Err(Skip::Never(
-                    "public calendar links: Enoiko has none; not imported",
-                ));
-            }
+            // A published calendar has no role to give; see below.
+            3 | 4 => Role::Viewer,
             _ => return self.declined(r, id).await,
         };
         let gone = Skip::Never("shares are for calendars or address books that no longer exist");
@@ -988,6 +1007,16 @@ impl Run<'_> {
         } else {
             Resource::AddressBook(item)
         };
+        if r.int("access") == 4 {
+            let (Resource::Calendar(_), Some(token)) = (resource, r.opt("token")) else {
+                return Err(gone);
+            };
+            public_calendars::store(&self.dst.pool, item, &token)
+                .await
+                .map_err(db)?;
+            self.record("dav", id, by, None, None).await?;
+            return Ok(());
+        }
         let with = r.text("with_principal");
         let (subject, recipient) = if let Some(uid) = with.strip_prefix("principals/users/") {
             let user = self.people.find(uid)?;

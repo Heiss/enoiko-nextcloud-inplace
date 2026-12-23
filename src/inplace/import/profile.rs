@@ -9,6 +9,7 @@ use super::report::Report;
 use super::source::{Arg, Source};
 use super::target::Target;
 use crate::inplace::profile::{self, Stored};
+use crate::inplace::share_mail;
 
 pub async fn import(
     src: &Source,
@@ -36,6 +37,11 @@ pub async fn import(
     let mut tx = dst.pool.begin().await.map_err(db)?;
     let lost = profile::replace(&mut tx, user, &fields).await.map_err(db)?;
     tx.commit().await.map_err(db)?;
+    for mail in further_mails(&properties) {
+        profile::add_mail(&dst.pool, user, &mail)
+            .await
+            .map_err(db)?;
+    }
     if !lost.is_empty() {
         rep.note(format!(
             "profile fields Enoiko does not accept as they are: {}",
@@ -52,6 +58,17 @@ async fn json(src: &Source, sql: &str, uid: &str) -> Result<Value, String> {
         return Ok(Value::Null);
     };
     serde_json::from_str(&text).map_err(|e| format!("profile in Nextcloud's database: {e}"))
+}
+
+/// The addresses beside the one the account signs in with.
+fn further_mails(properties: &Value) -> Vec<String> {
+    let list = properties.get("additional_mail").and_then(Value::as_array);
+    list.into_iter()
+        .flatten()
+        .filter_map(|m| m.get("value")?.as_str())
+        .map(|m| m.trim().to_lowercase())
+        .filter(|m| share_mail::valid(m))
+        .collect()
 }
 
 /// What differs from an account that never touched its profile.
@@ -114,6 +131,7 @@ mod tests {
                 ["timezone", "Europe/Berlin", "", ""],
             ]
         );
+        assert_eq!(further_mails(&properties), ["a@example.com"]);
         // PHP writes an empty object as a list.
         assert!(fields(&Value::Null, &serde_json::json!([]), None).is_empty());
     }

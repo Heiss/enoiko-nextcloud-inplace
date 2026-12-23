@@ -9,7 +9,7 @@
 //! without an account ([`links`]).
 
 mod freebusy;
-pub(super) mod ics;
+pub(in crate::inplace) mod ics;
 mod itip;
 pub mod links;
 mod mail;

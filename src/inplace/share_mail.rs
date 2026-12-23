@@ -153,7 +153,7 @@ pub(super) async fn already_sent(
 
 /// A plausible single address: one `@`, something on both sides, a dot in
 /// the domain, no whitespace or list separators.
-pub(super) fn valid(email: &str) -> bool {
+pub(in crate::inplace) fn valid(email: &str) -> bool {
     let Some((local, domain)) = email.split_once('@') else {
         return false;
     };

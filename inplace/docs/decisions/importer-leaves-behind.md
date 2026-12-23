@@ -33,15 +33,13 @@ The rest stays behind. A line below is the place to look before adding it.
 | `notifications`, `notifications_webpush` | the list in the apps starts empty | nearly all are about events the activity stream has too; their buttons lead to Nextcloud's own API |
 | `preferences` `activity/*`, `notifications_settings` | mails about activities stop | Enoiko sends mails of its own and has one switch for them |
 | `appconfig` `theming` `logoheader`, `favicon`, `disable-user-theming` | separate pictures for header and browser tab are gone | the apps are never told of them ([theming](nc-theming.md)) |
-| `appconfig` `core` `shareapi_*` not in [`ACTED_ON`](nc-app-config.md) | a rule such as a required password for links is no longer enforced | Enoiko does not act on it yet; stored, it would look as if it did |
+| `appconfig` `core` `shareapi_*` not in [`ACTED_ON`](nc-app-config.md) | a rule Enoiko has no counterpart for is no longer enforced | Enoiko does not act on it yet; stored, it would look as if it did |
 | `preferences` `theming/*`, `files/grid_view`, sorting | the web pages start in Enoiko's look | Enoiko keeps look, view and order in the browser |
 | `preferences` `photos/photosLocation` | uploads into an album go to `/Photos` | the layer has no other folder for them |
 | `reactions` | thumbs under a comment | the clients that show them are Talk and the web page |
-| `systemtag_group` | a tag that only some groups may assign can be assigned by admins only | the layer knows no groups on tags; this is the stricter reading |
 | `group_admin` | a group's administrator cannot manage it | Enoiko only has administrators of the whole server |
 | `calendar_appt_*`, `calendar_proposal_*` | booking pages are gone | pages of the Calendar app |
 | `calendar_reminders` | the server announces events of its own accord | the alarms are in the events, which come over; phones and desktop calendars ring by themselves |
-| `calendar_invitations` | links in invitations already sent | to be taken over with `scheduling::links::store` |
 | `schedulingobjects` | the inbox of invitations | already entered into the calendars |
 | `dav_absence`, `calendar_resources*`, `calendar_rooms*` | out-of-office dates, rooms | not in Enoiko |
 | `dav_cal_proxy` | managing somebody's calendars as a delegate | share the calendars instead |
