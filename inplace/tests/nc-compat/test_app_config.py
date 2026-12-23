@@ -59,6 +59,27 @@ def test_settings_round_trip(target):
         admin.delete(url, params=J)
 
 
+def test_typed_booleans(target):
+    """Four sharing switches are typed booleans on Nextcloud 35: "yes",
+    "true", "on" are stored and read back as "1", their opposites as "0",
+    anything else fails with 500. The others keep the text. An import
+    reads these rows, so the layer stores them the same way."""
+    base = target["base_url"]
+    admin = _session(target, "admin", "password")
+    typed = f"{base}{BASE}/core/shareapi_enforce_links_password"
+    text = f"{base}{BASE}/core/shareapi_default_internal_expire_date"
+    try:
+        for given, stored in (("yes", "1"), ("true", "1"), ("on", "1"), ("no", "0"), ("0", "0")):
+            assert admin.post(typed, params=J, data={"value": given}).status_code == 200
+            assert _data(admin.get(typed, params=J)) == {"data": stored}, given
+        assert admin.post(typed, params=J, data={"value": "maybe"}).status_code == 500
+        assert admin.post(text, params=J, data={"value": "true"}).status_code == 200
+        assert _data(admin.get(text, params=J)) == {"data": "true"}
+    finally:
+        admin.delete(typed, params=J)
+        admin.delete(text, params=J)
+
+
 def test_keys_nextcloud_refuses(target):
     base = target["base_url"]
     admin = _session(target, "admin", "password")

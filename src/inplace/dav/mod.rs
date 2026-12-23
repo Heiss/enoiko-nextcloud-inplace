@@ -204,9 +204,7 @@ pub fn http_date(secs: i64) -> String {
 
 /// As Nextcloud writes it, which leaves parentheses alone.
 fn seg(s: &str) -> String {
-    urlencoding::encode(s)
-        .replace("%28", "(")
-        .replace("%29", ")")
+    delegate::encode_segment(s).into_owned()
 }
 
 /// The owner of Nextcloud's system address book.

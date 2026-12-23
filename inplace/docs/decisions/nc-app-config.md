@@ -50,6 +50,18 @@ every rule that depends on one acted as the default.
   accounts never counts as a shared group. The phone-book restriction
   lists nobody, since no phone book is kept.
 
+* Links and shares by mail need a password when
+  `shareapi_enforce_links_password` is on, and keep it. The capabilities'
+  sharing block (password, expiry, group sharing) is filled in from the
+  settings on each answer (`capabilities::configured`).
+
+* Four sharing switches are typed booleans on Nextcloud 35
+  (`shareapi_default_expire_date`, `shareapi_enforce_expire_date`,
+  `shareapi_enforce_links_password`, `shareapi_enable_link_password_by_default`):
+  a value being set is read as on/off ("yes", "true", "on", "1" …) and
+  stored as "1" or "0"; anything else fails with 500. Reading one also
+  takes "yes". Every other key keeps its text, and only "yes" is on.
+
 # Consequences
 
 Settings that exist as environment variables (the federation switches)

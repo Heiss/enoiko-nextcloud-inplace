@@ -62,6 +62,7 @@ pub mod reminders;
 pub mod reshare;
 mod rich_workspace;
 pub mod schema;
+pub mod share_attributes;
 mod share_mail;
 pub mod share_mounts;
 pub mod share_numbers;

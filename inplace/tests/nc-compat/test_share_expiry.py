@@ -24,7 +24,7 @@ CONFIG = "/ocs/v2.php/apps/provisioning_api/api/v1/config/apps/core"
 SHARES = "/ocs/v2.php/apps/files_sharing/api/v1/shares"
 KEYS = ("shareapi_default_internal_expire_date", "shareapi_enforce_internal_expire_date",
         "shareapi_internal_expire_after_n_days", "shareapi_default_expire_date",
-        "shareapi_expire_after_n_days")
+        "shareapi_expire_after_n_days", "shareapi_enforce_links_password")
 
 
 def _session(target, uid, secret):
@@ -96,3 +96,34 @@ def test_default_expiry_of_a_link(setup):
     config(shareapi_default_expire_date="yes", shareapi_expire_after_n_days="5")
     assert share(shareType=3) == (200, f"{_day(5)} 23:59:59")
     assert share(shareType=3, expireDate="") == (200, None)
+
+
+def test_enforced_link_password(target, setup):
+    """`shareapi_enforce_links_password`: a link or share by mail needs a
+    password, and keeps it; Enoiko made links without one."""
+    config, share, _ = setup
+    config(shareapi_enforce_links_password="yes")
+    assert share(shareType=3) == (403, "Passwords are enforced for link and mail shares")
+    assert share(shareType=4, shareWith="someone@example.com") == (
+        403, "Passwords are enforced for link and mail shares")
+    assert share(shareType=3, password="Very-Long-Pass-1234")[0] == 200
+
+
+def test_capabilities_follow_the_settings(target, setup):
+    """Clients decide from the capabilities whether to ask for a password
+    or an expiry; they stayed "off" whatever the administrator set."""
+    config, _, _ = setup
+    s = _session(target, "Alice", "app_password")
+
+    def caps():
+        r = s.get(f"{target['base_url']}/ocs/v2.php/cloud/capabilities", params=J)
+        return r.json()["ocs"]["data"]["capabilities"]["files_sharing"]
+
+    assert caps()["public"]["expire_date"] == {"enabled": False}
+    config(shareapi_enforce_links_password="yes", shareapi_default_expire_date="yes",
+           shareapi_expire_after_n_days="5", shareapi_default_internal_expire_date="yes",
+           shareapi_internal_expire_after_n_days="3")
+    got = caps()
+    assert got["public"]["password"]["enforced"] is True
+    assert got["public"]["expire_date"] == {"enabled": True, "days": 5, "default_days": 5, "enforced": False}
+    assert got["public"]["expire_date_internal"] == {"enabled": True, "days": 3, "enforced": False}
