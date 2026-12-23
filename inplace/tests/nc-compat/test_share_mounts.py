@@ -42,32 +42,13 @@ def _token(target, uid):
 
 def _share(target, owner, recipient, name, editor=True):
     """Share the owner's root folder ``name`` with ``recipient`` (editor, or
-    viewer with ``editor=False``).
-
-    Over OCS on the reference. On Enoiko an app password may not write
-    shares (``sharing`` is read-only for app passwords, a decision still
-    open), so the same grant is made through the REST API a browser uses.
-    """
-    base = target["base_url"]
-    if target.get("target") != "enoiko":
-        s, _ = _session(target, owner)
-        r = s.post(f"{base}/ocs/v2.php/apps/files_sharing/api/v1/shares?format=json",
-                   headers=OCS, data={"path": f"/{name}", "shareType": 0,
-                                      "shareWith": target["users"][recipient]["login"],
-                                      "permissions": 31 if editor else 1})
-        assert r.status_code == 200, r.text
-        return
-    h = _token(target, owner)
-    home = requests.get(f"{base}/api/folders", headers=h).json()[0]["id"]
-    items = requests.get(f"{base}/api/folders/{home}/resources", headers=h).json()["items"]
-    folder = next(i["resource"]["id"] for i in items
-                  if i["resource_type"] == "folder" and i["resource"]["name"] == name)
-    who = requests.get(f"{base}/api/auth/me", headers=_token(target, recipient)).json()["full"]["user"]["id"]
-    r = requests.post(f"{base}/api/grants", headers=h, json={
-        "subject": {"type": "user", "id": who},
-        "resource": {"type": "folder", "id": folder},
-        "role": "editor" if editor else "viewer"})
-    assert r.status_code in (200, 201), r.text
+    viewer with ``editor=False``)."""
+    s, _ = _session(target, owner)
+    r = s.post(f"{target['base_url']}/ocs/v2.php/apps/files_sharing/api/v1/shares?format=json",
+               headers=OCS, data={"path": f"/{name}", "shareType": 0,
+                                  "shareWith": target["users"][recipient]["login"],
+                                  "permissions": 31 if editor else 1})
+    assert r.status_code == 200, r.text
 
 
 def _responses(text):

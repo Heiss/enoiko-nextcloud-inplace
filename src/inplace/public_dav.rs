@@ -27,6 +27,7 @@ use axum::routing::any;
 use base64::Engine;
 use uuid::Uuid;
 
+use super::dav::archive;
 use super::link_rights::{self, CREATE, DELETE, READ, UPDATE};
 use super::multistatus::map_responses;
 use super::public_uploads;
@@ -498,6 +499,33 @@ impl Jail<'_> {
         .map_err(|e| No::Status(e.status_code))
     }
 
+    /// The folder `path` as a ZIP file, or some of what is in it.
+    async fn pack(&self, path: &str, names: Vec<String>) -> Result<Option<Response>, No> {
+        let (state, session, token) = (
+            self.state.clone(),
+            self.session.clone(),
+            self.name.to_owned(),
+        );
+        let ask: archive::Ask = Arc::new(move |method, path| {
+            let (state, session) = (state.clone(), session.clone());
+            let req = Request::builder()
+                .method(method)
+                .uri(nc_href(&token, &path))
+                .header("depth", "1")
+                .body(Body::empty());
+            Box::pin(async move {
+                let req = req.map_err(|_| StatusCode::BAD_REQUEST)?;
+                handle_nc_webdav_own(state, req, session, path)
+                    .await
+                    .map_err(|e| e.status_code)
+            })
+        });
+        let title = path.is_empty().then_some(self.root.name.as_str());
+        archive::pack(ask, path, names, title)
+            .await
+            .map_err(No::Status)
+    }
+
     /// Where the link lets a file be written that a visitor calls `path`.
     pub(super) async fn place(
         &self,
@@ -683,6 +711,18 @@ async fn serve(
             return Ok(map_responses(r, move |b| {
                 shown(b, from.trim_end_matches('/'), &base, is_file, bits)
             }));
+        }
+        "GET"
+            if let Some(names) =
+                archive::wanted(&parts.uri, &parts.headers).filter(|_| file.is_none()) =>
+        {
+            if link.spent() {
+                return Err(forbidden());
+            }
+            return match jail.pack(&inner, names).await? {
+                Some(zip) => Ok(zip),
+                None => read(&jail, link, method, headers, &inner).await,
+            };
         }
         "GET" | "HEAD" => return read(&jail, link, method, headers, &inner).await,
         "PUT" => {

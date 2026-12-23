@@ -852,6 +852,19 @@ impl PgAclEngine {
         counters: &QueryCounters,
     ) -> Result<bool, DomainError> {
         counters.sql_queries.fetch_add(1, Ordering::Relaxed);
+        // inplace seam: a share made through the Nextcloud API is as strong as
+        // its bits (src/inplace/grant_rights.rs).
+        if let Some(allowed) = crate::inplace::grant_rights::decide(
+            self.pool(),
+            subject_types,
+            subject_ids,
+            permission,
+            Resource::Folder(folder_id),
+        )
+        .await?
+        {
+            return Ok(allowed);
+        }
         let roles = Self::roles_implying_strings(permission);
         let exists: Option<i32> = sqlx::query_scalar(
             r#"
@@ -891,6 +904,19 @@ impl PgAclEngine {
         counters: &QueryCounters,
     ) -> Result<bool, DomainError> {
         counters.sql_queries.fetch_add(1, Ordering::Relaxed);
+        // inplace seam: a share made through the Nextcloud API is as strong as
+        // its bits (src/inplace/grant_rights.rs).
+        if let Some(allowed) = crate::inplace::grant_rights::decide(
+            self.pool(),
+            subject_types,
+            subject_ids,
+            permission,
+            Resource::File(file_id),
+        )
+        .await?
+        {
+            return Ok(allowed);
+        }
         let roles = Self::roles_implying_strings(permission);
         let exists: Option<i32> = sqlx::query_scalar(
             r#"
@@ -1607,8 +1633,13 @@ impl PgAclEngine {
             // and over. `cascade_grant_cached` serves it from memory after the
             // first query; the check is unchanged (never skipped), only cached.
             Resource::Folder(_) | Resource::File(_) => {
-                self.cascade_grant_cached(subject, resource, permission, counters)
-                    .await
+                // inplace seam: deleting in a share is not deleting the share
+                // (src/inplace/grant_rights.rs).
+                Ok(self
+                    .cascade_grant_cached(subject, resource, permission, counters)
+                    .await?
+                    && crate::inplace::grant_rights::confirm(self, subject, permission, resource)
+                        .await?)
             }
             Resource::Drive(id) => {
                 // Same read_only gate as the File/Folder branch: a frozen

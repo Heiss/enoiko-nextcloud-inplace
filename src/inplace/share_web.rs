@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::reshare::{self, Give};
+use super::reshare::{self, Give, Held};
 use crate::application::dtos::grant_dto::{GrantDto, RoleDto};
 use crate::application::ports::authorization_ports::AuthorizationEngine;
 use crate::application::ports::scope_ports::{Condition, Scope};
@@ -81,9 +81,9 @@ pub async fn get_sharing(
     engine.require(me, Permission::Read, resource).await?;
     let manages = engine.check(me, Permission::Share, resource).await?;
     let held = if manages {
-        vec![Role::Owner]
+        vec![Held::OWNER]
     } else {
-        reshare::roles(engine.pool(), user.id, resource).await?
+        reshare::held(engine.pool(), user.id, resource).await?
     };
     let grants: Vec<GrantDto> = engine
         .list_grants_on_resource(resource)
@@ -97,7 +97,7 @@ pub async fn get_sharing(
         manages,
         roles: OFFERED
             .into_iter()
-            .filter(|r| held.iter().any(|h| reshare::covers(*h, *r)))
+            .filter(|r| held.iter().any(|h| h.covers(*r)))
             .map(Into::into)
             .collect(),
         may_share: reshare::allowed(engine.pool(), &ids).await?,

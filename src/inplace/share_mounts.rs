@@ -46,6 +46,7 @@ use crate::application::ports::file_ports::FileRetrievalUseCase;
 use crate::application::ports::folder_ports::FolderUseCase;
 use crate::common::di::AppState;
 use crate::domain::services::authorization::Subject;
+use crate::inplace::grant_rights;
 use crate::interfaces::errors::AppError;
 use crate::interfaces::nextcloud::session::{NcSession, SharedNcSession};
 use crate::interfaces::nextcloud::webdav_handler::{
@@ -63,7 +64,8 @@ pub struct Mount {
     /// The resource's own name in the owner's tree.
     pub name: String,
     pub owner_uid: String,
-    pub role: String,
+    /// What it allows, in Nextcloud's bits ([`grant_rights`]).
+    pub bits: i64,
     /// Whether the recipient may pass the item on ([`crate::inplace::reshare`]).
     pub resharable: bool,
     /// The grant the mount comes from (the strongest one, when several).
@@ -92,40 +94,17 @@ impl Mount {
     /// adds what the recipient may do to the mount itself (delete = unshare
     /// from self, rename = move the mount).
     fn permissions(&self, is_folder: bool, root: bool) -> String {
-        let mut p = String::from("S");
-        let (write, create) = match self.role.as_str() {
-            "editor" | "owner" => (true, true),
-            "contributor" => (false, true),
-            _ => (false, false),
-        };
-        if self.resharable {
-            p.push('R');
-        }
-        p.push('G');
-        if write {
-            p.push_str("DNV");
-        } else if root {
-            p.push_str("DN");
-        }
-        if is_folder {
-            if create {
-                p.push_str("CK");
-            }
-        } else if write {
-            p.push('W');
-        }
-        p
+        grant_rights::letters(self.bits | self.share_right(), is_folder, root)
     }
 
-    /// `ocs:share-permissions`: Nextcloud's numeric bits of the share.
-    pub fn share_bits(&self, is_folder: bool) -> u8 {
-        let bits = match (self.role.as_str(), is_folder) {
-            ("editor" | "owner", true) => 15,
-            ("editor" | "owner", false) => 3,
-            ("contributor", true) => 5,
-            _ => 1,
-        };
-        bits | if self.resharable { 16 } else { 0 }
+    /// `ocs:share-permissions`: Nextcloud's numeric bits of the share, for
+    /// it or an item in it.
+    pub fn share_bits(&self, is_folder: bool) -> i64 {
+        grant_rights::on_item(self.bits | self.share_right(), is_folder)
+    }
+
+    fn share_right(&self) -> i64 {
+        if self.resharable { 16 } else { 0 }
     }
 }
 
@@ -151,7 +130,7 @@ struct Row {
     resource_id: Uuid,
     name: String,
     owner_uid: String,
-    role: String,
+    bits: i32,
     resharable: bool,
     grant_id: Uuid,
     stime: i64,
@@ -173,7 +152,7 @@ impl Row {
             resource_id: self.resource_id,
             name: self.name,
             owner_uid: self.owner_uid,
-            role: self.role,
+            bits: self.bits.into(),
             resharable: self.resharable,
             grant_id: self.grant_id,
             stime: self.stime,
@@ -247,8 +226,9 @@ pub async fn mounts(state: &Arc<AppState>, session: &NcSession) -> Result<Vec<Mo
 async fn load(pool: &PgPool, recipient: Uuid) -> Result<Vec<Row>, AppError> {
     // Grants to the recipient and to every group they belong to, nested
     // groups included. A resource reached more than once is one mount with
-    // the strongest role (the enum sorts strongest first), as Nextcloud
-    // merges a user share and a group share of the same node.
+    // what all of them allow together, as Nextcloud merges a user share and
+    // a group share of the same node; it goes by the grant with the strongest
+    // role (the enum sorts strongest first).
     //
     // `t.target IS NULL` with a row = hidden by the recipient (`''` here);
     // no row = not placed yet (NULL here). The importer writes one row per
@@ -264,10 +244,13 @@ async fn load(pool: &PgPool, recipient: Uuid) -> Result<Vec<Row>, AppError> {
          reached AS (
              SELECT DISTINCT ON (g.resource_type::text, g.resource_id)
                     g.resource_type::text AS resource_type, g.resource_id,
-                    g.role::text AS role, g.granted_at, g.id AS grant_id,
+                    bit_or(COALESCE(n.bits, inplace.nc_role_bits(g.role))) OVER (
+                        PARTITION BY g.resource_type::text, g.resource_id) AS bits,
+                    g.granted_at, g.id AS grant_id,
                     g.subject_type::text AS subject_type, g.subject_id,
                     g.granted_by
                FROM storage.role_grants g
+               LEFT JOIN inplace.nc_grant_rights n ON n.grant_id = g.id
               WHERE ((g.subject_type::text = 'user' AND g.subject_id = $1)
                   OR (g.subject_type::text = 'group'
                       AND g.subject_id IN (SELECT group_id FROM groups)))
@@ -278,7 +261,7 @@ async fn load(pool: &PgPool, recipient: Uuid) -> Result<Vec<Row>, AppError> {
                 r.resource_type, r.resource_id,
                 COALESCE(fo.name, fi.name) AS name,
                 COALESCE(n.nc_uid, u.username) AS owner_uid,
-                r.role, r.grant_id,
+                r.bits, r.grant_id,
                 EXISTS (SELECT 1 FROM inplace.nc_reshare_roles($1, r.resource_type, r.resource_id))
                     AS resharable,
                 EXTRACT(EPOCH FROM r.granted_at)::bigint AS stime,
@@ -538,11 +521,17 @@ pub async fn enter(
         raw_username: session.raw_username.clone(),
         chroot: Some(Arc::new(chroot)),
     }));
+    let at_root = rest.is_empty();
     let inner_sub = match (inner_sub, rest.is_empty()) {
         (Some(file_name), _) => file_name,
         (None, _) => rest,
     };
-    let rules = rules_for(&session.raw_username, &session.user.username, &mount);
+    let rules = rules_for(
+        &session.raw_username,
+        &session.user.username,
+        &mount,
+        at_root,
+    );
     Ok(Entered::Inside(req, inner, inner_sub, Inside { rules }))
 }
 
@@ -814,8 +803,9 @@ impl OwnerIdFix {
     }
 }
 
-/// `username` is the stored name upstream writes as `oc:owner-id`.
-fn rules_for(url_user: &str, username: &str, m: &Mount) -> Vec<Rule> {
+/// `username` is the stored name upstream writes as `oc:owner-id`; `at_root`
+/// says that the mount itself is the first item of the answer.
+fn rules_for(url_user: &str, username: &str, m: &Mount, at_root: bool) -> Vec<Rule> {
     let inner_root = nc_collection_href(url_user, "");
     let mut rules = Vec::new();
     if m.is_folder {
@@ -835,20 +825,22 @@ fn rules_for(url_user: &str, username: &str, m: &Mount) -> Vec<Rule> {
         ));
     }
     let esc = |s: &str| crate::inplace::dav::xml::escape(s);
-    // The first response of a request on the mount root is the root.
-    rules.push(rule(
-        "<nc:is-mount-root>false</nc:is-mount-root>",
-        "<nc:is-mount-root>true</nc:is-mount-root>",
-        true,
-    ));
-    let (root_folder, root_file) = (m.permissions(true, true), m.permissions(false, true));
-    let root = if m.is_folder { root_folder } else { root_file };
-    let upstream = if m.is_folder { "RGDNVCK" } else { "RGDNVW" };
-    rules.push(rule(
-        format!("<oc:permissions>{upstream}</oc:permissions>"),
-        format!("<oc:permissions>{root}</oc:permissions>"),
-        true,
-    ));
+    if at_root {
+        rules.push(rule(
+            "<nc:is-mount-root>false</nc:is-mount-root>",
+            "<nc:is-mount-root>true</nc:is-mount-root>",
+            true,
+        ));
+        let upstream = if m.is_folder { "RGDNVCK" } else { "RGDNVW" };
+        rules.push(rule(
+            format!("<oc:permissions>{upstream}</oc:permissions>"),
+            format!(
+                "<oc:permissions>{}</oc:permissions>",
+                m.permissions(m.is_folder, true)
+            ),
+            true,
+        ));
+    }
     rules.push(rule(
         "<oc:permissions>RGDNVCK</oc:permissions>",
         format!(
@@ -902,7 +894,15 @@ fn rules_for(url_user: &str, username: &str, m: &Mount) -> Vec<Rule> {
         "<ocs:share-permissions>27</ocs:share-permissions>",
         format!(
             "<ocs:share-permissions>{}</ocs:share-permissions>",
-            m.share_bits(m.is_folder)
+            m.share_bits(false)
+        ),
+        false,
+    ));
+    rules.push(rule(
+        "<ocs:share-permissions>31</ocs:share-permissions>",
+        format!(
+            "<ocs:share-permissions>{}</ocs:share-permissions>",
+            m.share_bits(true)
         ),
         false,
     ));
@@ -1099,7 +1099,7 @@ async fn mount_entry(
     .ok()?;
     let r = rewrite(
         r,
-        rules_for(&session.raw_username, &session.user.username, m),
+        rules_for(&session.raw_username, &session.user.username, m, true),
     );
     let body = axum::body::to_bytes(r.into_body(), 1 << 20).await.ok()?;
     let start = crate::inplace::multistatus::find_bytes(&body, b"<d:response>")?;
@@ -1195,14 +1195,14 @@ impl Rewriter {
 mod tests {
     use super::*;
 
-    fn mount(target: &str, is_folder: bool, role: &str) -> Mount {
+    fn mount(target: &str, is_folder: bool, bits: i64) -> Mount {
         Mount {
             target: target.into(),
             is_folder,
             resource_id: Uuid::nil(),
             name: "ShareMe".into(),
             owner_uid: "bob".into(),
-            role: role.into(),
+            bits,
             resharable: false,
             grant_id: Uuid::nil(),
             stime: 0,
@@ -1214,7 +1214,7 @@ mod tests {
 
     #[test]
     fn longest_target_wins_and_rest_is_relative() {
-        let ms = vec![mount("/A", true, "viewer"), mount("/A/B", true, "viewer")];
+        let ms = vec![mount("/A", true, 1), mount("/A/B", true, 1)];
         let (m, rest) = find(&ms, "A/B/c.txt").unwrap();
         assert_eq!((m.target.as_str(), rest.as_str()), ("/A/B", "c.txt"));
         let (m, rest) = find(&ms, "/A/").unwrap();
@@ -1226,11 +1226,11 @@ mod tests {
     #[test]
     fn permissions_follow_the_reference() {
         // Measured: a read-only folder share is SGDN at its root, SG inside.
-        let ro = mount("/S", true, "viewer");
+        let ro = mount("/S", true, 1);
         assert_eq!(ro.permissions(true, true), "SGDN");
         assert_eq!(ro.permissions(true, false), "SG");
         assert_eq!(ro.permissions(false, false), "SG");
-        let rw = mount("/S", true, "editor");
+        let rw = mount("/S", true, 15);
         assert_eq!(rw.permissions(true, true), "SGDNVCK");
         assert_eq!(rw.permissions(false, false), "SGDNVW");
         let again = Mount {
@@ -1295,11 +1295,11 @@ mod tests {
 
     #[test]
     fn hrefs_map_into_the_callers_tree() {
-        let m = mount("/Work/Shared (2)", true, "viewer");
+        let m = mount("/Work/Shared (2)", true, 1);
         // Upstream writes the stored username ("alice") as owner-id, not the
         // URL's uid; the rule matched the uid before and never fired for a
         // recipient whose uid has capitals.
-        let rules = rules_for("Alice", "alice", &m);
+        let rules = rules_for("Alice", "alice", &m, true);
         let mut w = Rewriter {
             keep: rules.iter().map(|r| r.from.len()).max().unwrap() - 1,
             rules,

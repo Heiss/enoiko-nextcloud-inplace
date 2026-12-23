@@ -348,8 +348,7 @@ def shares(base: str, want: dict):
     check("waiting" not in out, "nothing waits any more", out)
     same([lines(x) for x in Client(base, "Alice", users["Alice"]["app_passwords"][0]).recent_contacts()],
          [lines(x) for x in users["Alice"]["recent_contacts"]], "old shares are not contacts of today")
-    for note in ("looking but not downloading", "let recipients delete"):
-        check(note in out, f"the report says: {note}", out)
+    check("looking but not downloading" in out, "the report says what is left out", out)
     same(sql(GRANTS).splitlines(), sorted([
         f"bob folder {ids['/Documents']} viewer by alice",
         f"bob folder {ids['/Empty folder']} editor by alice",
@@ -436,9 +435,7 @@ def shares(base: str, want: dict):
             "GET", f"/ocs/v2.php/apps/files_sharing/api/v1/shares?format=json&path={q(s['path'])}")
         got = [d["permissions"] for d in json.loads(body)["ocs"]["data"]
                if (d["share_type"], d.get("token")) == (s["type"], s["token"] if s["type"] else d.get("token"))]
-        # Between people, roles are coarser than Nextcloud's bits (nc-share-api).
-        bits = 31 if s["type"] in (3, 4) else 16
-        same([g & bits for g in got], [s["permissions"] & bits], f"what the share of {s['path']} allows")
+        same(got, [s["permissions"]], f"what the share of {s['path']} allows")
         check(s["id"] in [d["id"] for d in json.loads(body)["ocs"]["data"]], f"the share of {s['path']} keeps its number",
               body.decode())
     drop = next(s["token"] for s in made if s["path"] == "/dup")

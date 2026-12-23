@@ -10,7 +10,7 @@
 //! either.
 //!
 //! [`change`] is the one way to set them. Whoever does needs, with the right
-//! to share, a role that allows as much ([`reshare::require`]).
+//! to share, as many bits ([`reshare::require`]).
 
 use std::collections::HashMap;
 
@@ -20,9 +20,8 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::reshare::{self, Give};
-use super::shares::role_for;
 use crate::common::errors::DomainError;
-use crate::domain::services::authorization::{Resource, Role};
+use crate::domain::services::authorization::Resource;
 use crate::infrastructure::services::pg_acl_engine::PgAclEngine;
 
 pub const READ: i64 = 1;
@@ -142,13 +141,7 @@ pub async fn require(
     resource: Resource,
     bits: i64,
 ) -> Result<(), DomainError> {
-    reshare::require(
-        engine,
-        caller,
-        resource,
-        Give::Link(Role::from(role_for(bits))),
-    )
-    .await
+    reshare::require(engine, caller, resource, Give::Bits(bits)).await
 }
 
 /// Give the link `id` of `resource` the rights `bits`.
@@ -262,20 +255,6 @@ mod tests {
         assert_eq!(letters(21, false), "RG");
         assert_eq!(letters(23, true), "RGNVCK");
         assert_eq!(letters(19, false), "RGNVW");
-    }
-
-    // A link may only be given what whoever makes it holds.
-    #[test]
-    fn a_link_needs_the_role_that_allows_as_much() {
-        for (bits, role) in [
-            (17, Role::Viewer),
-            (4, Role::Contributor),
-            (21, Role::Contributor),
-            (19, Role::Editor),
-            (31, Role::Editor),
-        ] {
-            assert_eq!(Role::from(role_for(bits)), role, "{bits}");
-        }
     }
 
     #[test]

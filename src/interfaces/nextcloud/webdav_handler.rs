@@ -266,6 +266,13 @@ pub async fn handle_nc_webdav(
     session: crate::interfaces::nextcloud::session::SharedNcSession,
     subpath: String,
 ) -> Result<Response<Body>, AppError> {
+    // inplace seam: a folder as a ZIP file (src/inplace/dav/archive.rs).
+    if let Some(names) = crate::inplace::dav::archive::asked(&req)
+        && let Some(zip) =
+            crate::inplace::dav::archive::serve(&state, &session, names, &subpath).await?
+    {
+        return Ok(zip);
+    }
     // inplace seam: accepted federated shares (src/inplace/federation/mount.rs),
     // then the two halves of a live photo (src/inplace/dav/live_photos.rs).
     crate::inplace::federation::mount::handle(state, req, session, subpath).await
@@ -316,6 +323,12 @@ pub(crate) async fn handle_nc_webdav_own(
     // surface as a 500 immediately rather than re-checking inside each
     // handler.
     session.require_chroot()?;
+    // inplace seam: names and targets Nextcloud refuses.
+    if let Some(refused) =
+        crate::inplace::files::target_refusal(&state, &req, &session, &subpath)?.await
+    {
+        return Ok(refused);
+    }
     // inplace seam: lock checks upstream's arms below skip.
     if let Some(locked) = crate::inplace::files::lock_refusal(&state, &req, &session, &subpath)?
         .check(&state, &session)
@@ -671,7 +684,13 @@ async fn handle_get(
         .header(header::CONTENT_LENGTH, file.size)
         .header(header::ETAG, etag)
         .header(header::ACCEPT_RANGES, "bytes")
-        .header(header::LAST_MODIFIED, modified_at.to_rfc2822());
+        // inplace seam: `OC-Checksum` (src/inplace/dav/checksums.rs).
+        .extension(crate::inplace::dav::checksums::Served(file.id.clone()))
+        .header(
+            header::LAST_MODIFIED,
+            // inplace seam: as in `write_date_element`.
+            crate::inplace::dav::http_date(modified_at.timestamp()),
+        );
     // A scriptable document must never render from this origin — see
     // `user_content::dav_disposition`. Also what makes the
     // security-header middleware recognise the body as user content and
@@ -758,7 +777,13 @@ async fn handle_head(
         .status(StatusCode::OK)
         .header(header::CONTENT_TYPE, file.mime_type.as_ref())
         .header(header::ETAG, format!("\"{}\"", file.etag))
-        .header(header::LAST_MODIFIED, modified_at.to_rfc2822());
+        // inplace seam: as in `handle_get`.
+        .extension(crate::inplace::dav::checksums::Served(file.id.clone()))
+        .header(
+            header::LAST_MODIFIED,
+            // inplace seam: as in `write_date_element`.
+            crate::inplace::dav::http_date(modified_at.timestamp()),
+        );
     // HEAD must advertise the same headers as GET.
     if let Some(d) = crate::interfaces::user_content::dav_disposition(&file.mime_type) {
         builder = builder.header(header::CONTENT_DISPOSITION, d);
@@ -875,6 +900,14 @@ async fn handle_proppatch(
                         })?;
                 }
                 results.push((name, true));
+            }
+            // inplace seam: `d:lastmodified` sets the date (src/inplace/files.rs).
+            PropPatchOp::Set(pv)
+                if crate::inplace::files::is_date(&pv.name, pv.value.as_deref()) =>
+            {
+                crate::inplace::files::set_date(&state, user.id, resource_ref, pv.value.as_deref())
+                    .await?;
+                results.push((&pv.name, true));
             }
             PropPatchOp::Set(pv) if is_protected_property(&pv.name) => {
                 results.push((&pv.name, false));
@@ -2496,12 +2529,8 @@ pub fn write_date_element<W: std::io::Write>(
     rfc2822: bool,
 ) -> Result<(), String> {
     if rfc2822 {
-        let mut buf = [0u8; 31];
-        if let Some(s) = crate::common::fmt::rfc2822_utc(&mut buf, secs) {
-            return write_text_element(xml, tag, s);
-        }
-        let dt = chrono::DateTime::<Utc>::from_timestamp(secs, 0).unwrap_or_else(Utc::now);
-        write_text_element(xml, tag, &dt.to_rfc2822())
+        // inplace seam: `GMT` at the end, as Nextcloud (src/inplace/dav/mod.rs).
+        write_text_element(xml, tag, &crate::inplace::dav::http_date(secs))
     } else {
         let mut buf = [0u8; 25];
         if let Some(s) = crate::common::fmt::rfc3339_utc(&mut buf, secs) {
@@ -2948,7 +2977,7 @@ mod wire_shape_tests {
     //!
     //! The three NC-specific traps this guards:
     //!
-    //!   - `D:getlastmodified` MUST be RFC 1123 HTTP-date (` +0000`).
+    //!   - `D:getlastmodified` MUST be RFC 1123 HTTP-date (` GMT`).
     //!     NC desktop + mobile parse via `strptime("%a, %d %b %Y %H:%M:%S %z")`.
     //!   - `D:creationdate` MUST be RFC 3339 with the `+00:00` suffix.
     //!   - `nc:creation_time` + `nc:upload_time` MUST be INTEGER Unix
@@ -3019,7 +3048,7 @@ mod wire_shape_tests {
     fn nc_file_response_emits_rfc1123_getlastmodified() {
         let xml = render_file_response(fixture_file());
         assert!(
-            xml.contains("Wed, 15 Nov 2023 22:13:20 +0000"),
+            xml.contains("Wed, 15 Nov 2023 22:13:20 GMT"),
             "NC getlastmodified not in RFC 1123 shape; XML:\n{xml}"
         );
     }

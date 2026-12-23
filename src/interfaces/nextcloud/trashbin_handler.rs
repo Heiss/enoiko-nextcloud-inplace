@@ -31,6 +31,13 @@ pub async fn handle_nc_trashbin(
     subpath: String,
 ) -> Result<Response<Body>, AppError> {
     let method = req.method().clone();
+    // inplace seam: opening an item, and what is in one (src/inplace/trash_items.rs).
+    let headers = req.headers().clone();
+    if let Some(answer) =
+        crate::inplace::trash_items::serve(&state, &method, &headers, &session, &subpath).await?
+    {
+        return Ok(answer);
+    }
     // inplace seam: `trash/<name>.d<ts>` (Nextcloud's naming) → `trash/<uuid>`.
     let subpath = crate::inplace::trash::resolve_subpath(&state, session.user.id, subpath).await;
     let subpath_trimmed = subpath.trim_matches('/');

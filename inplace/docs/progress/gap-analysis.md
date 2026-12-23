@@ -4,7 +4,7 @@ title: "Gap analysis: Nextcloud's apps, the move and the photos"
 description: What the analysis of December 2026 found missing, and for each point whether it is done, open or left out on purpose.
 tags: [compatibility, roadmap]
 status: draft
-generated: { by: claude-code/claude-opus-5-6, at: "2026-12-23T11:01:00Z" }
+generated: { by: claude-code/claude-opus-5-6, at: "2026-12-23T14:00:00Z" }
 ---
 
 The analysis compared a trimmed-down Nextcloud 35.0.4 with Enoiko before the
@@ -18,12 +18,13 @@ differences that stay.
 |---|---|
 | Upper case in account names | [decision](../decisions/case-preserving-nc-uid.md) |
 | Calendars, tasks and contacts below `/remote.php/dav` | [paths](../decisions/nc-dav-front.md), [subscriptions](../decisions/nc-calendar-subscriptions.md), [settings](../decisions/nc-calendar-settings.md), [shared ones](../decisions/nc-shared-collections.md), [import](../decisions/nc-contacts-import.md), [recently contacted](../decisions/nc-contacts-interaction.md) |
-| `files_sharing`, `sharebymail`, `files_downloadlimit` | [share API](../decisions/nc-share-api.md), [shares in the tree](../decisions/nc-share-mounts.md), [resharing and upload links](../decisions/nc-resharing-and-link-uploads.md), [by mail](../decisions/nc-share-by-mail.md), [download limit](../decisions/nc-download-limit.md), [recipient search](../decisions/nc-sharees.md) |
+| `files_sharing`, `sharebymail`, `files_downloadlimit` | [share API](../decisions/nc-share-api.md), [shares in the tree](../decisions/nc-share-mounts.md), [what a share allows](../decisions/nc-share-rights.md), [resharing and upload links](../decisions/nc-resharing-and-link-uploads.md), [by mail](../decisions/nc-share-by-mail.md), [download limit](../decisions/nc-download-limit.md), [recipient search](../decisions/nc-sharees.md) |
 | `federatedfilesharing` | [sharing between servers](../decisions/nc-federation.md) in both directions; sharing on is [open](#open) |
 | `notifications`, push | [list and reminders](../decisions/nc-file-reminders.md), [push](../decisions/nc-push.md) |
 | `provisioning_api` | [decision](../decisions/nc-provisioning.md) |
 | `password_policy`, `suspicious_login`, `bruteforcesettings` | [policy](../decisions/nc-password-policy.md), [sign-ins](../decisions/nc-suspicious-login.md); upstream limits failed sign-ins itself |
 | `notes`, `text` | [notes](../decisions/nc-notes-api.md), [editing from the apps](../decisions/nc-direct-editing.md), [folder descriptions](../decisions/nc-rich-workspace.md); editing together in the web page is upstream's |
+| `files_trashbin` | [deleted folders](../decisions/nc-trash-bin.md) |
 | `files_versions` | [decision](../decisions/nc-file-versions.md) |
 | `twofactor_totp`, `twofactor_backupcodes`, `oauth2`, `user_oidc` | [TOTP](../decisions/nc-totp.md), [OAuth2](../decisions/nc-oauth2.md), [OIDC](../decisions/nc-oidc-sign-in.md) |
 | `activity`, `comments`, `user_status` | [activity](../decisions/nc-activity.md), [comments](../decisions/nc-comments.md), [status](../decisions/nc-user-status.md) |
@@ -40,6 +41,10 @@ differences that stay.
 
 | point | state |
 |---|---|
+| Published calendars, `?export` of calendars and address books, search for people by calendar apps | found by Nextcloud's own suites |
+| File requests: upload links where guests give a name | found by Nextcloud's own suites |
+| Invitations: the server tells the other people of an event about it, by mail and in their calendars | Enoiko says it does (`calendar-auto-schedule`) and does not; next to be built |
+| Tags that only some groups may assign | found by Nextcloud's own suites |
 | Sharing on what another server shared | in work, last step of federation |
 | Pictures in HEIC and AVIF | waits for a decision ([draft](../decisions/heic-and-avif.md)); until then they have no preview and are not in the catalogue |
 | Trial run with unchanged clients on real devices | needs the devices ([how to](../playbooks/trial-run-with-devices.md); [roadmap](roadmap.md), item 4) |
