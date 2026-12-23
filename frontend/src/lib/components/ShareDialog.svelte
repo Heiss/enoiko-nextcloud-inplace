@@ -35,6 +35,8 @@
 	import { resolve } from '$app/paths';
 	import type { ItemType, ShareItem } from '$lib/api/types';
 	import type { GrantTargetType } from '$lib/api/endpoints/grants';
+	// inplace seam: the download limit of an existing link (frontend/src/lib/inplace/).
+	import DownloadLimitButton from '$lib/inplace/DownloadLimitButton.svelte';
 	import Icon from '$lib/icons/Icon.svelte';
 	import Modal from '$lib/components/Modal.svelte';
 	import UserVignette from '$lib/components/UserVignette.svelte';
@@ -1460,6 +1462,14 @@
 							>
 								<Icon name={s.has_password ? 'lock' : 'lock-open'} />
 							</button>
+							<!-- inplace seam: the download limit of an existing link. -->
+							<DownloadLimitButton
+								share={s}
+								onchange={async () => {
+									if (item) onchange?.(item.id);
+									await loadShares();
+								}}
+							/>
 							<button
 								class="btn-action"
 								data-testid={`share-dialog-link-copy-btn-${s.id}`}

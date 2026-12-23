@@ -15,7 +15,6 @@ use crate::interfaces::nextcloud::avatar_handler;
 use crate::interfaces::nextcloud::basic_auth_middleware::basic_auth_middleware;
 use crate::interfaces::nextcloud::login_v2_handler;
 use crate::interfaces::nextcloud::ocs_handler;
-use crate::interfaces::nextcloud::preview_handler;
 use crate::interfaces::nextcloud::session::SharedNcSession;
 use crate::interfaces::nextcloud::status_handler;
 use crate::interfaces::nextcloud::trashbin_handler;
@@ -125,11 +124,13 @@ pub fn nextcloud_routes_with_state(state: Arc<AppState>) -> Router<Arc<AppState>
         )
         .route(
             "/ocs/v1.php/cloud/users/{userid}",
-            get(ocs_handler::handle_user_provisioning_v1),
+            // inplace seam: the whole account (src/inplace/provisioning.rs).
+            get(crate::inplace::provisioning::one_user),
         )
         .route(
             "/ocs/v2.php/cloud/users/{userid}",
-            get(ocs_handler::handle_user_provisioning_v2),
+            // inplace seam: the whole account (src/inplace/provisioning.rs).
+            get(crate::inplace::provisioning::one_user),
         )
         // Both OCS versions, as upstream serves them and as
         // `cloud/user` and `cloud/users/{userid}` already do here. The
@@ -175,7 +176,8 @@ pub fn nextcloud_routes_with_state(state: Arc<AppState>) -> Router<Arc<AppState>
         )
         .route(
             "/index.php/core/preview",
-            get(preview_handler::handle_preview),
+            // inplace seam: previews in Nextcloud's sizes and types.
+            get(crate::inplace::previews::preview),
         )
         .route(
             "/index.php/avatar/{user}/{size}",

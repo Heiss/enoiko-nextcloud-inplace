@@ -18,6 +18,8 @@
 * [Photo ML runs as pure-Rust inference in the binary](photo-ml-in-rust.md) - Face recognition and semantic search run inside the static binary by default; an external ML worker is optional by config.
 * [HEIC and AVIF are decoded by heifer, once it is measured](heic-and-avif.md) - Which decoder could give iPhone photos previews, faces and tags, what is checked about it and what is not.
 * [Photo albums are lists of files in the layer's own tables](nc-photo-albums.md) - Albums under /remote.php/dav/photos, authorized on every read; what differs from Nextcloud and what is missing.
+* [Photo sizes are measured, videos get stills and dates, live photos stay together](nc-photo-facts.md) - What the photo clients are told about pictures and videos; how to add ffmpeg to the image.
+* [Previews in Nextcloud's sizes, for every address a client asks at](nc-previews.md) - One size rule for ids, paths, versions, trash and links; why no previewgenerator is needed.
 * [Nextcloud uids keep their case in a layer table](case-preserving-nc-uid.md) - Mixed-case uids are stored per migrated account in inplace.nc_uids and echoed on the Nextcloud surface.
 * [Nextcloud's DAV tree is a front over upstream's CalDAV/CardDAV](nc-dav-front.md) - Discovery and collection listings rendered by the layer; object requests forwarded to upstream with hrefs mapped.
 * [WebDAV SEARCH for the apps' media tab, search and favourites](nc-dav-search.md) - basicsearch at /remote.php/dav/ in SQL over the caller's drive; each result rendered by a PROPFIND.
@@ -55,5 +57,6 @@
 * [Comments on files in the layer, as Nextcloud's comments app](nc-comments.md) - /remote.php/dav/comments, oc:comments-* props, mention notifications.
 * [Online status in the layer, as Nextcloud's user_status app](nc-user-status.md) - heartbeat, status, messages, others' status.
 * [Provisioning API in the layer, with the login password for administrators](nc-provisioning.md) - cloud/users and cloud/groups, and the password door.
+* [An account's profile, with who sees each part of it](nc-profile.md) - Profile fields, the page `/u/<uid>` and the card at a name; the page needs a sign-in.
 * [Push notifications to the official apps through their push proxy](nc-push.md) - device registration and encrypted delivery as the notifications app does it.
 * [Password policy capability and calls, advertising only what Enoiko enforces](nc-password-policy.md) - generate and validate for link passwords.

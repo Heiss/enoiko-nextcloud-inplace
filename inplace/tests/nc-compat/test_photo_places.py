@@ -182,7 +182,7 @@ def test_files_say_what_a_photo_says(target):
         assert s.put(f"{files}/{note}", data=b"no photo").status_code == 201
         _upload(target, s, files, photo, MUENSTER)
         until = time.monotonic() + 30
-        while "gps" not in told(photo) and time.monotonic() < until:
+        while not {"gps", "size"} <= told(photo).keys() and time.monotonic() < until:
             time.sleep(0.5)
         facts = told(photo)
         assert facts["gps"] == "<latitude>51.9607</latitude><longitude>7.6261</longitude>"

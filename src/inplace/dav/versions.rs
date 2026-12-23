@@ -618,6 +618,29 @@ async fn content(state: &Arc<AppState>, v: &Version, head: bool) -> Result<Respo
     Ok(r)
 }
 
+/// The content of a version, for a preview, if the caller may read the file.
+pub async fn for_preview(
+    state: &Arc<AppState>,
+    caller: Uuid,
+    nc_id: i64,
+    ts: i64,
+) -> Option<crate::inplace::previews::Source> {
+    let pool = state.db_pool.clone()?;
+    let versions = Versions {
+        state,
+        pool: &pool,
+        caller,
+    };
+    let file = versions.file(nc_id).await.ok()?;
+    let version = versions.one(&file, ts).await.ok()?;
+    Some(crate::inplace::previews::Source {
+        file: None,
+        hash: version.blob_hash,
+        mime: crate::inplace::previews::type_of(&version.mime_type, &file.name).to_owned(),
+        size: version.size.max(0) as u64,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
