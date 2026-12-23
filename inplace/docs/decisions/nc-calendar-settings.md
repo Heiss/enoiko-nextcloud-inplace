@@ -25,7 +25,9 @@ knew.
 * `oc:calendar-enabled` is answered as `0` while the calendar is hidden and is
   404 otherwise, also after a client sets it to `1`.
 * `c:calendar-timezone` is 404 until it is set.
-* On a calendar shared with an account all four are the recipient's own.
+* On a calendar shared with an account all four are the recipient's own. Until
+  they set them, order and time zone are the owner's, it is shown, and it is
+  `transparent`: other people's events do not make somebody busy.
 
 # Decision
 

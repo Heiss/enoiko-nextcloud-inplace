@@ -115,13 +115,18 @@ waits for. Run it again after those. It imports each share once, so what users
 change in Enoiko stays. What it leaves out and why:
 [decision](../decisions/importer-shares-last.md).
 
-# Rules that tag files
+# Rules that tag files or run commands
 
 The rules for everybody come with the first import, an account's own with the
 account, and those that ask for a group with the last step. A rule for
 everybody that is changed in Nextcloud after that stays here as it was: change
 it here too, or delete it here and make it again
 ([why](../decisions/nc-flow.md)).
+
+Rules that run a command (`workflow_script`) come over too, but do nothing
+until the server is started with `ENOIKO_NEXTCLOUD_FLOW_SCRIPTS=true` and has
+the programs they name; the importer says how many there are
+([how](../decisions/nc-flow-scripts.md)).
 
 # Subscribed web calendars
 

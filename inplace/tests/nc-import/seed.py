@@ -636,15 +636,16 @@ class Seeder:
         important, hidden = tags["Wichtig 📌", "true"], next(i for (n, _), i in tags.items() if n == "Hidden")
         short, alices, bobs = (tags[n, "true"] for n in ("Short-lived", "von Alice", "von bob"))
 
-        def rule(name, *checks, by=admin, tags=(important,)):
+        def rule(name, *checks, by=admin, tags=(important,), command=None, events=()):
             checks = (("FileName", "matches", f"/^{name}/i"), *checks)
             by.request("POST", "/ocs/v2.php/apps/workflowengine/api/v1/workflows/"
                        f"{'global' if by is admin else 'user'}?format=json", ok=(200,),
                        headers={"Content-Type": "application/json"}, body=json.dumps({
-                           "class": "OCA\\FilesAutomatedTagging\\Operation", "name": f"about {name}",
+                           "class": "OCA\\WorkflowScript\\Operation" if command else
+                                    "OCA\\FilesAutomatedTagging\\Operation", "name": f"about {name}",
                            "checks": [{"class": f"OCA\\WorkflowEngine\\Check\\{c}", "operator": o, "value": v}
                                       for c, o, v in checks],
-                           "operation": ",".join(tags), "events": [],
+                           "operation": command or ",".join(tags), "events": list(events),
                            "entity": "OCA\\WorkflowEngine\\Entity\\File"}).encode())
 
         rule("r-name", tags=(important, hidden))
@@ -665,6 +666,11 @@ class Seeder:
         alice, bob = (Client(self.base, u, users[u]["password"]) for u in ("Alice", "bob"))
         rule("r-alice", by=alice, tags=(alices,))
         rule("r-bob", ("UserGroupMembership", "is", "family"), by=bob, tags=(bobs,))
+        # Its command writes where verify.py looks. Nextcloud runs it only from
+        # its background jobs, which nothing starts here.
+        self.expected["script"] = {"command": "cp %f /tmp/nc-import-script.txt && echo %a:%n >> /tmp/nc-import-script.txt",
+                                   "events": ["\\OCP\\Files::postCreate"]}
+        rule("r-script", **self.expected["script"])
         self.occ("tag:delete", short)
 
         names = [f"r-{n}.txt" for n in ("name", "mime", "size", "tag", "has-tag", "time", "url", "agent",

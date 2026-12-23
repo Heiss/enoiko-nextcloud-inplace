@@ -96,7 +96,7 @@ pub async fn handle(State(state): State<Arc<AppState>>, req: Request) -> Respons
     let (subscribed, components, settings) = match tokio::try_join!(
         subscriptions::of(pool, caller),
         uris::components(pool, &ids),
-        calendar_settings::of(pool, caller)
+        calendar_settings::of(pool, caller, &ids)
     ) {
         Ok(found) => found,
         Err(e) => {
@@ -184,7 +184,7 @@ pub async fn handle(State(state): State<Arc<AppState>>, req: Request) -> Respons
     }
     let href = format!("{home}{}/", super::seg(cal_uri));
     let req = if object.is_empty() && req.method().as_str() == "PROPPATCH" {
-        match keep_settings(pool, caller, id, settings.get(&id), req).await {
+        match keep_settings(pool, caller, id, req).await {
             Ok(req) => req,
             Err(r) => return r,
         }
@@ -241,17 +241,19 @@ async fn keep_settings(
     pool: &sqlx::PgPool,
     caller: Uuid,
     id: Uuid,
-    now: Option<&Settings>,
     req: Request,
 ) -> Result<Request, Response> {
     let (parts, body) = req.into_parts();
     let body = webcal::read(Request::from_parts(parts.clone(), body)).await?;
     if let Some(updates) = xml::proppatch(&body) {
-        let mut s = now.cloned().unwrap_or_default();
+        let failed = |e| webcal::failed("saving calendar settings", &e);
+        let mut s = calendar_settings::own(pool, id, caller)
+            .await
+            .map_err(failed)?;
         if s.apply(&updates, &body) {
             calendar_settings::save(pool, id, caller, &s)
                 .await
-                .map_err(|e| webcal::failed("saving calendar settings", &e))?;
+                .map_err(failed)?;
         }
     }
     Ok(Request::from_parts(parts, body.into()))

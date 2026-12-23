@@ -11,9 +11,12 @@ the tests pass on both.
 from __future__ import annotations
 
 import re
+import uuid
 
 import pytest
 import requests
+
+from test_share_mounts import _token
 
 UID = "Alice"
 NS = ('xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav" xmlns:o="http://owncloud.org/ns" '
@@ -28,7 +31,9 @@ def dav(target):
     s = requests.Session()
     s.auth = (cred["login"], cred["app_password"])
     s.url = f"{target['base_url']}/remote.php/dav"
-    s.cal = f"{s.url}/calendars/{UID}/pin-settings/"
+    # Nextcloud keeps a recipient's settings when the calendar is deleted.
+    s.name = f"pin-settings-{uuid.uuid4().hex[:6]}"
+    s.cal = f"{s.url}/calendars/{UID}/{s.name}/"
     assert s.request("MKCALENDAR", s.cal).status_code == 201
     yield s
     s.delete(s.cal, headers={"X-NC-CalDAV-No-Trashbin": "1"})
@@ -66,6 +71,40 @@ def test_a_calendars_settings_are_kept(dav):
     got = answered(dav)
     assert "calendar-enabled" not in got
     assert "<calendar-order>7</calendar-order>" in got and "<transparent/>" in got
+
+
+def share_with_bob(dav, target):
+    """As a Nextcloud client does; on Enoiko its own pages share calendars."""
+    if target.get("target") != "enoiko":
+        r = dav.post(dav.cal, headers=XML, data=(
+            f"<o:share {NS}><o:set><d:href>principal:principals/users/bob</d:href></o:set></o:share>"))
+        assert r.status_code == 200, r.text
+        return
+    base, who = target["base_url"], requests.get(
+        f"{target['base_url']}/api/auth/me", headers=_token(target, "bob")).json()["full"]["user"]["id"]
+    h = _token(target, UID)
+    found = requests.get(f"{base}/api/calendars", headers=h).json()
+    calendar = next(c["id"] for c in found if c["name"] == dav.name)
+    r = requests.post(f"{base}/api/grants", headers=h, json={
+        "subject": {"type": "user", "id": who}, "resource": {"type": "calendar", "id": calendar}, "role": "viewer"})
+    assert r.status_code in (200, 201), r.text
+
+
+def test_a_recipients_settings_are_their_own(dav, target):
+    """Regression: a calendar shared with somebody counted as busy for them,
+    so other people's events filled their free/busy time."""
+    patch(dav, "set", "<o:calendar-enabled>0</o:calendar-enabled><a:calendar-order>7</a:calendar-order>")
+    share_with_bob(dav, target)
+    bob = requests.Session()
+    bob.auth = (target["users"]["bob"]["login"], target["users"]["bob"]["app_password"])
+    bob.cal = f"{dav.url}/calendars/bob/{dav.name}_shared_by_{UID}/"
+    got = answered(bob)
+    assert "<calendar-order>7</calendar-order>" in got and "<transparent/>" in got
+    assert "calendar-enabled" not in got
+
+    patch(bob, "set", "<c:schedule-calendar-transp><c:opaque/></c:schedule-calendar-transp>")
+    got = answered(bob)
+    assert "<calendar-order>7</calendar-order>" in got and "<opaque/>" in got
 
 
 @pytest.mark.parametrize("asked, language, names", [

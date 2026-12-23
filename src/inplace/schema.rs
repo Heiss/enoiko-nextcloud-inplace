@@ -989,14 +989,14 @@ const STEPS: &[(i32, &str)] = &[
         112,
         // nc_calendar_settings: what an account set for itself on a calendar
         // it sees, its own or one shared with it, where that is not the
-        // default (src/inplace/dav/calendar_settings.rs).
+        // default (src/inplace/dav/calendar_settings.rs). NULL: not set.
         // 'lock': a file lock the shares step brought.
         "CREATE TABLE inplace.nc_calendar_settings (
             calendar_id UUID NOT NULL REFERENCES caldav.calendars (id) ON DELETE CASCADE,
             user_id     UUID NOT NULL REFERENCES auth.users (id) ON DELETE CASCADE,
             enabled     BOOLEAN NOT NULL DEFAULT TRUE,
-            position    INT NOT NULL DEFAULT 0,
-            transparent BOOLEAN NOT NULL DEFAULT FALSE,
+            position    INT,
+            transparent BOOLEAN,
             timezone    TEXT,
             PRIMARY KEY (calendar_id, user_id)
          );

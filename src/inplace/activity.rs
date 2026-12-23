@@ -891,17 +891,19 @@ fn render_comment(
     let object = ids.get(&r.object_id).copied();
     let mut params = serde_json::Map::new();
     params.insert("file".into(), file_param(base, object, &r.path));
+    // The plain subject has a translation of its own, not always the same.
+    let say = |english| language::phrase(language.0, english);
     let (rich, plain, uid) = if r.actor == Some(my_id) {
-        let rich = language::phrase(language.0, "You commented on {file}");
-        (rich, rich.replace("{file}", &r.path), me.to_owned())
+        let plain = say("You commented on {path}").to_owned();
+        (say("You commented on {file}"), plain, me.to_owned())
     } else {
         let uid = r.actor_name.clone().unwrap_or_default();
         let shown = super::nc_profile::display_name_for(&uid).to_string();
         params.insert("author".into(), user_param(&uid));
-        let rich = language::phrase(language.0, "{author} commented on {file}");
-        let plain = rich.replace("{file}", &r.path).replace("{author}", &shown);
-        (rich, plain, uid)
+        let plain = say("{name} commented on {path}").replace("{name}", &shown);
+        (say("{author} commented on {file}"), plain, uid)
     };
+    let plain = plain.replace("{path}", &r.path);
     let object_id = object.unwrap_or_default();
     let message = r.comment.clone().unwrap_or_default();
     json!({

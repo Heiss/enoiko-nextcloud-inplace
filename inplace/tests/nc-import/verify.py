@@ -435,13 +435,24 @@ def shares(base: str, want: dict):
 def tag_rules(base: str, want: dict):
     print("  rules tag new files as they did in Nextcloud")
     rules = "SELECT COUNT(*) FROM inplace.nc_flow_rules"
-    same(sql(rules), "17", "every rule came over once")
+    same(sql(rules), "18", "every rule came over once")
     for uid, w in want["tag_rules"].items():
         same(Client(base, uid, want["users"][uid]["app_passwords"][0]).tagged_by_rule(w), w,
              f"{uid}: tags given by rules")
+    written = Path("/tmp/nc-import-script.txt")
+    written.unlink(missing_ok=True)
+    alice = Client(base, "Alice", want["users"]["Alice"]["app_passwords"][0])
+    alice.put_file("r-script.txt", b"scanned ", 1_700_000_000)
+    for _ in range(40):
+        if written.exists() and b":" in written.read_bytes():
+            break
+        time.sleep(0.5)
+    same(written.exists() and written.read_text(), "scanned Alice:Alice/files/r-script.txt\n", "a rule runs its command")
+    alice.delete_file("r-script.txt")
+    alice.purge("r-script.txt")
     sql("DELETE FROM inplace.nc_flow_rules WHERE name = 'about r-mime'")
     cli("shares", *FROM)
-    same(sql(rules), "16", "a rule deleted in Enoiko does not come back")
+    same(sql(rules), "17", "a rule deleted in Enoiko does not come back")
 
 
 def activities(base: str, uid: str, want: dict):

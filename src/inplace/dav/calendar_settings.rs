@@ -6,7 +6,8 @@
 //! 35.0.4 reference: `oc:calendar-enabled` is answered (`0`) only while the
 //! calendar is hidden, `calendar-order` and `schedule-calendar-transp`
 //! always, `calendar-timezone` once it is set. Somebody a calendar is shared
-//! with has settings of their own.
+//! with has settings of their own. Until they set them, order and time zone are
+//! the owner's, and the calendar does not count as busy whatever the owner says.
 //!
 //! Decision: `inplace/docs/decisions/nc-calendar-settings.md`.
 
@@ -24,8 +25,8 @@ const MAX_TIMEZONE: usize = 64 * 1024;
 #[derive(Clone, Debug, PartialEq, sqlx::FromRow)]
 pub struct Settings {
     pub enabled: bool,
-    pub position: i32,
-    pub transparent: bool,
+    pub position: Option<i32>,
+    pub transparent: Option<bool>,
     pub timezone: Option<String>,
 }
 
@@ -33,8 +34,8 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             enabled: true,
-            position: 0,
-            transparent: false,
+            position: None,
+            transparent: None,
             timezone: None,
         }
     }
@@ -50,11 +51,11 @@ impl Settings {
             match (n.namespace.as_str(), n.name.as_str()) {
                 (OC, "calendar-enabled") => self.enabled = v != Some("0"),
                 (ICAL, "calendar-order") => {
-                    self.position = v.and_then(|v| v.parse().ok()).unwrap_or(0);
+                    self.position = v.map(|v| v.parse().unwrap_or(0));
                 }
                 // Its value is an element.
                 (CALDAV, "schedule-calendar-transp") => {
-                    self.transparent = xml::mentions(body, CALDAV, "transparent");
+                    self.transparent = v.map(|_| xml::mentions(body, CALDAV, "transparent"));
                 }
                 (CALDAV, "calendar-timezone") => {
                     self.timezone = v
@@ -73,9 +74,11 @@ impl Settings {
         match (n.namespace.as_str(), n.name.as_str()) {
             (OC, "calendar-enabled") if self.enabled => r.missing(n),
             (OC, "calendar-enabled") => r.found(n, Value::Text("0".into())),
-            (ICAL, "calendar-order") => r.found(n, Value::Text(self.position.to_string())),
+            (ICAL, "calendar-order") => {
+                r.found(n, Value::Text(self.position.unwrap_or(0).to_string()))
+            }
             (CALDAV, "schedule-calendar-transp") => {
-                let value = if self.transparent {
+                let value = if self.transparent == Some(true) {
                     "<cal:transparent/>"
                 } else {
                     "<cal:opaque/>"
@@ -92,8 +95,12 @@ impl Settings {
     }
 }
 
-/// The calendars of which `user` changed a setting.
-pub async fn of(pool: &PgPool, user: Uuid) -> Result<HashMap<Uuid, Settings>, sqlx::Error> {
+/// What holds for `user` on `calendars`; one that is missing has the defaults.
+pub async fn of(
+    pool: &PgPool,
+    user: Uuid,
+    calendars: &[Uuid],
+) -> Result<HashMap<Uuid, Settings>, sqlx::Error> {
     #[derive(sqlx::FromRow)]
     struct Row {
         calendar_id: Uuid,
@@ -101,16 +108,37 @@ pub async fn of(pool: &PgPool, user: Uuid) -> Result<HashMap<Uuid, Settings>, sq
         settings: Settings,
     }
     let rows: Vec<Row> = sqlx::query_as(
-        "SELECT calendar_id, enabled, position, transparent, timezone
-           FROM inplace.nc_calendar_settings WHERE user_id = $1",
+        "SELECT c.id AS calendar_id, COALESCE(s.enabled, TRUE) AS enabled,
+                COALESCE(s.position, o.position) AS position,
+                COALESCE(s.transparent, c.owner_id <> $1) AS transparent,
+                COALESCE(s.timezone, o.timezone) AS timezone
+           FROM caldav.calendars c
+           LEFT JOIN inplace.nc_calendar_settings s ON s.calendar_id = c.id AND s.user_id = $1
+           LEFT JOIN inplace.nc_calendar_settings o
+                  ON o.calendar_id = c.id AND o.user_id = c.owner_id
+          WHERE c.id = ANY($2) AND (s.user_id IS NOT NULL OR c.owner_id <> $1)",
     )
     .bind(user)
+    .bind(calendars)
     .fetch_all(pool)
     .await?;
     Ok(rows
         .into_iter()
         .map(|r| (r.calendar_id, r.settings))
         .collect())
+}
+
+/// What `user` set themselves, to change it.
+pub async fn own(pool: &PgPool, calendar: Uuid, user: Uuid) -> Result<Settings, sqlx::Error> {
+    let found = sqlx::query_as(
+        "SELECT enabled, position, transparent, timezone
+           FROM inplace.nc_calendar_settings WHERE calendar_id = $1 AND user_id = $2",
+    )
+    .bind(calendar)
+    .bind(user)
+    .fetch_optional(pool)
+    .await?;
+    Ok(found.unwrap_or_default())
 }
 
 pub async fn save(
@@ -162,8 +190,8 @@ mod tests {
         ));
         let want = Settings {
             enabled: false,
-            position: 7,
-            transparent: true,
+            position: Some(7),
+            transparent: Some(true),
             timezone: Some("TZ".into()),
         };
         assert_eq!(s, want);

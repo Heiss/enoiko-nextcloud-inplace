@@ -82,8 +82,14 @@ async fn upcoming(state: &AppState, user: Uuid, now: i64) -> Vec<Upcoming> {
         return Vec::new();
     };
     let to = from + Duration::days(WINDOW_DAYS);
+    let ids: Vec<Uuid> = calendars
+        .iter()
+        .filter_map(|c| c.calendar.id.parse().ok())
+        .collect();
     let settings = match state.db_pool.as_deref() {
-        Some(pool) => calendar_settings::of(pool, user).await.unwrap_or_default(),
+        Some(pool) => calendar_settings::of(pool, user, &ids)
+            .await
+            .unwrap_or_default(),
         None => HashMap::new(),
     };
     let mut out = Vec::new();

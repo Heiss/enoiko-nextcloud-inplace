@@ -69,9 +69,9 @@ pub async fn calendar_properties(
         let value = r.text("propertyvalue");
         match r.text("propertyname").as_str() {
             ENABLED => s.enabled = value != "0",
-            ORDER => s.position = value.parse().unwrap_or(0),
+            ORDER => s.position = Some(value.parse().unwrap_or(0)),
             // A serialised PHP object with the one or the other word in it.
-            TRANSPARENCY => s.transparent = value.contains("\"transparent\""),
+            TRANSPARENCY => s.transparent = Some(value.contains("\"transparent\"")),
             _ => s.timezone = Some(value).filter(|v| !v.is_empty()),
         }
     }
@@ -116,8 +116,8 @@ async fn calendars(
         let settings = Settings {
             enabled: own.get(&uri).is_none_or(|s| s.enabled),
             // SQLite keeps whatever a client sent.
-            position: c.int("position").try_into().unwrap_or(0),
-            transparent: c.int("transparent") != 0,
+            position: c.int("position").try_into().ok().filter(|p| *p != 0),
+            transparent: Some(true).filter(|_| c.int("transparent") != 0),
             timezone: c.opt("timezone"),
         };
         keep(dst, id, user, &settings).await?;
