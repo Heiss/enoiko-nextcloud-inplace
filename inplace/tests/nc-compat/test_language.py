@@ -59,6 +59,17 @@ def test_lists_are_translated(alice, path, words):
         }, language
 
 
+def test_what_empty_widgets_say_is_translated(alice):
+    # Missed at first: the lists were translated, these lines were not.
+    english = ocs(alice, "dashboard/api/v2/widget-items?widgets[]=calendar&widgets[]=files-favorites", "en")
+    german = ocs(alice, "dashboard/api/v2/widget-items?widgets[]=calendar&widgets[]=files-favorites", "de")
+    for widget, w in english.items():
+        for line in ("emptyContentMessage", "halfEmptyContentMessage"):
+            assert german[widget][line] == say("de", w[line]), widget
+    said = [w[line] for w in german.values() for line in ("emptyContentMessage", "halfEmptyContentMessage")]
+    assert {"Keine Favoriten", "Keine anstehenden Termine", "Heute keine weiteren Termine"} & set(said)
+
+
 def test_activities_are_translated(alice):
     dav = f"{alice.base}/remote.php/dav/files/{UID}"
     assert alice.put(f"{dav}/spoken.txt", data=b"x").status_code in (201, 204)

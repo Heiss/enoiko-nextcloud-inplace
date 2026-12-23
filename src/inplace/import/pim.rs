@@ -117,7 +117,7 @@ async fn calendars(
             enabled: own.get(&uri).is_none_or(|s| s.enabled),
             // SQLite keeps whatever a client sent.
             position: c.int("position").try_into().ok().filter(|p| *p != 0),
-            transparent: Some(true).filter(|_| c.int("transparent") != 0),
+            transparent: (c.int("transparent") != 0).then_some(true),
             timezone: c.opt("timezone"),
         };
         keep(dst, id, user, &settings).await?;

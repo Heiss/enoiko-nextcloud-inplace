@@ -106,6 +106,11 @@ def test_a_recipients_settings_are_their_own(dav, target):
     got = answered(bob)
     assert "<calendar-order>7</calendar-order>" in got and "<opaque/>" in got
 
+    # The phone is not told: Nextcloud announces shared files only.
+    r = bob.get(f"{target['base_url']}/ocs/v2.php/apps/notifications/api/v2/notifications?format=json",
+                headers={"OCS-APIRequest": "true"})
+    assert dav.name not in r.text
+
 
 @pytest.mark.parametrize("asked, language, names", [
     ("de-AT, en;q=0.5", "de", ("Persönlich", "Geburtstage von Kontakten", "Kontakte", "Konten",

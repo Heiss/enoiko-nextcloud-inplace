@@ -62,7 +62,7 @@ The rest stays behind. A line below is the place to look before adding it.
 # Consequences
 
 * The profile (`accounts`, `accounts_data`, `profile_config`) and the time
-  zone come once the layer has profile fields; Paperless and rules that run
-  commands likewise.
+  zone come with the next step of the importer; Paperless once the layer has
+  it.
 * A browser session does not survive the move: whoever uses the web page
   signs in again.

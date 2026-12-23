@@ -274,13 +274,22 @@ async fn shown(state: &AppState, user: Uuid, asked: Vec<String>) -> Vec<String> 
     load(state, user).await.0
 }
 
+/// Whom the widgets are filled for.
+struct Reader {
+    user: AuthUser,
+    language: Language,
+    session: SharedNcSession,
+}
+
 /// One widget's items, as `(items, empty message)`, or `None` when the
 /// widget does not answer this version.
 async fn fill(
     state: &Arc<AppState>,
-    user: &AuthUser,
-    session: &SharedNcSession,
-    language: Language,
+    Reader {
+        user,
+        language,
+        session,
+    }: &Reader,
     id: &str,
     since: Option<&str>,
     limit: i64,
@@ -292,7 +301,7 @@ async fn fill(
         ACTIVITY => {
             let since = since.and_then(|s| s.parse().ok()).unwrap_or(0);
             let rows =
-                super::activity::recent(state, user.id, &user.username, language, since, limit)
+                super::activity::recent(state, user.id, &user.username, *language, since, limit)
                     .await;
             let items = rows
                 .iter()
@@ -447,14 +456,15 @@ async fn items_v1(
     uri: Uri,
 ) -> Response {
     let q = items_query(&uri);
+    let reader = Reader {
+        user,
+        language,
+        session,
+    };
     let mut out = serde_json::Map::new();
-    for id in shown(&state, user.id, q.widgets).await {
+    for id in shown(&state, reader.user.id, q.widgets).await {
         let since = q.since.get(&id).map(String::as_str);
-        if let Some((items, _)) = fill(
-            &state, &user, &session, language, &id, since, q.limit, false,
-        )
-        .await
-        {
+        if let Some((items, _)) = fill(&state, &reader, &id, since, q.limit, false).await {
             out.insert(id, Value::Array(items));
         }
     }
@@ -469,12 +479,16 @@ async fn items_v2(
     uri: Uri,
 ) -> Response {
     let q = items_query(&uri);
+    let reader = Reader {
+        user,
+        language,
+        session,
+    };
     let mut out = serde_json::Map::new();
-    for id in shown(&state, user.id, q.widgets).await {
+    for id in shown(&state, reader.user.id, q.widgets).await {
         let since = q.since.get(&id).map(String::as_str);
-        if let Some((items, empty)) =
-            fill(&state, &user, &session, language, &id, since, q.limit, true).await
-        {
+        if let Some((items, empty)) = fill(&state, &reader, &id, since, q.limit, true).await {
+            let say = |english| language::phrase(language.0, english);
             let empty = if items.is_empty() { empty } else { "" };
             let half = if id == CALENDAR {
                 half_empty_calendar(&items, Utc::now())
@@ -483,8 +497,8 @@ async fn items_v2(
             };
             out.insert(
                 id,
-                json!({ "items": items, "emptyContentMessage": empty,
-                        "halfEmptyContentMessage": half }),
+                json!({ "items": items, "emptyContentMessage": say(empty),
+                        "halfEmptyContentMessage": say(half) }),
             );
         }
     }

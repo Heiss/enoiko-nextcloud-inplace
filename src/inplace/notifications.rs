@@ -251,6 +251,10 @@ async fn words(pool: &PgPool, base: &str, n: &Notification) -> Option<Words> {
         super::dav::comments::MENTION_KIND => Some(mention_words(base, &n.payload)?),
         kind::SHARE_GRANTED => {
             let p: SharegrantedPayload = serde_json::from_value(n.payload.clone()).ok()?;
+            // Measured: Nextcloud announces files and folders only.
+            if matches!(p.resource_type.as_str(), "calendar" | "address_book") {
+                return None;
+            }
             let who: Option<String> =
                 sqlx::query_scalar("SELECT username FROM auth.users WHERE id = $1")
                     .bind(p.granter_id)
