@@ -45,7 +45,8 @@ use chrono::DateTime;
 use futures::StreamExt;
 use sqlx::Row;
 
-use super::xml::{DAV, NC, OC};
+use super::xml::{DAV, NC, OC, qn};
+use crate::application::adapters::webdav_adapter::QualifiedName;
 use crate::common::di::AppState;
 use crate::interfaces::nextcloud::session::{NcSession, SharedNcSession};
 
@@ -59,16 +60,26 @@ const RENDER_CONCURRENCY: usize = 8;
 #[derive(Debug, Default, Clone)]
 pub(super) struct Node {
     ns: String,
-    name: String,
-    text: String,
-    children: Vec<Node>,
+    pub(super) name: String,
+    pub(super) text: String,
+    pub(super) children: Vec<Node>,
+    attributes: Vec<(String, String)>,
 }
 
 impl Node {
-    fn is(&self, ns: &str, name: &str) -> bool {
+    pub(super) fn is(&self, ns: &str, name: &str) -> bool {
         self.ns == ns && self.name == name
     }
-    fn child(&self, ns: &str, name: &str) -> Option<&Node> {
+    pub(super) fn qualified(&self) -> QualifiedName {
+        qn(&self.ns, &self.name)
+    }
+    pub(super) fn attribute(&self, name: &str) -> Option<&str> {
+        self.attributes
+            .iter()
+            .find(|(n, _)| n == name)
+            .map(|(_, v)| v.as_str())
+    }
+    pub(super) fn child(&self, ns: &str, name: &str) -> Option<&Node> {
         self.children.iter().find(|c| c.is(ns, name))
     }
     /// The first child of any name in DAV: whose local name is `name`.
@@ -80,7 +91,7 @@ impl Node {
 /// How deep a request may be nested. The apps stay below ten.
 const MAX_DEPTH: usize = 64;
 
-fn parse(body: &[u8]) -> Option<Node> {
+pub(super) fn parse(body: &[u8]) -> Option<Node> {
     use quick_xml::events::Event;
     use quick_xml::name::ResolveResult;
     let mut reader = quick_xml::NsReader::from_reader(body);
@@ -94,6 +105,15 @@ fn parse(body: &[u8]) -> Option<Node> {
         };
         (ns, String::from_utf8_lossy(local.as_ref()).into_owned())
     };
+    let attributes_of = |e: &quick_xml::events::BytesStart<'_>| {
+        e.attributes()
+            .flatten()
+            .map(|a| {
+                let text = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
+                (text(a.key.as_ref()), text(&a.value))
+            })
+            .collect::<Vec<_>>()
+    };
     loop {
         match reader.read_event_into(&mut buf).ok()? {
             Event::Start(e) => {
@@ -101,17 +121,21 @@ fn parse(body: &[u8]) -> Option<Node> {
                     return None;
                 }
                 let (ns, name) = name_of(&reader, e.name());
+                let attributes = attributes_of(&e);
                 stack.push(Node {
                     ns,
                     name,
+                    attributes,
                     ..Default::default()
                 });
             }
             Event::Empty(e) => {
                 let (ns, name) = name_of(&reader, e.name());
+                let attributes = attributes_of(&e);
                 stack.last_mut()?.children.push(Node {
                     ns,
                     name,
+                    attributes,
                     ..Default::default()
                 });
             }

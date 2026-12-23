@@ -46,6 +46,7 @@
 * [Calendar objects keep the VCALENDAR header their client sent](nc-calendar-headers.md) - header lines stored per object and restored on GET/REPORT on the Nextcloud DAV front.
 * [File versions are kept by a trigger and counted as blob references](nc-file-versions.md) - /remote.php/dav/versions/ over inplace.nc_file_versions; the old content becomes a version in the overwrite's transaction; the reference registry counts the table.
 * [X-OC-Mtime follows Nextcloud's lower bound on the Nextcloud surface](nc-client-mtime.md) - mtimes after 1970-01-02, integer or decimal, accepted on /remote.php/dav; upstream's 2000 floor stays on REST.
+* [Dates in the future are kept on the Nextcloud surface](nc-client-mtime-future.md) - a file from a computer whose clock was wrong syncs, as on Nextcloud.
 * [System tags live in the layer's own tables, measured against the reference](nc-system-tags.md) - /remote.php/dav/systemtags and systemtags-relations; assignments cascade with their file or folder; admin-only edits.
 * [Rules that tag files, as Nextcloud's automated tagging](nc-flow.md) - files_automatedtagging and the nine conditions of workflowengine, run from a queue the file tables fill.
 * [Rules that run a command, also in an image without a shell](nc-flow-scripts.md) - workflow_script; off until the operator allows it, without the server's environment.
@@ -56,6 +57,10 @@
 * [A subscribed web calendar is an Enoiko calendar the server keeps up to date](nc-calendar-subscriptions.md) - Creating calendars and webcal subscriptions over DAV; feeds are fetched from public addresses only.
 * [Shared calendars and address books keep their Nextcloud address](nc-shared-collections.md) - `<uri>_shared_by_<owner>` in the recipient's home, with their own name and colour; removing one hides it for them only.
 * [Order, visibility, transparency and time zone of a calendar are kept](nc-calendar-settings.md) - stored per account, also on calendars shared with it.
+* [Private events stay private in shared calendars](nc-event-privacy.md) - hidden from recipients and visitors; readers see confidential ones as "Busy".
+* [The server tells the other people of an event](nc-invitations.md) - invitations, answers, cancellations, free and busy times.
+* [Calendars are published by link, and exported as one file](nc-public-calendars.md) - public-calendars, the page at the old address, `?export`.
+* [Calendar programs find people and groups by name](nc-principal-search.md) - principal-property-search, with the share sheet's search.
 * [Clients are answered in the account's language](nc-language.md) - activities, notifications, the dashboard and the names of its own collections are worded as Nextcloud words them.
 * [The OCS API answers in XML unless JSON is asked for](nc-ocs-xml.md) - for scripts and older libraries; unknown addresses answer 998.
 * [Incoming shares are mounted into the recipient's Nextcloud tree](nc-share-mounts.md) - per-recipient target paths (inplace.nc_share_targets); requests below a mount run against the owner's folder; DELETE of the mount root never reaches the owner's data.

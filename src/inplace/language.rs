@@ -84,6 +84,11 @@ fn choose(own: Option<&str>, headers: &HeaderMap) -> &'static str {
         .unwrap_or(ENGLISH)
 }
 
+/// The language of a request without an account.
+pub fn asked(headers: &HeaderMap) -> &'static str {
+    choose(None, headers)
+}
+
 /// The language to answer this account in, as Nextcloud's code.
 pub async fn of(pool: Option<&PgPool>, user: Uuid, headers: &HeaderMap) -> &'static str {
     let own: Option<(Option<String>, Option<String>)> = match pool {

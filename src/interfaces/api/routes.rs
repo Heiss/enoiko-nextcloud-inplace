@@ -1003,6 +1003,11 @@ pub fn create_api_routes(app_state: &Arc<AppState>) -> GatedRouter<Arc<AppState>
                 "/{calendar_id}/events/{event_id}",
                 delete(calendar_handler::delete_event),
             )
+            // inplace seam: the people invited learn of it (src/inplace/scheduling/).
+            .layer(axum::middleware::from_fn_with_state(
+                app_state.clone(),
+                crate::inplace::scheduling::from_the_page,
+            ))
             .with_state(CalendarApiState { calendar_service });
 
         router = router.nest("/calendars", calendar_router.policy(CALENDAR));

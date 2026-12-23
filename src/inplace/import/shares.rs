@@ -32,14 +32,17 @@ use crate::domain::entities::subject_group::{GroupMember, SubjectGroup};
 use crate::domain::repositories::subject_group_repository::SubjectGroupRepository;
 use crate::domain::services::authorization::{Permission, Resource, Role, Subject};
 use crate::inplace::dav::calendar_settings;
+use crate::inplace::dav::public_calendars;
 use crate::inplace::dav::shared as collections;
 use crate::inplace::dav::systemtags::Object;
 use crate::inplace::federation::outgoing;
 use crate::inplace::federation::reshare::{self as passed_on, PassedOn};
 use crate::inplace::link_rights;
+use crate::inplace::share_attributes::{self, Stored};
 use crate::inplace::share_mail::{self, Sent};
+use crate::inplace::share_notes;
 use crate::inplace::share_numbers;
-use crate::inplace::shares::{Meta, role_for, write_meta};
+use crate::inplace::shares::{Meta, asks_for_files, role_for, write_meta};
 use crate::inplace::{grant_rights, reshare};
 
 /// Nextcloud's share types (`OCP\Share\IShare`).
@@ -238,6 +241,7 @@ pub async fn import(src: &Source, dst: &Target) -> Result<u8, String> {
         out: Shared::default(),
     };
     run.groups().await?;
+    run.tag_groups().await?;
     run.files().await?;
     run.dav().await?;
     run.own_names().await?;
@@ -348,6 +352,59 @@ impl Run<'_> {
             });
         }
         Ok(())
+    }
+
+    /// The groups that may assign a restricted tag, once per tag: what an
+    /// administrator changes in Enoiko afterwards stays.
+    async fn tag_groups(&mut self) -> Result<(), String> {
+        let open: HashMap<i64, i64> = sqlx::query_as(
+            "SELECT nc_id, tag_id FROM inplace.nc_import_tags
+              WHERE tag_id IS NOT NULL AND NOT groups_done",
+        )
+        .fetch_all(self.dst.pool.as_ref())
+        .await
+        .map_err(db)?
+        .into_iter()
+        .collect();
+        if open.is_empty() {
+            return Ok(());
+        }
+        let rows = self
+            .src
+            .rows(
+                "SELECT int(systemtagid) AS tag, gid FROM {systemtag_group}",
+                &[],
+            )
+            .await?;
+        let (mut tags, mut groups) = (Vec::new(), Vec::new());
+        for r in rows {
+            // By number: Enoiko's group can have another name.
+            if let (Some(tag), Some(Some(group))) =
+                (open.get(&r.int("tag")), self.groups.get(&r.text("gid")))
+            {
+                tags.push(*tag);
+                groups.push(*group);
+            }
+        }
+        let mut tx = self.dst.pool.begin().await.map_err(db)?;
+        sqlx::query(
+            "INSERT INTO inplace.nc_systemtag_groups (tag_id, group_name)
+             SELECT i.tag, g.name::text
+               FROM UNNEST($1::bigint[], $2::uuid[]) AS i (tag, group_id)
+               JOIN auth.subject_groups g ON g.id = i.group_id
+             ON CONFLICT DO NOTHING",
+        )
+        .bind(&tags)
+        .bind(&groups)
+        .execute(&mut *tx)
+        .await
+        .map_err(db)?;
+        sqlx::query("UPDATE inplace.nc_import_tags SET groups_done = true WHERE nc_id = ANY($1)")
+            .bind(open.keys().copied().collect::<Vec<_>>())
+            .execute(&mut *tx)
+            .await
+            .map_err(db)?;
+        tx.commit().await.map_err(db)
     }
 
     async fn group(&mut self, gid: &str, display_name: Option<String>) -> Result<(), Skip> {
@@ -517,9 +574,14 @@ impl Run<'_> {
         if expires.is_some_and(|t| t <= Utc::now()) {
             return Err(Skip::Never("shares had expired"));
         }
-        if download_forbidden(&r.text("attributes")) {
+        let between_people = matches!(
+            r.int("share_type"),
+            kind::USER | kind::GROUP | kind::USER_OF_GROUP
+        );
+        if !between_people && download_forbidden(&r.text("attributes")) {
             return Err(Skip::Never(
-                "shares allow looking but not downloading, which Enoiko cannot enforce; not imported",
+                "links allow looking but not downloading, which Enoiko's page for them cannot; \
+                 not imported",
             ));
         }
         let item: Option<(String, Uuid)> = sqlx::query_as(
@@ -564,9 +626,15 @@ impl Run<'_> {
             .await?;
         if let Some(grant) = grant {
             self.keep_number(grant, r).await?;
+            if let Some(attributes) = r.opt("attributes") {
+                self.keep_attributes(grant, r, &attributes).await?;
+            }
             grant_rights::write(&self.dst.pool, grant, bits)
                 .await
                 .map_err(|e| e.to_string())?;
+            share_notes::write(&self.dst.pool, grant, &r.text("note"))
+                .await
+                .map_err(db)?;
             if bits & SHARE != 0 {
                 reshare::allow(&self.dst.pool, grant, true)
                     .await
@@ -579,6 +647,19 @@ impl Run<'_> {
         self.record("share", id, by, recipient, Some(resource.id()))
             .await?;
         Ok(())
+    }
+
+    /// What Nextcloud keeps with a share, such as that it is for looking
+    /// only.
+    async fn keep_attributes(&self, share: Uuid, r: &Rec, attributes: &str) -> Result<(), String> {
+        let list = share_attributes::parse(Some(&as_the_api_says(attributes)))?;
+        let stored = Stored {
+            attributes: list.unwrap_or_default(),
+            hide_download: r.int("hide_download") != 0,
+        };
+        share_attributes::save(&self.dst.pool, share, &stored)
+            .await
+            .map_err(|e| e.to_string())
     }
 
     /// Clients name a share by its number, which stays.
@@ -805,15 +886,17 @@ impl Run<'_> {
             label: r.opt("label").unwrap_or_default(),
             note: r.text("note"),
             hide_download: r.int("hide_download") != 0,
+            file_request: asks_for_files(&as_the_api_says(&r.text("attributes")))
+                .unwrap_or_default(),
         };
         self.keep_number(share.id(), r).await?;
         write_meta(&self.dst.pool, share.id(), &meta)
             .await
             .map_err(db)?;
         // A link sent by mail stays a share by mail, to the same addresses.
-        if r.int("share_type") == kind::EMAIL
-            && let Some(to) = r.opt("share_with")
-        {
+        if r.int("share_type") == kind::EMAIL {
+            // Empty for a file request, whose recipients are attributes.
+            let to = r.text("share_with");
             let sent = Sent::read(&to, Some(&as_the_api_says(&r.text("attributes"))));
             let pool = &self.dst.pool;
             match sent {
@@ -868,7 +951,7 @@ impl Run<'_> {
             .src
             .rows(
                 "SELECT int(s.id) AS id, s.principaluri AS with_principal, s.type, \
-                        int(s.access) AS access, \
+                        int(s.access) AS access, s.publicuri AS token, \
                         COALESCE(c.uri, b.uri) AS uri, \
                         COALESCE(c.principaluri, b.principaluri) AS owner \
                  FROM {dav_shares} s \
@@ -899,12 +982,8 @@ impl Run<'_> {
         // 5 declined.
         let role = match r.int("access") {
             2 => Role::Editor,
-            3 => Role::Viewer,
-            4 => {
-                return Err(Skip::Never(
-                    "public calendar links: Enoiko has none; not imported",
-                ));
-            }
+            // A published calendar has no role to give; see below.
+            3 | 4 => Role::Viewer,
             _ => return self.declined(r, id).await,
         };
         let gone = Skip::Never("shares are for calendars or address books that no longer exist");
@@ -932,6 +1011,16 @@ impl Run<'_> {
         } else {
             Resource::AddressBook(item)
         };
+        if r.int("access") == 4 {
+            let (Resource::Calendar(_), Some(token)) = (resource, r.opt("token")) else {
+                return Err(gone);
+            };
+            public_calendars::store(&self.dst.pool, item, &token)
+                .await
+                .map_err(db)?;
+            self.record("dav", id, by, None, None).await?;
+            return Ok(());
+        }
         let with = r.text("with_principal");
         let (subject, recipient) = if let Some(uid) = with.strip_prefix("principals/users/") {
             let user = self.people.find(uid)?;

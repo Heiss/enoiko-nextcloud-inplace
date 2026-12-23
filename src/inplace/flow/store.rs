@@ -20,7 +20,7 @@ pub enum Scope {
 }
 
 impl Scope {
-    fn user(self) -> Option<Uuid> {
+    pub(super) fn user(self) -> Option<Uuid> {
         match self {
             Scope::Everyone => None,
             Scope::User(id) => Some(id),
@@ -216,10 +216,11 @@ async fn usable(pool: &PgPool, scope: Scope, tags: &[i64]) -> Result<bool, AppEr
              SELECT 1 FROM unnest($1::bigint[]) AS wanted (id)
               WHERE NOT EXISTS (
                     SELECT 1 FROM inplace.nc_systemtags t
-                     WHERE t.id = wanted.id AND ($2 OR (t.user_visible AND t.user_assignable))))",
+                     WHERE t.id = wanted.id AND ($2 OR inplace.nc_may_assign_tag(t.id, $3))))",
     )
     .bind(tags)
     .bind(scope == Scope::Everyone)
+    .bind(scope.user())
     .fetch_one(pool)
     .await
     .map_err(db_error)

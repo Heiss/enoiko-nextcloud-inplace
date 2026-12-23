@@ -143,5 +143,7 @@
 	"theming.background": "背景图片",
 	"theming.default": "使用默认值",
 	"theming.save": "保存名称和颜色",
-	"theming.saved": "已保存。应用下次连接时会显示。"
+	"theming.saved": "已保存。应用下次连接时会显示。",
+	"share.link_access_request": "请求文件,每个姓名一个文件夹",
+	"share.drop_name_needed": "您的姓名"
 }

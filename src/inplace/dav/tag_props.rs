@@ -42,8 +42,8 @@ const BODY_LIMIT: usize = 64 * 1024;
 
 /// A request that asked for properties this layer adds.
 pub struct TagProps {
-    /// For `nc:system-tags`: whether the caller is an admin.
-    tags: Option<bool>,
+    /// For `nc:system-tags`: whether the caller is an admin, and who it is.
+    tags: Option<(bool, Uuid)>,
     /// `nc:lock*` (`super::super::file_locks`).
     locks: bool,
     /// The caller, when `oc:comments-*` were asked for.
@@ -64,6 +64,8 @@ pub struct TagProps {
     /// (`super::share_props`).
     shares: Option<Uuid>,
     photos: photo_props::Asked,
+    /// The caller, when `nc:note` was asked for (`share_notes`).
+    notes: Option<Uuid>,
 }
 
 /// What the reference answers for every file and folder: exclusive and
@@ -88,7 +90,7 @@ pub async fn requested(
         .map_err(|e| AppError::bad_request(format!("Failed to read body: {e}")))?;
     let names = |name: &str| names_element(&bytes, name);
     let asked = TagProps {
-        tags: names("system-tags").then(|| is_admin(caller)),
+        tags: names("system-tags").then(|| (is_admin(caller), caller.id)),
         locks: names("lock"),
         comments: ["comments-count", "comments-unread", "comments-href"]
             .into_iter()
@@ -111,6 +113,7 @@ pub async fn requested(
             .any(names)
             .then_some(caller.id),
         photos: photo_props::Asked::by(names),
+        notes: names("note").then_some(caller.id),
     };
     let req = Request::from_parts(parts, Body::from(bytes));
     let any = asked.tags.is_some()
@@ -122,7 +125,8 @@ pub async fn requested(
         || asked.checksums
         || asked.sizes
         || asked.shares.is_some()
-        || asked.photos.any();
+        || asked.photos.any()
+        || asked.notes.is_some();
     Ok((req, any.then_some(asked)))
 }
 
@@ -151,6 +155,7 @@ struct Tagged {
     name: String,
     user_visible: bool,
     user_assignable: bool,
+    can_assign: bool,
     color: String,
 }
 
@@ -173,6 +178,7 @@ impl TagProps {
             sizes,
             shares,
             photos,
+            notes,
             ..
         } = self;
         if tags.is_none()
@@ -184,6 +190,7 @@ impl TagProps {
             && !sizes
             && shares.is_none()
             && !photos.any()
+            && notes.is_none()
         {
             return r;
         }
@@ -201,8 +208,8 @@ impl TagProps {
                 if let Some(user) = comments {
                     blocks = decorate_comments(&pool, user, blocks).await;
                 }
-                if let Some(admin) = tags {
-                    blocks = decorate(&pool, admin, blocks).await;
+                if let Some((admin, caller)) = tags {
+                    blocks = decorate(&pool, admin, caller, blocks).await;
                 }
                 if photos.any() {
                     blocks = photo_props::decorate(&pool, photos, blocks).await;
@@ -220,6 +227,9 @@ impl TagProps {
                 }
                 if let Some(user) = shares {
                     blocks = super::share_props::decorate(&pool, user, blocks).await;
+                }
+                if let Some(user) = notes {
+                    blocks = crate::inplace::share_notes::decorate(&pool, user, blocks).await;
                 }
                 if sizes {
                     blocks = super::folder_sizes::decorate(&pool, blocks).await;
@@ -239,13 +249,13 @@ impl TagProps {
     }
 }
 
-async fn decorate(pool: &PgPool, admin: bool, blocks: Vec<Vec<u8>>) -> Vec<Vec<u8>> {
+async fn decorate(pool: &PgPool, admin: bool, caller: Uuid, blocks: Vec<Vec<u8>>) -> Vec<Vec<u8>> {
     let ids: Vec<Option<i64>> = blocks.iter().map(|b| file_id(b)).collect();
     let wanted: Vec<i64> = ids.iter().flatten().copied().collect();
     let rows = if wanted.is_empty() {
         Vec::new()
     } else {
-        match tags_of(pool, &wanted, admin).await {
+        match tags_of(pool, &wanted, admin, caller).await {
             Ok(rows) => rows,
             Err(e) => {
                 // Presentational: a listing without tags beats a failed sync.
@@ -256,10 +266,10 @@ async fn decorate(pool: &PgPool, admin: bool, blocks: Vec<Vec<u8>>) -> Vec<Vec<u
     };
     let mut by_id: HashMap<i64, String> = HashMap::new();
     for t in &rows {
-        let can_assign = admin || (t.user_visible && t.user_assignable);
         by_id.entry(t.nc_id).or_default().push_str(&format!(
-            "<nc:system-tag oc:can-assign=\"{can_assign}\" oc:id=\"{}\" \
+            "<nc:system-tag oc:can-assign=\"{}\" oc:id=\"{}\" \
              oc:user-assignable=\"{}\" oc:user-visible=\"{}\" nc:color=\"{}\">{}</nc:system-tag>",
+            t.can_assign,
             t.id,
             t.user_assignable,
             t.user_visible,
@@ -382,13 +392,19 @@ pub(crate) fn insert_props(block: Vec<u8>, prop: &str) -> Vec<u8> {
     out
 }
 
-async fn tags_of(pool: &PgPool, nc_ids: &[i64], admin: bool) -> Result<Vec<Tagged>, sqlx::Error> {
+async fn tags_of(
+    pool: &PgPool,
+    nc_ids: &[i64],
+    admin: bool,
+    caller: Uuid,
+) -> Result<Vec<Tagged>, sqlx::Error> {
     sqlx::query_as::<_, Tagged>(
         "WITH n AS (
              SELECT id, object_type, object_id FROM storage.nextcloud_object_ids
               WHERE id = ANY($1)
          )
-         SELECT n.id AS nc_id, t.id, t.name, t.user_visible, t.user_assignable, t.color
+         SELECT n.id AS nc_id, t.id, t.name, t.user_visible, t.user_assignable, t.color,
+                $2 OR inplace.nc_may_assign_tag(t.id, $3) AS can_assign
            FROM n
            JOIN inplace.nc_systemtag_objects o
              ON (n.object_type = 'file' AND o.file_id = n.object_id)
@@ -399,6 +415,7 @@ async fn tags_of(pool: &PgPool, nc_ids: &[i64], admin: bool) -> Result<Vec<Tagge
     )
     .bind(nc_ids)
     .bind(admin)
+    .bind(caller)
     .fetch_all(pool)
     .await
 }
