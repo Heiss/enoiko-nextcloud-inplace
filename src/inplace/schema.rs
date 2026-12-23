@@ -866,6 +866,20 @@ const STEPS: &[(i32, &str)] = &[
          CREATE TRIGGER nc_queue_mail_interaction AFTER INSERT ON inplace.nc_mail_shares
             FOR EACH ROW EXECUTE FUNCTION inplace.nc_queue_mail_interaction();",
     ),
+    (
+        26,
+        // The name a client gave a calendar object or card, where upstream
+        // files it under its UID (src/inplace/dav/names.rs). `collection`
+        // is the calendar or address book; a row outliving its object only
+        // sends requests by that name to a missing object.
+        "CREATE TABLE inplace.nc_dav_names (
+            collection UUID NOT NULL,
+            name       TEXT NOT NULL,
+            upstream   TEXT NOT NULL,
+            PRIMARY KEY (collection, name),
+            UNIQUE (collection, upstream)
+         );",
+    ),
     // 100-199: the Nextcloud importer (src/inplace/import/).
     (
         100,

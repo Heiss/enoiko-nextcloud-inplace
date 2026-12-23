@@ -24,6 +24,7 @@ pub mod contacts_import;
 pub mod contacts_interaction;
 pub(crate) mod delegate;
 pub mod live_photos;
+pub mod names;
 mod photo_props;
 pub(in crate::inplace) mod photos;
 mod places;

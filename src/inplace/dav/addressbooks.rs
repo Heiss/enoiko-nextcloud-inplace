@@ -219,19 +219,27 @@ async fn forward_with_stored_cards(
     let Ok(bytes) = axum::body::to_bytes(body, delegate::MAX_REWRITE_BODY).await else {
         return super::status(StatusCode::INTERNAL_SERVER_ERROR);
     };
+    // Cards are stored by UID; a client may call one otherwise (`super::names`).
+    let renamed = super::names::all(pool, id).await;
+    let upstream_of = |name: &str| -> String {
+        renamed
+            .iter()
+            .find(|(_, n)| n.as_str() == name)
+            .map_or_else(|| name.to_owned(), |(up, _)| up.clone())
+    };
     let out = if get {
-        let uid = vcard::uid_of(rest).to_owned();
+        let uid = vcard::uid_of(&upstream_of(rest)).to_owned();
         let cards = vcard::load(pool, id, std::slice::from_ref(&uid)).await;
         cards.get(&uid).map(|c| vcard::render(c, v4))
     } else {
         let text = String::from_utf8_lossy(&bytes);
         let uids: Vec<String> = vcal_header::names_in(&text, href)
             .iter()
-            .map(|n| vcard::uid_of(n).to_owned())
+            .map(|n| vcard::uid_of(&upstream_of(n)).to_owned())
             .collect();
         let cards = vcard::load(pool, id, &uids).await;
         Some(vcard::restore_multistatus(&text, &cards, v4, |h| {
-            vcal_header::object_name(h, href)
+            vcal_header::object_name(h, href).map(|n| upstream_of(&n))
         }))
     };
     let Some(out) = out else {
