@@ -187,6 +187,18 @@
     "section_sharing": "Sharing",
     "profile_sections": "Profile sections"
   },
+  "reminders": {
+    "set": "Set reminder",
+    "later_today": "Later today",
+    "tomorrow": "Tomorrow",
+    "weekend": "This weekend",
+    "next_week": "Next week",
+    "custom": "Custom date and time",
+    "is_set": "You will be reminded of {{name}}: {{when}}.",
+    "due": "Reminder set: {{when}}",
+    "clear": "Clear reminder",
+    "cleared": "No reminder for {{name}} any more."
+  },
   "photos": {
     "empty_state": "No photos yet",
     "empty_hint": "Upload images or videos to see them here",

@@ -76,6 +76,9 @@ Measured on the reference (35.0.4):
 * Items need `files:ro` (they show file names); the widget list, layout
   and statuses are the account's own settings and scopeless.
 
+* The importer takes both lists over. Nextcloud keeps them as `a,b,c` in
+  the account's settings (`dashboard`/`layout` and `statuses`).
+
 # Differences that stay
 
 * Widgets of apps the layer does not have (recommendations, Talk, mail,

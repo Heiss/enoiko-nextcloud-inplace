@@ -347,6 +347,16 @@ class Client:
             return due
         return json.loads(self.request("GET", url, ok=(200,))[1])["ocs"]["data"]["dueDate"]
 
+    def dashboard(self, *new: list[str]) -> list[list[str]]:
+        """Set which widgets and statuses the dashboard shows, or read them."""
+        url, out = "/ocs/v2.php/apps/dashboard/api/v3/{}?format=json", []
+        for key, value in zip(("layout", "statuses"), new or (None, None)):
+            body = None if value is None else json.dumps({key: value}).encode()
+            _, answer = self.request("GET" if body is None else "POST", url.format(key), body=body,
+                                     ok=(200,), headers={"Content-Type": "application/json"})
+            out.append(json.loads(answer)["ocs"]["data"][key])
+        return out
+
     def album(self, name: str, *paths: str, location: str | None = None):
         """Create an album if it is not there, and add photos to it."""
         url = f"/remote.php/dav/photos/{q(self.uid)}/albums/{q(name)}"

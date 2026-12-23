@@ -300,12 +300,16 @@ class Seeder:
         reminders = {p: c.reminder(tree[p]["fileid"], due) for p, due in
                      ((plan, "2099-06-01T08:30:00+00:00"), ("Photos", "2098-01-01T00:00:00+00:00"))}
 
+        dashboard = c.dashboard(["calendar", "files-favorites", "notes"], ["status"]
+                                if uid == "bob" else [])
+
         c.album("Sommer & Strand", "Photos/clip.mp4", "Photos/2020/green.png", "Photos/2020/exif.jpg",
                 location="Münster")
         c.album("Family")
 
         return {
             "reminders": reminders,
+            "dashboard": dashboard,
             "password": u["password"],
             "app_passwords": [token, second],
             "display_name": u["display_name"],

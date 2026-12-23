@@ -785,7 +785,7 @@ async fn delete_user(
     if a.id == auth.id {
         return fail(&uri, 101, "");
     }
-    match svc.delete_user_admin(auth.id, a.id).await {
+    match super::account_removal::to_the_end(svc.clone(), auth.id, a.id).await {
         Ok(()) => {
             super::nc_profile::forget(a.id, &a.uid);
             ok(&uri, json!([]))

@@ -97,6 +97,18 @@
     "calendars": "Calendarios",
     "profile_sections": "Secciones del perfil"
   },
+  "reminders": {
+    "set": "Establecer recordatorio",
+    "later_today": "Hoy, más tarde",
+    "tomorrow": "Mañana",
+    "weekend": "Este fin de semana",
+    "next_week": "La próxima semana",
+    "custom": "Fecha y hora personalizadas",
+    "is_set": "Recordatorio de {{name}}: {{when}}.",
+    "due": "Recordatorio establecido: {{when}}",
+    "clear": "Borrar recordatorio",
+    "cleared": "Ya no hay recordatorio para {{name}}."
+  },
   "photos": {
     "empty_state": "Aún no hay fotos",
     "empty_hint": "Sube imágenes o videos para verlos aquí",

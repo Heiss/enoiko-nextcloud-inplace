@@ -97,6 +97,18 @@
     "calendars": "カレンダー",
     "profile_sections": "プロフィールのセクション"
   },
+  "reminders": {
+    "set": "リマインダーを設定",
+    "later_today": "今日の後ほど",
+    "tomorrow": "明日",
+    "weekend": "今週末",
+    "next_week": "来週",
+    "custom": "日時を指定",
+    "is_set": "{{name}} のリマインダー: {{when}}",
+    "due": "設定済みのリマインダー: {{when}}",
+    "clear": "リマインダーを解除",
+    "cleared": "{{name}} のリマインダーを解除しました。"
+  },
   "photos": {
     "empty_state": "写真はまだありません",
     "empty_hint": "画像や動画をアップロードするとここに表示されます",

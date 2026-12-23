@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """A large account: how long its import takes, how much memory it needs, and
-that it goes on where it was when it is killed.
+that it goes on where it was when it is killed. At the end the server removes
+the account again, by order of an administrator.
 
 The account is generated, straight into the database and the data directory of
 the prepared Nextcloud, and removed again at the end. The importer is killed
@@ -16,7 +17,9 @@ Standard library only.
 from __future__ import annotations
 
 import argparse
+import base64
 import hashlib
+import json
 import os
 import random
 import re
@@ -25,6 +28,8 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -285,6 +290,51 @@ def complete(account: Account, server: Server, what: str):
         server.stop()
 
 
+ADMIN = ("bulk-admin", "Password-of-the-bulk-test-1")
+
+
+def create_admin(server: Server):
+    body = dict(zip(("username", "password", "email"), (*ADMIN, "admin@example.org")))
+    urllib.request.urlopen(urllib.request.Request(
+        f"{server.base}/api/setup", json.dumps(body).encode(),
+        {"Content-Type": "application/json"}), timeout=60).close()
+
+
+def delete_account(server: Server):
+    """An administrator deletes the account as the Nextcloud apps' API has it.
+    Regression pin: this failed for large accounts. Removing one takes longer
+    than the server gives a statement (30 s, here a fraction of a second) and
+    than a proxy waits for an answer (here half a second), and either undid
+    all of it."""
+    os.environ["OXICLOUD_DB_STATEMENT_TIMEOUT_SECS"] = "1"
+    try:
+        server.start()
+    finally:
+        del os.environ["OXICLOUD_DB_STATEMENT_TIMEOUT_SECS"]
+    account = f"SELECT COUNT(*) FROM auth.users WHERE username = '{UID.lower()}'"
+    try:
+        same(sql(account), "1", "delete: the account is there")
+        began = time.monotonic()
+        login = base64.b64encode(":".join(ADMIN).encode()).decode()
+        try:
+            with urllib.request.urlopen(urllib.request.Request(
+                    f"{server.base}/ocs/v2.php/cloud/users/{UID}?format=json", method="DELETE",
+                    headers={"Authorization": f"Basic {login}", "OCS-APIRequest": "true"}),
+                    timeout=0.5) as r:
+                answer = f"HTTP {r.status}"
+        except urllib.error.HTTPError as e:
+            answer = f"HTTP {e.code}"
+        except OSError:
+            answer = "hung up"
+        while sql(account) != "0" and time.monotonic() - began < 300:
+            time.sleep(1)
+        print(f"  delete: {answer}, gone after {time.monotonic() - began:.0f} s")
+        same(sql(account), "0", "delete: the account is gone")
+        same(sql("SELECT COUNT(*) FROM storage.files"), "0", "delete: and its files")
+    finally:
+        server.stop()
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
     p.add_argument("--base-url", required=True)
@@ -306,6 +356,7 @@ def main():
         contents = len(account.files) + account.versions
         # The server's first start applies the migrations.
         server.start()
+        create_admin(server)
         server.stop()
         had = 0
         for share in a.kill_at:
@@ -319,6 +370,7 @@ def main():
         same(int(re.search(r"(\d+) already stored", out)[1]), contents,
              "unchanged contents are not read again")
         complete(account, server, "--replace")
+        delete_account(server)
     finally:
         account.remove()
     if FAILED:

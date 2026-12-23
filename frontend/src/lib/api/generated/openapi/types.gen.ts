@@ -3021,6 +3021,13 @@ export type FileDto = {
     updated_by?: string | null;
 };
 
+export type FileReminderDto = {
+    /**
+     * Absent when there is none.
+     */
+    due_at?: string | null;
+};
+
 /**
  * Single crumb in the walk from the drive root (or share-boundary) down
  * to the leaf. Present only for ancestors the caller has Read on; the
@@ -4111,6 +4118,18 @@ export type MoveToTrashRequest = {
  * and nothing else.
  */
 export type Mutates = 'never' | 'always' | 'on_repair_only';
+
+export type NextcloudFileDto = {
+    /**
+     * Absent for a folder.
+     */
+    file_id?: string | null;
+    /**
+     * The folder to show: the one itself, or the one the file is in. Absent
+     * when the caller may see the file but not its folder.
+     */
+    folder_id?: string | null;
+};
 
 /**
  * Wire shape for one notification row. `payload` stays a raw JSON
@@ -5413,6 +5432,8 @@ export type RegistrationDto = {
     enabled: boolean;
 };
 
+export type ReminderTarget = 'file' | 'folder';
+
 /**
  * DTO for file rename requests.
  *
@@ -6406,6 +6427,13 @@ export type SessionsPageDto = {
     limit: number;
     offset: number;
     sessions: Array<SessionSummaryDto>;
+};
+
+export type SetFileReminderDto = {
+    /**
+     * In the future.
+     */
+    due_at: string;
 };
 
 /**
@@ -15012,6 +15040,192 @@ export type TranslateResponses = {
 };
 
 export type TranslateResponse = TranslateResponses[keyof TranslateResponses];
+
+export type FindNextcloudFolderData = {
+    body?: never;
+    path?: never;
+    query: {
+        /**
+         * A folder's path in Nextcloud, `/Documents/2026`.
+         */
+        dir: string;
+    };
+    url: '/api/nextcloud/files';
+};
+
+export type FindNextcloudFolderErrors = {
+    /**
+     * Not signed in
+     */
+    401: ApiErrorBody;
+    /**
+     * No folder the caller may see
+     */
+    404: ApiErrorBody;
+};
+
+export type FindNextcloudFolderError = FindNextcloudFolderErrors[keyof FindNextcloudFolderErrors];
+
+export type FindNextcloudFolderResponses = {
+    /**
+     * Where it is
+     */
+    200: NextcloudFileDto;
+};
+
+export type FindNextcloudFolderResponse = FindNextcloudFolderResponses[keyof FindNextcloudFolderResponses];
+
+export type FindNextcloudFileData = {
+    body?: never;
+    path: {
+        /**
+         * Nextcloud's file id
+         */
+        nc_id: number;
+    };
+    query?: never;
+    url: '/api/nextcloud/files/{nc_id}';
+};
+
+export type FindNextcloudFileErrors = {
+    /**
+     * Not signed in
+     */
+    401: ApiErrorBody;
+    /**
+     * Nothing the caller may see
+     */
+    404: ApiErrorBody;
+};
+
+export type FindNextcloudFileError = FindNextcloudFileErrors[keyof FindNextcloudFileErrors];
+
+export type FindNextcloudFileResponses = {
+    /**
+     * Where it is
+     */
+    200: NextcloudFileDto;
+};
+
+export type FindNextcloudFileResponse = FindNextcloudFileResponses[keyof FindNextcloudFileResponses];
+
+export type DeleteFileReminderData = {
+    body?: never;
+    path: {
+        /**
+         * `file` or `folder`
+         */
+        kind: ReminderTarget;
+        /**
+         * Its id
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/api/nextcloud/reminders/{kind}/{id}';
+};
+
+export type DeleteFileReminderErrors = {
+    /**
+     * Not signed in
+     */
+    401: ApiErrorBody;
+    /**
+     * Nothing the caller may see
+     */
+    404: ApiErrorBody;
+};
+
+export type DeleteFileReminderError = DeleteFileReminderErrors[keyof DeleteFileReminderErrors];
+
+export type DeleteFileReminderResponses = {
+    /**
+     * There is none now
+     */
+    204: void;
+};
+
+export type DeleteFileReminderResponse = DeleteFileReminderResponses[keyof DeleteFileReminderResponses];
+
+export type GetFileReminderData = {
+    body?: never;
+    path: {
+        /**
+         * `file` or `folder`
+         */
+        kind: ReminderTarget;
+        /**
+         * Its id
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/api/nextcloud/reminders/{kind}/{id}';
+};
+
+export type GetFileReminderErrors = {
+    /**
+     * Not signed in
+     */
+    401: ApiErrorBody;
+    /**
+     * Nothing the caller may see
+     */
+    404: ApiErrorBody;
+};
+
+export type GetFileReminderError = GetFileReminderErrors[keyof GetFileReminderErrors];
+
+export type GetFileReminderResponses = {
+    /**
+     * The caller's reminder, if any
+     */
+    200: FileReminderDto;
+};
+
+export type GetFileReminderResponse = GetFileReminderResponses[keyof GetFileReminderResponses];
+
+export type SetFileReminderData = {
+    body: SetFileReminderDto;
+    path: {
+        /**
+         * `file` or `folder`
+         */
+        kind: ReminderTarget;
+        /**
+         * Its id
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/api/nextcloud/reminders/{kind}/{id}';
+};
+
+export type SetFileReminderErrors = {
+    /**
+     * The date is not in the future
+     */
+    400: ApiErrorBody;
+    /**
+     * Not signed in
+     */
+    401: ApiErrorBody;
+    /**
+     * Nothing the caller may see
+     */
+    404: ApiErrorBody;
+};
+
+export type SetFileReminderError = SetFileReminderErrors[keyof SetFileReminderErrors];
+
+export type SetFileReminderResponses = {
+    /**
+     * Set, in place of an earlier one
+     */
+    200: FileReminderDto;
+};
+
+export type SetFileReminderResponse = SetFileReminderResponses[keyof SetFileReminderResponses];
 
 export type ListNotificationsData = {
     body?: never;
