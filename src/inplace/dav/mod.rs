@@ -25,6 +25,7 @@ mod photo_props;
 pub(in crate::inplace) mod photos;
 mod places;
 mod principal;
+mod search;
 pub(in crate::inplace) mod shared;
 pub mod systemtags;
 pub mod tag_props;
@@ -60,6 +61,10 @@ pub fn routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
     let root = Router::new()
         .route("/remote.php/dav", any(principal::handle_root))
         .route("/remote.php/dav/", any(principal::handle_root))
+        .route_layer(middleware::from_fn_with_state(
+            state.clone(),
+            crate::interfaces::middleware::policy::policy_gate_layer,
+        ))
         .layer(middleware::from_fn_with_state(
             state.clone(),
             auth_unless_probe,
@@ -145,7 +150,7 @@ pub fn routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
 }
 
 async fn auth_unless_probe(state: State<Arc<AppState>>, request: Request, next: Next) -> Response {
-    if matches!(request.method().as_str(), "PROPFIND" | "REPORT") {
+    if matches!(request.method().as_str(), "PROPFIND" | "REPORT" | "SEARCH") {
         match basic_auth_middleware(state, request, next).await {
             Ok(r) => r,
             Err(e) => e.into_response(),
@@ -282,7 +287,26 @@ pub fn declare_policies(reg: &mut crate::application::services::scope_table::Pol
             vec![Condition::scopeless()],
         );
     }
+    for path in ROOT_PATHS {
+        // The files search reads file names and contents' types.
+        reg.declare(
+            Site::Exact(Op::Rest("SEARCH", path)),
+            vec![Condition::scope(Scope::Files, Access::ReadOnly)],
+        );
+        // The probe answers, without credentials, as before the gate.
+        for method in PROBE_METHODS {
+            reg.declare(
+                Site::Exact(Op::Rest(method, path)),
+                vec![Condition::public(), Condition::scopeless()],
+            );
+        }
+    }
 }
+
+/// The DAV root, gated since it serves `SEARCH`.
+const ROOT_PATHS: [&str; 2] = ["/remote.php/dav", "/remote.php/dav/"];
+/// What a client may ask the DAV root without credentials.
+const PROBE_METHODS: [&str; 3] = ["OPTIONS", "GET", "HEAD"];
 
 /// Previews as the Photos app asks for them, albums of other people included.
 const PHOTO_PREVIEW: [&str; 2] = [
@@ -306,5 +330,9 @@ pub fn non_spec_ops() -> Vec<crate::application::ports::scope_ports::Op> {
         .iter()
         .map(|p| Op::Rest("PROPFIND", p))
         .chain(PHOTO_PREVIEW.iter().map(|p| Op::Rest("GET", p)))
+        .chain(ROOT_PATHS.iter().flat_map(|p| {
+            std::iter::once(Op::Rest("SEARCH", p))
+                .chain(PROBE_METHODS.iter().map(move |m| Op::Rest(m, p)))
+        }))
         .collect()
 }
