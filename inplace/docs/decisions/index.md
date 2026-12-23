@@ -20,6 +20,7 @@
 * [Photo albums are lists of files in the layer's own tables](nc-photo-albums.md) - Albums under /remote.php/dav/photos, authorized on every read; what differs from Nextcloud and what is missing.
 * [Nextcloud uids keep their case in a layer table](case-preserving-nc-uid.md) - Mixed-case uids are stored per migrated account in inplace.nc_uids and echoed on the Nextcloud surface.
 * [Nextcloud's DAV tree is a front over upstream's CalDAV/CardDAV](nc-dav-front.md) - Discovery and collection listings rendered by the layer; object requests forwarded to upstream with hrefs mapped.
+* [WebDAV SEARCH for the apps' media tab, search and favourites](nc-dav-search.md) - basicsearch at /remote.php/dav/ in SQL over the caller's drive; each result rendered by a PROPFIND.
 * [Nextcloud file properties and text previews come from the layer](nc-file-props-and-text-previews.md) - Missing file props answered with the reference values; text/Markdown previews drawn with a bitmap font; OC-ETag on GET.
 * [Bulk upload of small files in one request](nc-bulk-upload.md) - POST /remote.php/dav/bulk as dav.bulkupload 1.0; each part written through the Nextcloud WebDAV handler.
 * [Trash items carry Nextcloud's names](nc-trash-names.md) - <name>.d<ts> hrefs, UUID on collisions and always accepted, real sizes.
