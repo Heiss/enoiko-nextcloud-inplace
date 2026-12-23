@@ -447,6 +447,8 @@ use crate::interfaces::middleware::server_status::{HeaderPayload, ProgressHeader
         crate::inplace::paperless::get_paperless,
         crate::inplace::paperless::set_paperless,
         crate::inplace::paperless::send_to_paperless,
+        // inplace seam: Nextcloud web addresses (src/inplace/web_links.rs).
+        crate::inplace::web_links::locate,
         // inplace seam: rules that tag files (src/inplace/flow/web.rs).
         crate::inplace::flow::web::list_tag_rules,
         crate::inplace::flow::web::create_tag_rule,
@@ -610,6 +612,7 @@ use crate::interfaces::middleware::server_status::{HeaderPayload, ProgressHeader
             crate::inplace::impersonate::ImpersonatorDto,
             crate::inplace::paperless::PaperlessConfigDto,
             crate::inplace::paperless::SetPaperlessConfigDto,
+            crate::inplace::web_links::LocationDto,
             crate::inplace::flow::web::TagRulesDto,
             crate::inplace::flow::web::TagRuleDto,
             crate::inplace::flow::web::TagRuleCheckDto,

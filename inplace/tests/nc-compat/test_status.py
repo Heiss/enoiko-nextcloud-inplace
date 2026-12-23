@@ -18,3 +18,15 @@ def test_status_keys(target):
         assert isinstance(body[key], bool), key
     for key in ("version", "versionstring", "edition", "productname"):
         assert isinstance(body[key], str), key
+
+
+def test_the_version_is_the_one_replaced(target):
+    """The clients enable features by the server's version, and the
+    diff masks it. Regression it caught: the fork answered upstream's
+    emulated 28.0.4, so the apps treated it as a three-year-older server.
+    """
+    assert requests.get(f"{target['base_url']}/status.php").json()["versionstring"] == "35.0.4"
+    r = requests.get(f"{target['base_url']}/ocs/v2.php/cloud/capabilities",
+                     params={"format": "json"}, headers={"OCS-APIRequest": "true"})
+    v = r.json()["ocs"]["data"]["version"]
+    assert (v["major"], v["minor"], v["micro"], v["string"]) == (35, 0, 4, "35.0.4")

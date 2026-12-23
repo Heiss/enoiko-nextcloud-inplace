@@ -4,7 +4,7 @@ title: Compatibility baseline
 description: Which Nextcloud 35.0.4 behaviours Enoiko matches today, per scenario and account. Generated from known_gaps.toml.
 tags: [compatibility, testing]
 status: stable
-generated: { by: "process:nc-compat-report", at: "2026-12-23T01:25:14Z" }
+generated: { by: "process:nc-compat-report", at: "2026-12-23T02:33:00Z" }
 sources:
   - id: gaps
     resource: ../../tests/nc-compat/known_gaps.toml

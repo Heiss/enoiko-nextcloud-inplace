@@ -3997,6 +3997,20 @@ export type LocaleDto = {
     name: string;
 };
 
+/**
+ * Where a Nextcloud address leads in Enoiko.
+ */
+export type LocationDto = {
+    /**
+     * The file to show in it, when the address named a file.
+     */
+    file_id?: string;
+    /**
+     * The folder to open.
+     */
+    folder_id: string;
+};
+
 export type LoginDto = {
     /**
      * DPoP JWK thumbprint the client generated at page load. When
@@ -11198,6 +11212,41 @@ export type EndImpersonationResponses = {
 };
 
 export type EndImpersonationResponse = EndImpersonationResponses[keyof EndImpersonationResponses];
+
+export type LocateData = {
+    body?: never;
+    path?: never;
+    query?: {
+        /**
+         * The item's Nextcloud number.
+         */
+        fileid?: number;
+        /**
+         * The folder's path in the caller's Nextcloud tree, used when there
+         * is no number or the number is not found.
+         */
+        dir?: string;
+    };
+    url: '/api/auth/nextcloud/locate';
+};
+
+export type LocateErrors = {
+    /**
+     * No such item the caller may see
+     */
+    404: ApiErrorBody;
+};
+
+export type LocateError = LocateErrors[keyof LocateErrors];
+
+export type LocateResponses = {
+    /**
+     * Where the item is
+     */
+    200: LocationDto;
+};
+
+export type LocateResponse = LocateResponses[keyof LocateResponses];
 
 export type GetPaperlessData = {
     body?: never;

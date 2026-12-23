@@ -147,11 +147,29 @@ fn notifications() -> Value {
     })
 }
 
+/// Nextcloud's default primary colour.
+const NC_COLOR: &str = "#00679e";
+/// The colour upstream answers.
+const UPSTREAM_COLOR: &str = "#0082c9";
+
 /// The theming keys Nextcloud 35 adds beside upstream's, derived from
 /// upstream's colours so the apps tint themselves with the instance's
 /// colour rather than their built-in blue. Keys upstream already set are
 /// kept.
 fn complete_theming(theming: &mut serde_json::Map<String, Value>) {
+    // Upstream's colour is a constant, not a setting: answer Nextcloud's
+    // default instead, so the apps keep the colour they had.
+    for k in [
+        "color",
+        "color-element",
+        "color-element-bright",
+        "color-element-dark",
+        "background",
+    ] {
+        if theming.get(k).and_then(Value::as_str) == Some(UPSTREAM_COLOR) {
+            theming.insert(k.into(), NC_COLOR.into());
+        }
+    }
     let text = |k: &str, d: &str| -> String {
         theming
             .get(k)
@@ -159,7 +177,7 @@ fn complete_theming(theming: &mut serde_json::Map<String, Value>) {
             .unwrap_or(d)
             .to_owned()
     };
-    let color = text("color", "#0082c9");
+    let color = text("color", NC_COLOR);
     let color_text = text("color-text", "#ffffff");
     let background = match theming.get("background").and_then(Value::as_str) {
         Some(b) if b.starts_with('#') => b.to_owned(),

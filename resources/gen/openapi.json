@@ -7094,6 +7094,70 @@
         }
       }
     },
+    "/api/auth/nextcloud/locate": {
+      "get": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Find a Nextcloud file or folder address in the caller's files.",
+        "operationId": "locate",
+        "parameters": [
+          {
+            "name": "fileid",
+            "in": "query",
+            "description": "The item's Nextcloud number.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "dir",
+            "in": "query",
+            "description": "The folder's path in the caller's Nextcloud tree, used when there\nis no number or the number is not found.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Where the item is",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocationDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such item the caller may see",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-enoiko-policy": {
+          "principal": "user",
+          "role": null,
+          "scope": [
+            "files:ro"
+          ]
+        }
+      }
+    },
     "/api/auth/nextcloud/paperless": {
       "get": {
         "tags": [
@@ -25356,6 +25420,23 @@
           "name": {
             "type": "string",
             "description": "Locale name in its own language (e.g., \"English\", \"Español\")"
+          }
+        }
+      },
+      "LocationDto": {
+        "type": "object",
+        "description": "Where a Nextcloud address leads in Enoiko.",
+        "required": [
+          "folder_id"
+        ],
+        "properties": {
+          "file_id": {
+            "type": "string",
+            "description": "The file to show in it, when the address named a file."
+          },
+          "folder_id": {
+            "type": "string",
+            "description": "The folder to open."
           }
         }
       },

@@ -7,6 +7,7 @@
 
 pub mod activity;
 mod admin_password;
+pub mod avatars;
 mod bulk_upload;
 pub mod capabilities;
 #[cfg(all(test, feature = "integration_tests"))]
@@ -56,6 +57,7 @@ pub mod totp_api;
 pub mod trash;
 mod upcoming;
 mod user_status;
+pub mod web_links;
 
 use std::sync::Arc;
 
@@ -82,8 +84,10 @@ pub fn routes(
         .merge(user_status::routes(state.clone()))
         .merge(password_policy::routes(state.clone()))
         .merge(provisioning::routes(state.clone()))
-        .merge(shares::routes(state))
+        .merge(shares::routes(state.clone()))
         .merge(links::routes())
+        .merge(avatars::routes(state))
+        .merge(web_links::routes())
         .merge(oauth2::routes())
         .merge(sso::routes())
 }
@@ -103,6 +107,7 @@ pub fn declare_policies(reg: &mut crate::application::services::scope_table::Pol
     notes::declare_policies(reg);
     notifications::declare_policies(reg);
     paperless::declare_policies(reg);
+    avatars::declare_policies(reg);
     reminders::declare_policies(reg);
     shares::declare_policies(reg);
     user_status::declare_policies(reg);
@@ -125,6 +130,7 @@ pub fn non_spec_ops() -> Vec<crate::application::ports::scope_ports::Op> {
     ops.extend(notes::non_spec_ops());
     ops.extend(notifications::non_spec_ops());
     ops.extend(paperless::non_spec_ops());
+    ops.extend(avatars::non_spec_ops());
     ops.extend(reminders::non_spec_ops());
     ops.extend(shares::non_spec_ops());
     ops.extend(user_status::non_spec_ops());
