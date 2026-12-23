@@ -289,7 +289,8 @@ pub(crate) async fn handle_nc_webdav_tree(
         }
         Entered::Own(req, session, subpath, listing) => {
             let owner_id = crate::inplace::share_mounts::owner_id_fix(&session);
-            let r = owner_id.map(handle_nc_webdav_own(state.clone(), req, session, subpath).await?);
+            let r = owner_id
+                .map(Box::pin(handle_nc_webdav_own(state.clone(), req, session, subpath)).await?);
             match listing {
                 Some(l) => l.append(&state, r).await,
                 None => r,

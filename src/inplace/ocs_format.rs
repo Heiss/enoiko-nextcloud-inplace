@@ -33,11 +33,17 @@ pub async fn layer(req: Request, next: Next) -> Response {
     if r.status() == StatusCode::NOT_FOUND && kind.is_none() {
         return unknown(v1, as_json);
     }
-    let is_json = kind.is_some_and(|t| t.as_bytes().starts_with(b"application/json"));
-    if as_json || !is_json {
+    if !kind.is_some_and(|t| t.as_bytes().starts_with(b"application/json")) {
         return r;
     }
     let (mut parts, body) = r.into_parts();
+    if as_json {
+        parts.headers.insert(
+            header::CONTENT_TYPE,
+            HeaderValue::from_static("application/json; charset=utf-8"),
+        );
+        return Response::from_parts(parts, body);
+    }
     let bytes = match axum::body::to_bytes(body, usize::MAX).await {
         Ok(bytes) => bytes,
         Err(e) => {

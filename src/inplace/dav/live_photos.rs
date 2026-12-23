@@ -13,6 +13,7 @@ use std::sync::Arc;
 
 use axum::body::Body;
 use axum::http::{Request, Response, StatusCode, header};
+use futures::future::BoxFuture;
 use sqlx::PgPool;
 use uuid::Uuid;
 
@@ -117,7 +118,31 @@ fn follow(from: &str, to: &str, other_name: &str) -> Option<String> {
 
 /// Seam: a request to the files tree. DELETE, MOVE and COPY of half a live
 /// photo are done to both halves.
-pub async fn handle(
+///
+/// Boxed, as is what it calls: inline, the futures of the whole tree lie on
+/// the stack several times over, and a build without optimisation ran out of
+/// it in the middle of an upload into an album.
+pub fn handle(
+    state: Arc<AppState>,
+    req: Request<Body>,
+    session: SharedNcSession,
+    subpath: String,
+) -> Answer {
+    Box::pin(both(state, req, session, subpath))
+}
+
+type Answer = BoxFuture<'static, Result<Response<Body>, AppError>>;
+
+fn tree(
+    state: Arc<AppState>,
+    req: Request<Body>,
+    session: SharedNcSession,
+    subpath: String,
+) -> Answer {
+    Box::pin(handle_nc_webdav_tree(state, req, session, subpath))
+}
+
+async fn both(
     state: Arc<AppState>,
     req: Request<Body>,
     session: SharedNcSession,
@@ -125,7 +150,7 @@ pub async fn handle(
 ) -> Result<Response<Body>, AppError> {
     let method = req.method().clone();
     if !matches!(method.as_str(), "DELETE" | "MOVE" | "COPY") {
-        return handle_nc_webdav_tree(state, req, session, subpath).await;
+        return tree(state, req, session, subpath).await;
     }
     let subpath = subpath.trim_matches('/').to_owned();
     let live = match (&state.db_pool, file_at(&state, &session, &subpath).await) {
@@ -135,7 +160,7 @@ pub async fn handle(
         _ => None,
     };
     let Some(live) = live else {
-        return handle_nc_webdav_tree(state, req, session, subpath).await;
+        return tree(state, req, session, subpath).await;
     };
     let from = in_folder(split_name(&subpath).0, &live.name);
 
@@ -147,7 +172,7 @@ pub async fn handle(
                 "",
             ));
         }
-        let r = handle_nc_webdav_tree(state.clone(), req, session.clone(), subpath).await?;
+        let r = tree(state.clone(), req, session.clone(), subpath).await?;
         if r.status().is_success() {
             repeat(&state, &session, "DELETE", &from, &[], Body::empty()).await;
         }
@@ -161,7 +186,7 @@ pub async fn handle(
         .and_then(|d| extract_nc_subpath_from_dest(d, &session.raw_username));
     // Not below files/: into an album goes the picture alone.
     let Some(to) = to else {
-        return handle_nc_webdav_tree(state, req, session, subpath).await;
+        return tree(state, req, session, subpath).await;
     };
     let to = to.trim_matches('/').to_owned();
     let copy = method.as_str() == "COPY";
@@ -171,7 +196,7 @@ pub async fn handle(
     if other_to != from && exists(&state, &session, &other_to).await {
         return Ok(parted(copy, &subpath, &to));
     }
-    let r = handle_nc_webdav_tree(state.clone(), req, session.clone(), subpath).await?;
+    let r = tree(state.clone(), req, session.clone(), subpath).await?;
     if !r.status().is_success() || other_to == from {
         return Ok(r);
     }

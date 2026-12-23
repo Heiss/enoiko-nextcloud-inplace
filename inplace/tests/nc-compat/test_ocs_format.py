@@ -37,7 +37,7 @@ def test_who_gets_which(target, accept, format, json):
     r = _get(target, f"v2.php/{USER}", accept, **({"format": format} if format else {}))
     assert r.status_code == 200
     kind = "json" if json else "xml"
-    assert r.headers["Content-Type"].startswith(f"application/{kind}")
+    assert r.headers["Content-Type"] == f"application/{kind}; charset=utf-8"
     data = r.json()["ocs"]["data"] if json else ET.fromstring(r.content).find("data")
     assert (data["id"] if json else data.findtext("id")) == "Alice"
 
