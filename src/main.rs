@@ -19,7 +19,6 @@ use std::time::Duration;
 use socket2::{Domain, Protocol, Socket, TcpKeepalive, Type};
 
 use axum::Router;
-use axum::extract::DefaultBodyLimit;
 use oxicloud::access_log;
 use oxicloud::interfaces::middleware::trace_span::{ClientIpMakeSpan, UuidRequestId};
 use tower_http::limit::RequestBodyLimitLayer;
@@ -1537,14 +1536,9 @@ async fn run(config: common::config::AppConfig) -> Result<(), Box<dyn std::error
             .layer(SetRequestIdLayer::x_request_id(UuidRequestId));
     }
 
-    // Increase the default body limit to allow large file uploads.
-    // Uses architecture-appropriate limit: 10 GB on 64-bit, 1 GB on 32-bit.
-    // Without this Axum caps Multipart bodies at 2 MB.
-    #[cfg(target_pointer_width = "64")]
-    const BODY_LIMIT: usize = 10 * 1024 * 1024 * 1024; // 10 GB
-    #[cfg(target_pointer_width = "32")]
-    const BODY_LIMIT: usize = 1024 * 1024 * 1024; // 1 GB
-    app = app.layer(DefaultBodyLimit::max(BODY_LIMIT));
+    // inplace seam: how large a request body may be. The routes that take
+    // files bring their own limit, or stream.
+    app = app.layer(axum::middleware::from_fn(oxicloud::inplace::limits::layer));
 
     // ── HTTP compression (gzip + Brotli) ─────────────────────────────────
     // Negotiates the best encoding via Accept-Encoding. Policy: compress

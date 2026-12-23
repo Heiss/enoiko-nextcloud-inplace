@@ -517,9 +517,14 @@ fn escape_html(s: &str) -> String {
         .replace('\'', "&#39;")
 }
 
-fn session_of(headers: &HeaderMap) -> Option<(Uuid, Uuid)> {
+async fn session_of(state: &AppState, headers: &HeaderMap) -> Option<(Uuid, Uuid)> {
     let key = headers.get(SESSION_HEADER)?.to_str().ok()?;
-    session(key, Instant::now())
+    let (user, file) = session(key, Instant::now())?;
+    // The session stands for the sign-in that opened it, and ends with the
+    // account's right to one.
+    let auth = &state.auth_service.as_ref()?.auth_application_service;
+    let flags = auth.get_user_flags(user).await.ok()?;
+    flags.active.then_some((user, file))
 }
 
 fn quoted(hash: &str) -> String {
@@ -527,7 +532,7 @@ fn quoted(hash: &str) -> String {
 }
 
 async fn read_content(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
-    let Some((user, file)) = session_of(&headers) else {
+    let Some((user, file)) = session_of(&state, &headers).await else {
         return rejected("session");
     };
     let id = file.to_string();
@@ -571,7 +576,7 @@ async fn write_content(
     headers: HeaderMap,
     body: Body,
 ) -> Response {
-    let Some((user, file)) = session_of(&headers) else {
+    let Some((user, file)) = session_of(&state, &headers).await else {
         return rejected("session");
     };
     // Without the version the page started from, a write could undo a

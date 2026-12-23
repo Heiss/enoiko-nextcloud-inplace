@@ -39,7 +39,7 @@ sizes of WebP at one address. Measured on the reference (35.0.4), pinned by
   ones and the other types are made from the original once and kept as derived
   blobs, which go when the content goes. There is no command to run by cron.
 * **Bounded**: two pictures at a time are drawn, none above 50 megapixels,
-  and a file with a picture inside is opened up to 128 MB.
+  and a picture, or a file with a picture inside, is opened up to 128 MB.
 * The pictures of file types are Enoiko's own icons at Nextcloud's
   addresses, not copies of Nextcloud's.
 

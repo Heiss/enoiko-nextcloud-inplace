@@ -102,6 +102,55 @@ fn wire(e: crate::domain::errors::DomainError) -> AppError {
     e.into()
 }
 
+/// Turning TOTP off or replacing the codes allows as many wrong codes as the
+/// sign-in does. Counted by account, whichever address they come from.
+struct Attempts<'a> {
+    lockout: &'a crate::infrastructure::services::login_lockout_service::LoginLockoutService,
+    key: String,
+}
+
+impl<'a> Attempts<'a> {
+    const FROM: &'static str = "totp";
+
+    fn begin(state: &'a AppState, user: &AuthUser) -> Result<Self, AppError> {
+        let lockout = &state
+            .auth_service
+            .as_ref()
+            .ok_or_else(|| AppError::internal_error("no sign-in"))?
+            .login_lockout;
+        let key = format!("totp:{}", user.id);
+        if let Err(seconds) = lockout.check(&key, Self::FROM) {
+            tracing::info!(
+                target: "audit",
+                event = "totp.rejected",
+                reason = "too_many_attempts",
+                caller_id = %user.id,
+                "👮🏻‍♂️ too many wrong codes for a change of TOTP",
+            );
+            return Err(AppError::new(
+                StatusCode::TOO_MANY_REQUESTS,
+                format!(
+                    "Too many wrong codes. Try again in {} minutes.",
+                    seconds.div_ceil(60)
+                ),
+                "TotpLocked",
+            ));
+        }
+        Ok(Self { lockout, key })
+    }
+
+    fn end<T>(self, result: Result<T, AppError>) -> Result<T, AppError> {
+        match &result {
+            Ok(_) => self.lockout.record_success(&self.key, Self::FROM),
+            Err(e) if e.error_type == "TotpInvalid" => {
+                self.lockout.record_failure(&self.key, Self::FROM);
+            }
+            Err(_) => {}
+        }
+        result
+    }
+}
+
 /// GET /api/auth/totp — whether TOTP is on, and backup codes left.
 #[utoipa::path(
     get,
@@ -182,6 +231,7 @@ pub async fn confirm_totp(
     responses(
         (status = 204, description = "TOTP disabled, backup codes removed"),
         (status = 403, description = "Wrong code (`TotpInvalid`)", body = crate::interfaces::errors::ApiErrorBody),
+        (status = 429, description = "Too many wrong codes (`TotpLocked`)", body = crate::interfaces::errors::ApiErrorBody),
     ),
     tag = "auth"
 )]
@@ -190,9 +240,9 @@ pub async fn disable_totp(
     user: AuthUser,
     Json(body): Json<TotpCodeDto>,
 ) -> Result<StatusCode, AppError> {
-    totp::disable(&*pool(&state)?, user.id, &body.code)
-        .await
-        .map_err(wire)?;
+    let attempts = Attempts::begin(&state, &user)?;
+    let done = totp::disable(&*pool(&state)?, user.id, &body.code).await;
+    attempts.end(done.map_err(wire))?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -204,6 +254,7 @@ pub async fn disable_totp(
     responses(
         (status = 200, description = "New backup codes, shown once; the old ones stop working", body = TotpBackupCodesDto),
         (status = 403, description = "Wrong code (`TotpInvalid`)", body = crate::interfaces::errors::ApiErrorBody),
+        (status = 429, description = "Too many wrong codes (`TotpLocked`)", body = crate::interfaces::errors::ApiErrorBody),
     ),
     tag = "auth"
 )]
@@ -212,8 +263,8 @@ pub async fn regenerate_totp_backup_codes(
     user: AuthUser,
     Json(body): Json<TotpCodeDto>,
 ) -> Result<Json<TotpBackupCodesDto>, AppError> {
-    let backup_codes = totp::regenerate_backup_codes(&*pool(&state)?, user.id, &body.code)
-        .await
-        .map_err(wire)?;
+    let attempts = Attempts::begin(&state, &user)?;
+    let done = totp::regenerate_backup_codes(&*pool(&state)?, user.id, &body.code).await;
+    let backup_codes = attempts.end(done.map_err(wire))?;
     Ok(Json(TotpBackupCodesDto { backup_codes }))
 }

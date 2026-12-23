@@ -331,6 +331,12 @@ pub async fn user_lock(
     let Some(file) = file_at(state, session, subpath).await else {
         return Ok(StatusCode::NOT_FOUND.into_response());
     };
+    // A lock keeps others from writing, so it takes the right to write.
+    if lock && !may_write(state, session.user.id, file).await {
+        return Err(AppError::forbidden(
+            "File can only be locked with update permissions.",
+        ));
+    }
     let etag = etag_of(state, session, subpath).await;
     if lock {
         return Ok(match take(pool, file, session.user.id).await.map_err(db)? {

@@ -14,7 +14,7 @@
 //! recently chosen statuses). A widget the layer does not have is not
 //! listed, so the apps do not offer it.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use axum::{
@@ -269,7 +269,11 @@ fn item(title: &str, subtitle: &str, link: &str, icon: &str, since: &str, overla
 /// Which widgets to fill: those asked for, else the account's layout.
 async fn shown(state: &AppState, user: Uuid, asked: Vec<String>) -> Vec<String> {
     if !asked.is_empty() {
-        return asked;
+        let mut once = HashSet::new();
+        return asked
+            .into_iter()
+            .filter(|id| once.insert(id.clone()))
+            .collect();
     }
     load(state, user).await.0
 }

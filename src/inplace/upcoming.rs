@@ -13,6 +13,7 @@
 //! the caller's read grant per calendar. Decision `nc-dashboard.md`.
 
 use std::collections::HashMap;
+use std::time::Instant;
 
 use chrono::{DateTime, Duration, TimeZone, Utc};
 use serde_json::{Value, json};
@@ -27,7 +28,10 @@ use crate::inplace::dav::calendar_settings;
 const WINDOW_DAYS: i64 = 14;
 /// How many occurrences of one series are looked at before giving up on
 /// finding one that is not cancelled or overridden.
-const MAX_OCCURRENCES: u16 = 500;
+const MAX_OCCURRENCES: usize = 500;
+/// How long the series of one request are expanded, all together. A series
+/// is walked from its start; an ordinary one takes some milliseconds.
+const EXPANDING: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// One candidate item before sorting.
 #[derive(Debug, PartialEq)]
@@ -92,7 +96,7 @@ async fn upcoming(state: &AppState, user: Uuid, now: i64) -> Vec<Upcoming> {
             .unwrap_or_default(),
         None => HashMap::new(),
     };
-    let mut out = Vec::new();
+    let mut found = Vec::new();
     for cal in calendars {
         let cal = cal.calendar;
         let id = cal.id.parse::<Uuid>().ok();
@@ -106,10 +110,21 @@ async fn upcoming(state: &AppState, user: Uuid, now: i64) -> Vec<Upcoming> {
                 continue;
             }
         };
-        out.extend(first_occurrences(&events, from, to, cal.color.as_deref()));
+        found.push((events, cal.color));
     }
-    out.sort_by_key(|u| u.start);
-    out
+    tokio::task::spawn_blocking(move || {
+        let until = Instant::now() + EXPANDING;
+        let mut out: Vec<Upcoming> = found
+            .iter()
+            .flat_map(|(events, color)| {
+                first_occurrences(events, from, to, color.as_deref(), until)
+            })
+            .collect();
+        out.sort_by_key(|u| u.start);
+        out
+    })
+    .await
+    .unwrap_or_default()
 }
 
 /// One item per UID: its first occurrence in `[from, to)` that is not
@@ -119,6 +134,7 @@ pub(super) fn first_occurrences(
     from: DateTime<Utc>,
     to: DateTime<Utc>,
     color: Option<&str>,
+    until: Instant,
 ) -> Vec<Upcoming> {
     let mut by_uid: HashMap<&str, Vec<&CalendarEventDto>> = HashMap::new();
     for e in events {
@@ -137,7 +153,7 @@ pub(super) fn first_occurrences(
             }
             match (&row.rrule, row.recurrence_id) {
                 (Some(_), None) => {
-                    for at in occurrences(row, from, to) {
+                    for at in occurrences(row, from, to, until) {
                         if !overridden.contains(&at) {
                             starts.push((at, &row.summary));
                         }
@@ -172,6 +188,7 @@ fn occurrences(
     row: &CalendarEventDto,
     from: DateTime<Utc>,
     to: DateTime<Utc>,
+    until: Instant,
 ) -> Vec<DateTime<Utc>> {
     let lines = series_lines(&row.ical_data);
     let utc_start = format!("DTSTART:{}", row.start_time.format("%Y%m%dT%H%M%SZ"));
@@ -192,15 +209,13 @@ fn occurrences(
     let Some(set) = set else {
         return Vec::new();
     };
-    let tz = rrule::Tz::UTC;
-    let after = (from - Duration::seconds(1)).with_timezone(&tz);
-    let before = to.with_timezone(&tz);
-    set.after(after)
-        .before(before)
-        .all(MAX_OCCURRENCES)
-        .dates
-        .into_iter()
+    let set = set.limit();
+    set.into_iter()
+        .take_while(|_| Instant::now() < until)
         .map(|d| d.with_timezone(&Utc))
+        .skip_while(|d| *d < from)
+        .take_while(|d| *d < to)
+        .take(MAX_OCCURRENCES)
         .collect()
 }
 
@@ -306,6 +321,10 @@ mod tests {
         DateTime::parse_from_rfc3339(s).unwrap().with_timezone(&Utc)
     }
 
+    fn soon() -> Instant {
+        Instant::now() + EXPANDING
+    }
+
     fn event(uid: &str, start: &str, body: &str, recurrence: Option<&str>) -> CalendarEventDto {
         CalendarEventDto {
             ical_uid: uid.into(),
@@ -361,7 +380,7 @@ mod tests {
                 None,
             ),
         ];
-        let mut got = first_occurrences(&events, now, to, Some("#00679e"));
+        let mut got = first_occurrences(&events, now, to, Some("#00679e"), soon());
         got.sort_by_key(|u| u.start);
         let names: Vec<(&str, i64)> = got.iter().map(|u| (u.uid.as_str(), u.start)).collect();
         assert_eq!(
@@ -391,7 +410,7 @@ mod tests {
                 Some("2026-12-22T09:00:00Z"),
             ),
         ];
-        let got = first_occurrences(&events, now, to, None);
+        let got = first_occurrences(&events, now, to, None, soon());
         // 22nd cancelled, 23rd excluded: the 24th at 10:00 Berlin.
         assert_eq!(got.len(), 1);
         assert_eq!(got[0].start, at("2026-12-24T09:00:00Z").timestamp());
@@ -407,8 +426,25 @@ mod tests {
         ];
         // Moved before now: the next regular slot, the 24th, since the
         // 23rd is excluded.
-        let got = first_occurrences(&moved, now, to, None);
+        let got = first_occurrences(&moved, now, to, None, soon());
         assert_eq!(got[0].start, at("2026-12-24T09:00:00Z").timestamp());
+    }
+
+    /// The time given is kept, whatever the series.
+    #[test]
+    fn a_long_series_ends_in_time() {
+        let now = at("2026-12-22T08:00:00Z");
+        let to = now + Duration::days(WINDOW_DAYS);
+        let events = vec![event(
+            "s",
+            "1970-01-01T00:00:00Z",
+            "DTSTART:19700101T000000Z\r\nRRULE:FREQ=SECONDLY\r\n",
+            None,
+        )];
+        let begun = Instant::now();
+        let until = begun + std::time::Duration::from_millis(100);
+        assert_eq!(first_occurrences(&events, now, to, None, until), []);
+        assert!(begun.elapsed().as_secs() < 5);
     }
 
     #[test]

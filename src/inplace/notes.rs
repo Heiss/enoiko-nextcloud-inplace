@@ -110,6 +110,10 @@ pub fn non_spec_ops() -> Vec<Op> {
 
 // ───────────────────────────── settings ────────────────────────────
 
+/// A longer file is no note: the list sends the content of every note, from
+/// memory. Cutting it short instead would lose the rest when a client saves.
+const MAX_NOTE: u64 = 16 * 1024 * 1024;
+
 /// The Notes app's per-user settings, with its defaults.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -464,6 +468,9 @@ impl Ctx {
                 if file.name.starts_with('.') && !self.settings.show_hidden {
                     continue;
                 }
+                if file.size > MAX_NOTE {
+                    continue;
+                }
                 if let Some(title) = title_of(&file.name, &self.settings.file_suffix) {
                     out.push(Found {
                         file,
@@ -493,6 +500,9 @@ impl Ctx {
             .get_file_with_perms(&file_id, Subject::User(self.user()))
             .await
             .map_err(|_| not_found())?;
+        if file.size > MAX_NOTE {
+            return Err(not_found());
+        }
         let chroot = self.session.require_chroot()?;
         let root = nc_to_internal_path(chroot, &self.settings.notes_path)?;
         let rel = file
