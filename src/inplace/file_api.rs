@@ -38,6 +38,7 @@ const READ: [Condition; 1] = [Condition::scope(Scope::Files, Access::ReadOnly)];
 pub fn routes() -> GatedRouter<Arc<AppState>> {
     GatedRouter::new()
         .nest("/links", super::link_web::routes())
+        .nest("/sharing", super::share_web::routes())
         .route("/files", get(find_nextcloud_folder).policy(READ))
         .route("/files/{nc_id}", get(find_nextcloud_file).policy(READ))
         .route(

@@ -113,5 +113,8 @@
 	"share.link_access_drop": "업로드만, 내용은 볼 수 없음",
 	"share.link_access_edit": "보기, 업로드 및 편집",
 	"share.link_access_read": "보기만",
-	"share.link_edit_failed": "할 수 없습니다. 이미 사용 중인 이름일 수 있습니다."
+	"share.link_edit_failed": "할 수 없습니다. 이미 사용 중인 이름일 수 있습니다.",
+	"share.may_share_on": "다시 공유할 수 있음. 클릭하면 금지",
+	"share.may_share_off": "다시 공유할 수 없음. 클릭하면 허용",
+	"share.not_yours": "소유자만 공유할 수 있습니다."
 }

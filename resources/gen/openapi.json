@@ -15954,6 +15954,165 @@
         }
       }
     },
+    "/api/nextcloud/sharing/{grant}": {
+      "put": {
+        "tags": [
+          "shares"
+        ],
+        "summary": "PUT /api/nextcloud/sharing/{grant} — whether the recipient of a share may\nshare the item on.",
+        "operationId": "set_may_share",
+        "parameters": [
+          {
+            "name": "grant",
+            "in": "path",
+            "description": "The share with a person or group",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MayShareDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "What holds now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MayShareDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not the caller's to give",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No share the caller can change",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-enoiko-policy": {
+          "principal": "user",
+          "role": null,
+          "scope": [
+            "sharing:rw"
+          ]
+        }
+      }
+    },
+    "/api/nextcloud/sharing/{kind}/{id}": {
+      "get": {
+        "tags": [
+          "shares"
+        ],
+        "summary": "GET /api/nextcloud/sharing/{kind}/{id} — what the caller may share of an\nitem, and did.",
+        "operationId": "get_sharing",
+        "parameters": [
+          {
+            "name": "kind",
+            "in": "path",
+            "description": "`file` or `folder`",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Its id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The caller's side of sharing it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SharingDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nothing the caller can see",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-enoiko-policy": {
+          "principal": "user",
+          "role": null,
+          "scope": [
+            "sharing:ro"
+          ]
+        }
+      }
+    },
     "/api/notifications": {
       "get": {
         "tags": [
@@ -26402,6 +26561,17 @@
           }
         }
       },
+      "MayShareDto": {
+        "type": "object",
+        "required": [
+          "may_share"
+        ],
+        "properties": {
+          "may_share": {
+            "type": "boolean"
+          }
+        }
+      },
       "MergePeopleRequest": {
         "type": "object",
         "required": [
@@ -28240,7 +28410,8 @@
           "read",
           "create",
           "update",
-          "delete"
+          "delete",
+          "part_size"
         ],
         "properties": {
           "create": {
@@ -28248,6 +28419,12 @@
           },
           "delete": {
             "type": "boolean"
+          },
+          "part_size": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Larger files go to `public.php/dav/uploads` in parts of this many bytes.",
+            "minimum": 0
           },
           "read": {
             "type": "boolean"
@@ -29975,6 +30152,42 @@
           "role": {
             "type": "string",
             "description": "Role granted (`viewer`, `editor`, `owner`, …). Same string\nform as [`crate::domain::services::authorization::Role::as_str`]."
+          }
+        }
+      },
+      "SharingDto": {
+        "type": "object",
+        "required": [
+          "manages",
+          "roles",
+          "grants",
+          "may_share"
+        ],
+        "properties": {
+          "grants": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GrantDto"
+            }
+          },
+          "manages": {
+            "type": "boolean",
+            "description": "Whether the caller manages all shares of the item. Otherwise `grants`\nhas only those they made."
+          },
+          "may_share": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Those of `grants` whose recipient may share the item on."
+          },
+          "roles": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RoleDto"
+            },
+            "description": "The roles the caller may give; none if they may not share the item."
           }
         }
       },

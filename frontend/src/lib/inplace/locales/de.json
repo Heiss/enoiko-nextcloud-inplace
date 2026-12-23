@@ -113,5 +113,8 @@
 	"share.link_access_drop": "Nur hochladen",
 	"share.link_access_edit": "Ansehen und bearbeiten",
 	"share.link_access_read": "Nur ansehen",
-	"share.link_edit_failed": "Das hat nicht geklappt. Vielleicht ist der Name schon vergeben."
+	"share.link_edit_failed": "Das hat nicht geklappt. Vielleicht ist der Name schon vergeben.",
+	"share.may_share_on": "Darf weiterteilen. Klicken, um das zu beenden",
+	"share.may_share_off": "Darf nicht weiterteilen. Klicken, um es zu erlauben",
+	"share.not_yours": "Das kann nur teilen, wem es gehört."
 }

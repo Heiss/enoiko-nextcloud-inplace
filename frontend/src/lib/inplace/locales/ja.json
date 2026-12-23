@@ -113,5 +113,8 @@
 	"share.link_access_drop": "アップロードのみ（中身は見えません）",
 	"share.link_access_edit": "閲覧、アップロード、編集",
 	"share.link_access_read": "閲覧のみ",
-	"share.link_edit_failed": "実行できませんでした。名前が既に使われている可能性があります。"
+	"share.link_edit_failed": "実行できませんでした。名前が既に使われている可能性があります。",
+	"share.may_share_on": "再共有できます。クリックで禁止",
+	"share.may_share_off": "再共有できません。クリックで許可",
+	"share.not_yours": "共有できるのは所有者のみです。"
 }

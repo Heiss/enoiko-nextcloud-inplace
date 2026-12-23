@@ -193,3 +193,73 @@ def test_giving_up_a_share_gives_up_what_was_passed_on(people, folder):
     assert left[str(s)]["uid_owner"] == alice.login and str(link) not in left
     # The files are still Alice's.
     assert alice.dav("GET", f"{folder}/f.txt").status_code == 200
+
+
+def test_the_share_dialog_of_enoiko_offers_no_more_than_that(target, people, folder):
+    """What Enoiko's own dialog asks: the roles somebody may give, the shares
+    they made, and who may share on. None of it opens a way around the gate."""
+    if target.get("target") != "enoiko":
+        pytest.skip("Enoiko's own pages")
+    alice, bob, third = people
+
+    def signed_in(uid):
+        cred = target["users"][uid]
+        r = requests.post(f"{alice.base}/api/auth/login",
+                          json={"username": cred["login"], "password": cred["password"]})
+        assert r.status_code == 200, r.text
+        s = requests.Session()
+        s.headers["Authorization"] = f"Bearer {r.json()['access_token']}"
+        return s, r.json()["user"]["full"]["user"]["id"]
+
+    (owner, _), (me, bob_id), (_, third_id) = (signed_in(u) for u in (OWNER, BOB, THIRD))
+    found = owner.get(f"{alice.base}/api/folders").json()
+    item = None
+    todo = [f["id"] for f in found]
+    while todo and not item:
+        here = todo.pop()
+        for it in owner.get(f"{alice.base}/api/folders/{here}/resources").json()["items"]:
+            if it["resource"]["name"] == folder.strip("/"):
+                item = it["resource"]["id"]
+    assert item, "the folder is not listed"
+    sharing = f"{alice.base}/api/nextcloud/sharing"
+    url, grants = f"{sharing}/folder/{item}", f"{alice.base}/api/grants"
+
+    def give(who, to, role):
+        return who.post(grants, json={"subject": {"type": "user", "id": to}, "role": role,
+                                      "resource": {"type": "folder", "id": item}})
+
+    # Nothing of it is Bob's yet.
+    assert me.get(url).status_code == 404
+    seen = owner.get(url).json()
+    assert seen["manages"] and seen["roles"] == ["viewer", "editor", "owner"]
+    r = give(owner, bob_id, "viewer")
+    assert r.status_code in (200, 201), r.text
+    his = r.json()["grants"][0]["id"]
+
+    # He sees it and may not share it on, nor allow himself to.
+    assert me.get(url).json() == {"manages": False, "roles": [], "grants": [], "may_share": []}
+    assert give(me, third_id, "viewer").status_code >= 400
+    assert me.put(f"{sharing}/{his}", json={"may_share": True}).status_code in (403, 404)
+    assert me.get(url).json()["roles"] == []
+
+    assert owner.put(f"{sharing}/{his}", json={"may_share": True}).status_code == 200
+    assert owner.get(url).json()["may_share"] == [his]
+    assert me.get(url).json()["roles"] == ["viewer"]
+    # Holding the right to share on is no way to widen one's own share.
+    assert me.put(f"{sharing}/{his}", json={"may_share": False}).status_code == 403
+    assert give(me, bob_id, "editor").status_code >= 400
+    assert give(me, third_id, "editor").status_code >= 400
+    r = give(me, third_id, "viewer")
+    assert r.status_code in (200, 201), r.text
+    made = r.json()["grants"][0]["id"]
+    seen = me.get(url).json()
+    assert [g["id"] for g in seen["grants"]] == [made] and seen["may_share"] == []
+    assert me.put(f"{sharing}/{made}", json={"may_share": True}).status_code == 200
+    assert me.get(url).json()["may_share"] == [made]
+    assert {g["id"] for g in owner.get(url).json()["grants"]} == {his, made}
+
+    # Taken back: he keeps the folder, and can hand out nothing more.
+    assert owner.put(f"{sharing}/{his}", json={"may_share": False}).status_code == 200
+    assert me.get(url).json()["roles"] == []
+    assert me.put(f"{sharing}/{made}", json={"may_share": True}).status_code >= 400
+    assert requests.get(url).status_code == 401

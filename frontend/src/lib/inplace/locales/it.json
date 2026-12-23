@@ -113,5 +113,8 @@
 	"share.link_access_drop": "Solo caricare, senza vedere nulla",
 	"share.link_access_edit": "Visualizzare, caricare e modificare",
 	"share.link_access_read": "Solo visualizzare",
-	"share.link_edit_failed": "Operazione non riuscita. Forse il nome è già in uso."
+	"share.link_edit_failed": "Operazione non riuscita. Forse il nome è già in uso.",
+	"share.may_share_on": "Può ricondividere. Fai clic per impedirlo",
+	"share.may_share_off": "Non può ricondividere. Fai clic per consentirlo",
+	"share.not_yours": "Solo il proprietario può condividere questo elemento."
 }

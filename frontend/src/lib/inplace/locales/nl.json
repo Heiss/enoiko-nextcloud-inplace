@@ -113,5 +113,8 @@
 	"share.link_access_drop": "Alleen uploaden, niets zien",
 	"share.link_access_edit": "Bekijken, uploaden en bewerken",
 	"share.link_access_read": "Alleen bekijken",
-	"share.link_edit_failed": "Dat is niet gelukt. Misschien is de naam al in gebruik."
+	"share.link_edit_failed": "Dat is niet gelukt. Misschien is de naam al in gebruik.",
+	"share.may_share_on": "Mag verder delen. Klik om dat te stoppen",
+	"share.may_share_off": "Mag niet verder delen. Klik om het toe te staan",
+	"share.not_yours": "Alleen de eigenaar kan dit delen."
 }

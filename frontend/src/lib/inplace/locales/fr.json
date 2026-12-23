@@ -113,5 +113,8 @@
 	"share.link_access_drop": "Envoyer uniquement, sans rien voir",
 	"share.link_access_edit": "Consulter, envoyer et modifier",
 	"share.link_access_read": "Consulter uniquement",
-	"share.link_edit_failed": "Impossible. Le nom est peut-être déjà pris."
+	"share.link_edit_failed": "Impossible. Le nom est peut-être déjà pris.",
+	"share.may_share_on": "Peut repartager. Cliquer pour l’interdire",
+	"share.may_share_off": "Ne peut pas repartager. Cliquer pour l’autoriser",
+	"share.not_yours": "Seul le propriétaire peut partager cet élément."
 }

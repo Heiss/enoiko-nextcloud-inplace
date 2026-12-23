@@ -113,5 +113,8 @@
 	"share.link_access_drop": "Solo subir, sin ver nada",
 	"share.link_access_edit": "Ver, subir y editar",
 	"share.link_access_read": "Solo ver",
-	"share.link_edit_failed": "No se pudo hacer. Quizá el nombre ya esté en uso."
+	"share.link_edit_failed": "No se pudo hacer. Quizá el nombre ya esté en uso.",
+	"share.may_share_on": "Puede volver a compartir. Haz clic para impedirlo",
+	"share.may_share_off": "No puede volver a compartir. Haz clic para permitirlo",
+	"share.not_yours": "Solo el propietario puede compartir esto."
 }

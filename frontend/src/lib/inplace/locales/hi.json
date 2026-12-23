@@ -113,5 +113,8 @@
 	"share.link_access_drop": "केवल अपलोड, कुछ न देखना",
 	"share.link_access_edit": "देखना, अपलोड और संपादन",
 	"share.link_access_read": "केवल देखना",
-	"share.link_edit_failed": "नहीं हो सका। शायद यह नाम पहले से है।"
+	"share.link_edit_failed": "नहीं हो सका। शायद यह नाम पहले से है।",
+	"share.may_share_on": "आगे साझा कर सकते हैं। रोकने के लिए क्लिक करें",
+	"share.may_share_off": "आगे साझा नहीं कर सकते। अनुमति देने के लिए क्लिक करें",
+	"share.not_yours": "इसे केवल स्वामी साझा कर सकता है।"
 }

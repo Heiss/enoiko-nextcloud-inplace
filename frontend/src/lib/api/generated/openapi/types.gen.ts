@@ -4083,6 +4083,10 @@ export type MarkAllReadResponseDto = {
     marked: number;
 };
 
+export type MayShareDto = {
+    may_share: boolean;
+};
+
 export type MergePeopleRequest = {
     /**
      * Cluster id being merged into `into`. Deleted after the merge.
@@ -5365,6 +5369,10 @@ export type ProgressHeader = {
 export type PublicLinkRightsDto = {
     create: boolean;
     delete: boolean;
+    /**
+     * Larger files go to `public.php/dav/uploads` in parts of this many bytes.
+     */
+    part_size: number;
     read: boolean;
     update: boolean;
 };
@@ -6743,6 +6751,23 @@ export type SharegrantedPayload = {
      * form as [`crate::domain::services::authorization::Role::as_str`].
      */
     role: string;
+};
+
+export type SharingDto = {
+    grants: Array<GrantDto>;
+    /**
+     * Whether the caller manages all shares of the item. Otherwise `grants`
+     * has only those they made.
+     */
+    manages: boolean;
+    /**
+     * Those of `grants` whose recipient may share the item on.
+     */
+    may_share: Array<string>;
+    /**
+     * The roles the caller may give; none if they may not share the item.
+     */
+    roles: Array<RoleDto>;
 };
 
 /**
@@ -16028,6 +16053,82 @@ export type SetFileReminderResponses = {
 };
 
 export type SetFileReminderResponse = SetFileReminderResponses[keyof SetFileReminderResponses];
+
+export type SetMayShareData = {
+    body: MayShareDto;
+    path: {
+        /**
+         * The share with a person or group
+         */
+        grant: string;
+    };
+    query?: never;
+    url: '/api/nextcloud/sharing/{grant}';
+};
+
+export type SetMayShareErrors = {
+    /**
+     * Not signed in
+     */
+    401: ApiErrorBody;
+    /**
+     * Not the caller's to give
+     */
+    403: ApiErrorBody;
+    /**
+     * No share the caller can change
+     */
+    404: ApiErrorBody;
+};
+
+export type SetMayShareError = SetMayShareErrors[keyof SetMayShareErrors];
+
+export type SetMayShareResponses = {
+    /**
+     * What holds now
+     */
+    200: MayShareDto;
+};
+
+export type SetMayShareResponse = SetMayShareResponses[keyof SetMayShareResponses];
+
+export type GetSharingData = {
+    body?: never;
+    path: {
+        /**
+         * `file` or `folder`
+         */
+        kind: string;
+        /**
+         * Its id
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/api/nextcloud/sharing/{kind}/{id}';
+};
+
+export type GetSharingErrors = {
+    /**
+     * Not signed in
+     */
+    401: ApiErrorBody;
+    /**
+     * Nothing the caller can see
+     */
+    404: ApiErrorBody;
+};
+
+export type GetSharingError = GetSharingErrors[keyof GetSharingErrors];
+
+export type GetSharingResponses = {
+    /**
+     * The caller's side of sharing it
+     */
+    200: SharingDto;
+};
+
+export type GetSharingResponse = GetSharingResponses[keyof GetSharingResponses];
 
 export type ListNotificationsData = {
     body?: never;

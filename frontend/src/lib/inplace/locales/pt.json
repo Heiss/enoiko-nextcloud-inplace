@@ -113,5 +113,8 @@
 	"share.link_access_drop": "Apenas enviar, sem ver nada",
 	"share.link_access_edit": "Ver, enviar e editar",
 	"share.link_access_read": "Apenas ver",
-	"share.link_edit_failed": "Não foi possível. Talvez o nome já esteja em uso."
+	"share.link_edit_failed": "Não foi possível. Talvez o nome já esteja em uso.",
+	"share.may_share_on": "Pode voltar a partilhar. Clique para impedir",
+	"share.may_share_off": "Não pode voltar a partilhar. Clique para permitir",
+	"share.not_yours": "Só o proprietário pode partilhar isto."
 }

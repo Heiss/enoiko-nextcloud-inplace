@@ -113,5 +113,8 @@
 	"share.link_access_drop": "僅上傳，看不到任何內容",
 	"share.link_access_edit": "檢視、上傳和編輯",
 	"share.link_access_read": "僅檢視",
-	"share.link_edit_failed": "無法完成，名稱可能已被使用。"
+	"share.link_edit_failed": "無法完成，名稱可能已被使用。",
+	"share.may_share_on": "可以再次分享。點擊以禁止",
+	"share.may_share_off": "不可以再次分享。點擊以允許",
+	"share.not_yours": "只有擁有者可以分享此項目。"
 }

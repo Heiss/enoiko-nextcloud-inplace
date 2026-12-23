@@ -113,5 +113,8 @@
 	"share.link_access_drop": "Upload only",
 	"share.link_access_edit": "View and edit",
 	"share.link_access_read": "View only",
-	"share.link_edit_failed": "Could not be done. Perhaps the name is taken."
+	"share.link_edit_failed": "Could not be done. Perhaps the name is taken.",
+	"share.may_share_on": "May share it on. Click to stop that",
+	"share.may_share_off": "May not share it on. Click to allow it",
+	"share.not_yours": "Only the owner can share this."
 }

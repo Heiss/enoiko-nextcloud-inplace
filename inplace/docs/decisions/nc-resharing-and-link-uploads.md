@@ -39,6 +39,11 @@ cannot say is kept in the layer and only ever read by the layer's own gates.
   group, on every way there (triggers of layer schema step 208). Narrowing
   the share changes nothing about what was passed on, but the recipient can
   no longer edit it.
+* Enoiko's share dialog follows (`/api/nextcloud/sharing`): a recipient is
+  offered the roles they may give and sees the shares they made, everybody
+  else that only the owner can share. A button per person says whether they
+  may share on. As in Nextcloud's dialog, who gets to edit may, who only
+  looks may not, until somebody changes it.
 * The owner sees shares made by others with `reshares=true` and may change
   or end them; they stay whose they are.
 
@@ -59,6 +64,11 @@ cannot say is kept in the layer and only ever read by the layer's own gates.
 * Uploads through a file drop never replace anything: a taken name becomes
   `name (2).ext`, and the answer does not say so. `X-NC-Nickname` puts them
   in a folder of that name.
+* Large files come in parts over `/public.php/dav/uploads/{token}/{upload}`,
+  kept by upstream's upload handler and put together by the same rules as a
+  file sent at once. The page of a link sends parts of 10 MiB, or less where
+  the server takes less, and a lost one again. What visitors began and left
+  goes after a day, when the next upload to one of that person's links begins.
 * A visitor's answer has a fixed list of properties and headers, and errors
   have no text: upstream's name the owner's folders.
 * A password is asked for on every request (Basic). Wrong ones are limited
@@ -75,6 +85,9 @@ cannot say is kept in the layer and only ever read by the layer's own gates.
 * `oc:owner-id` is not told to visitors.
 * A `Destination` in another link is refused; Nextcloud takes any token there
   for its own.
+* Parts belong to the link they were sent to; on Nextcloud, to the owner,
+  whose other links reach them. A link that takes no files takes no parts
+  (Nextcloud refuses at the end), and a part must say its size.
 * Renaming through a link that may change but not add files is 403
   (Nextcloud: 500).
 * Upstream's roles are coarser than the bits. A share with 19 is an
@@ -85,11 +98,8 @@ cannot say is kept in the layer and only ever read by the layer's own gates.
 
 # Left open
 
-* Enoiko's own share dialog does not offer sharing on to recipients yet; the
-  apps and the share API do.
-* Uploads through links are one request each, up to
-  `OXICLOUD_DIRECT_PUT_MAX_BYTES`; Nextcloud's chunked
-  `public.php/dav/uploads` is not served.
+* A recipient who shares on cannot invite somebody by their mail address in
+  Enoiko's dialog: that makes an account, which stays with the owner.
 * Activity shows an upload through a link as the maker's.
 
 # Tests

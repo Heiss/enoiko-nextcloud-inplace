@@ -113,5 +113,8 @@
 	"share.link_access_drop": "仅上传，看不到任何内容",
 	"share.link_access_edit": "查看、上传和编辑",
 	"share.link_access_read": "仅查看",
-	"share.link_edit_failed": "操作失败，名称可能已被使用。"
+	"share.link_edit_failed": "操作失败，名称可能已被使用。",
+	"share.may_share_on": "可以再次共享。点击以禁止",
+	"share.may_share_off": "不可以再次共享。点击以允许",
+	"share.not_yours": "只有所有者可以共享此项目。"
 }
