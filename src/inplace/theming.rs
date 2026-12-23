@@ -174,7 +174,7 @@ impl Kind {
         }
     }
 
-    const fn name(self) -> &'static str {
+    pub const fn name(self) -> &'static str {
         match self {
             Kind::Logo => "logo",
             Kind::Background => "background",
@@ -307,10 +307,26 @@ async fn touch(tx: &mut sqlx::PgConnection) -> Result<(), sqlx::Error> {
     Ok(())
 }
 
-/// Store the settings, all of them. Also the importer's.
+/// Was anything ever set here, be it back to the default?
+pub async fn ever_set(pool: &PgPool) -> Result<bool, sqlx::Error> {
+    Ok(revision(pool).await? > 0)
+}
+
+/// Store the settings, all of them.
 pub async fn store(pool: &PgPool, settings: &ThemingDto) -> Result<(), sqlx::Error> {
     let mut tx = pool.begin().await?;
-    touch(&mut tx).await?;
+    put_settings(&mut tx, settings).await?;
+    tx.commit().await?;
+    remember(None);
+    Ok(())
+}
+
+/// `store` within a transaction; other processes see it as any change.
+pub async fn put_settings(
+    tx: &mut sqlx::PgConnection,
+    settings: &ThemingDto,
+) -> Result<(), sqlx::Error> {
+    touch(&mut *tx).await?;
     sqlx::query("DELETE FROM inplace.nc_theming")
         .execute(&mut *tx)
         .await?;
@@ -323,20 +339,29 @@ pub async fn store(pool: &PgPool, settings: &ThemingDto) -> Result<(), sqlx::Err
                 .await?;
         }
     }
-    tx.commit().await?;
-    remember(None);
     Ok(())
 }
 
-/// Store a picture with its type (`image_type`), or take it away. Also the
-/// importer's.
+/// Store a picture with its type (`image_type`), or take it away.
 pub async fn store_image(
     pool: &PgPool,
     kind: Kind,
     image: Option<(&str, &[u8])>,
 ) -> Result<(), sqlx::Error> {
     let mut tx = pool.begin().await?;
-    touch(&mut tx).await?;
+    put_image(&mut tx, kind, image).await?;
+    tx.commit().await?;
+    remember(None);
+    Ok(())
+}
+
+/// `store_image` within a transaction.
+pub async fn put_image(
+    tx: &mut sqlx::PgConnection,
+    kind: Kind,
+    image: Option<(&str, &[u8])>,
+) -> Result<(), sqlx::Error> {
+    touch(&mut *tx).await?;
     match image {
         Some((mime, data)) => {
             sqlx::query(
@@ -356,8 +381,6 @@ pub async fn store_image(
                 .await?
         }
     };
-    tx.commit().await?;
-    remember(None);
     Ok(())
 }
 

@@ -36,6 +36,11 @@ without a sign-in.
   `v` rises with it.
 * They are set by an administrator on Enoiko's appearance page, or with
   `/api/admin/nextcloud/theming`. A change is in the audit log.
+* The importer takes them over from `appconfig` and
+  `appdata_…/theming/global/images/`, with the first account and only while
+  nothing was ever set here: a later run must not undo what an administrator
+  changed. What Enoiko refuses (an address that is none, a picture over 5 MB)
+  is named in the output, and the rest comes over.
 * Enoiko's own pages follow upstream's themes, not these settings.
 * `status.php` keeps the product name
   ([decision](nc-productname.md)): clients know the server by it.

@@ -32,7 +32,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from client import Client, oauth_token, q, totp  # noqa: E402
+from client import Client, oauth_token, q, theming, totp  # noqa: E402
 from idp import Idp, browse  # noqa: E402
 
 FIXTURES = HERE.parents[2] / "tests" / "fixtures"
@@ -486,6 +486,22 @@ class Seeder:
         for uid, expires in (("Alice", 1_700_000_000), ("Carol.Smith", 2_100_000_000)):
             self.sql(f"UPDATE oc_authtoken SET expires = {expires} WHERE uid = '{uid}' AND expires IS NOT NULL")
 
+    def theming(self):
+        """The administrator's own name, colours, logo and background."""
+        for key, value in (("name", "Cloud of <b>Müller</b>"), ("slogan", "Alles an einem Ort"),
+                           ("url", "https://example.org/start"), ("primary_color", "#FF8800"),
+                           # Enoiko takes web addresses only; the rest comes over.
+                           ("privacyUrl", "ask Alice")):
+            self.occ("theming:config", key, value)
+        logo = '<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><circle r="4"/></svg>'
+        for kind, data in (("logo", logo.encode()), ("background", (FIXTURES / "green-image.png").read_bytes())):
+            path = f"/tmp/{kind}"
+            subprocess.run(["docker", "exec", "-i", "-u", "www-data", self.container, "sh", "-c", f"cat > {path}"],
+                           input=data, check=True)
+            self.occ("theming:config", kind, path)
+        time.sleep(5)  # the web server caches settings occ changed
+        self.expected["theming"] = theming(self.base)
+
     def second_factors(self):
         """Last: from here on the password alone no longer signs in."""
         enrol = ("$u = \\OCP\\Server::get(\\OCP\\IUserManager::class)->get($argv[1]);"
@@ -763,6 +779,7 @@ def main():
     s.shares()
     s.tag_rules()
     s.oauth()
+    s.theming()
     s.second_factors()
     for u in ACCOUNTS:
         if u.get("disabled"):
