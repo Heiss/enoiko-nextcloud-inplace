@@ -642,7 +642,7 @@ class Seeder:
                                             "password": kw.get("password")})
             return d
 
-        share("/Documents", shareType=0, shareWith="bob", permissions=1)
+        share("/Documents", shareType=0, shareWith="bob", permissions=1, note="The plan is in here")
         share("/Photos", shareType=1, shareWith="family", permissions=15)
         share("/archive.zip", shareType=3)
         share("/Music", shareType=3, password="LinkSecret1!", label="For the band",

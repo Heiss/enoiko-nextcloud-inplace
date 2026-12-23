@@ -64,6 +64,8 @@ pub struct TagProps {
     /// (`super::share_props`).
     shares: Option<Uuid>,
     photos: photo_props::Asked,
+    /// The caller, when `nc:note` was asked for (`share_notes`).
+    notes: Option<Uuid>,
 }
 
 /// What the reference answers for every file and folder: exclusive and
@@ -111,6 +113,7 @@ pub async fn requested(
             .any(names)
             .then_some(caller.id),
         photos: photo_props::Asked::by(names),
+        notes: names("note").then_some(caller.id),
     };
     let req = Request::from_parts(parts, Body::from(bytes));
     let any = asked.tags.is_some()
@@ -122,7 +125,8 @@ pub async fn requested(
         || asked.checksums
         || asked.sizes
         || asked.shares.is_some()
-        || asked.photos.any();
+        || asked.photos.any()
+        || asked.notes.is_some();
     Ok((req, any.then_some(asked)))
 }
 
@@ -174,6 +178,7 @@ impl TagProps {
             sizes,
             shares,
             photos,
+            notes,
             ..
         } = self;
         if tags.is_none()
@@ -185,6 +190,7 @@ impl TagProps {
             && !sizes
             && shares.is_none()
             && !photos.any()
+            && notes.is_none()
         {
             return r;
         }
@@ -221,6 +227,9 @@ impl TagProps {
                 }
                 if let Some(user) = shares {
                     blocks = super::share_props::decorate(&pool, user, blocks).await;
+                }
+                if let Some(user) = notes {
+                    blocks = crate::inplace::share_notes::decorate(&pool, user, blocks).await;
                 }
                 if sizes {
                     blocks = super::folder_sizes::decorate(&pool, blocks).await;

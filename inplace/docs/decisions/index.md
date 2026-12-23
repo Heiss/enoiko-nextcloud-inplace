@@ -46,6 +46,7 @@
 * [Calendar objects keep the VCALENDAR header their client sent](nc-calendar-headers.md) - header lines stored per object and restored on GET/REPORT on the Nextcloud DAV front.
 * [File versions are kept by a trigger and counted as blob references](nc-file-versions.md) - /remote.php/dav/versions/ over inplace.nc_file_versions; the old content becomes a version in the overwrite's transaction; the reference registry counts the table.
 * [X-OC-Mtime follows Nextcloud's lower bound on the Nextcloud surface](nc-client-mtime.md) - mtimes after 1970-01-02, integer or decimal, accepted on /remote.php/dav; upstream's 2000 floor stays on REST.
+* [Dates in the future are kept on the Nextcloud surface](nc-client-mtime-future.md) - a file from a computer whose clock was wrong syncs, as on Nextcloud.
 * [System tags live in the layer's own tables, measured against the reference](nc-system-tags.md) - /remote.php/dav/systemtags and systemtags-relations; assignments cascade with their file or folder; admin-only edits.
 * [Rules that tag files, as Nextcloud's automated tagging](nc-flow.md) - files_automatedtagging and the nine conditions of workflowengine, run from a queue the file tables fill.
 * [Rules that run a command, also in an image without a shell](nc-flow-scripts.md) - workflow_script; off until the operator allows it, without the server's environment.

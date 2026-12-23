@@ -119,6 +119,15 @@ def test_the_date_of_a_folder_stays(tree):
         assert date.startswith("Fri, 14 Jul 2017 02:40:00")
 
 
+@pytest.mark.parametrize("value,date", [
+    ("2222222222", "Sat, 02 Jun 2040 03:57:02"), ("253402300800", "Thu, 10 May 2446 22:38:55")])
+def test_a_date_in_the_future_is_kept(tree, value, date):
+    # Enoiko refused the upload, on every run of the client.
+    assert tree.ask("PUT", "/ahead.txt", b"x", **{"X-OC-Mtime": value}).status_code == 201
+    got = tree.props("/ahead.txt", "d:getlastmodified")["ahead.txt"][D + "getlastmodified"]
+    assert got.startswith(date)
+
+
 @pytest.mark.parametrize("value", ["abc", "5"])
 def test_no_date(tree, value):
     r = tree.set("/a.txt", f"<d:lastmodified>{value}</d:lastmodified>")

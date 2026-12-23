@@ -67,6 +67,7 @@ pub mod schema;
 pub mod share_attributes;
 mod share_mail;
 pub mod share_mounts;
+mod share_notes;
 pub mod share_numbers;
 pub mod share_rules;
 pub mod share_web;

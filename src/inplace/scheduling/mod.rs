@@ -18,8 +18,9 @@ use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::sync::{Arc, LazyLock};
 
-use axum::extract::Request;
+use axum::extract::{RawPathParams, Request, State};
 use axum::http::header;
+use axum::middleware::Next;
 use axum::response::Response;
 use chrono::Utc;
 use sqlx::PgPool;
@@ -257,6 +258,54 @@ pub async fn forward(
     }
     if let Some(told) = told {
         told.deliver(state, pool).await;
+    }
+    answer
+}
+
+/// Seam, around the routes of Enoiko's own calendar page: an event changed or
+/// deleted there tells the same people as over DAV.
+pub async fn from_the_page(
+    State(state): State<Arc<AppState>>,
+    params: RawPathParams,
+    req: Request,
+    next: Next,
+) -> Response {
+    let id = |name| {
+        let (_, value) = params.iter().find(|(key, _)| *key == name)?;
+        Uuid::parse_str(value).ok()
+    };
+    let (Some(calendar), Some(event), Some(pool)) =
+        (id("calendar_id"), id("event_id"), state.db_pool.clone())
+    else {
+        return next.run(req).await;
+    };
+    let pool = pool.as_ref();
+    let known: Result<Option<(String, Uuid)>, _> = sqlx::query_as(
+        "SELECT e.ical_uid, c.owner_id FROM caldav.calendar_events e
+           JOIN caldav.calendars c ON c.id = e.calendar_id
+          WHERE e.id = $1 AND c.id = $2",
+    )
+    .bind(event)
+    .bind(calendar)
+    .fetch_optional(pool)
+    .await;
+    let Ok(Some((uid, owner))) = known.map_err(failed("the event")) else {
+        return next.run(req).await;
+    };
+    let _alone = alone(&uid).await;
+    let old = object_in(pool, calendar, &uid).await;
+    let answer = next.run(req).await;
+    if !answer.status().is_success() {
+        return answer;
+    }
+    if let Ok(old) = old.map_err(failed("the event before"))
+        && concerns_others(old.as_ref())
+        && let Ok(new) = object_in(pool, calendar, &uid)
+            .await
+            .map_err(failed("the event after"))
+        && let Some(told) = plan(&state, pool, owner, &uid, old.as_ref(), new.as_ref()).await
+    {
+        told.deliver(&state, pool).await;
     }
     answer
 }

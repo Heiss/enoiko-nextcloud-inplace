@@ -41,8 +41,9 @@ differences that stay.
 
 | point | state |
 |---|---|
-| Invitations: the server tells the other people of an event about it, by mail and in their calendars | Done ([decision](../decisions/nc-invitations.md)); not for events changed on Enoiko's own calendar page |
+| Invitations: the server tells the other people of an event about it, by mail and in their calendars | Done ([decision](../decisions/nc-invitations.md)), also for events changed on Enoiko's own calendar page |
 | Searching a calendar by UID or text (`calendar-query`) | Done; the whole calendar was answered |
+| Notes on shares with people and groups, and `nc:note` for those who got them | Done ([decision](../decisions/nc-share-api.md)); they were dropped |
 | Tags that only some groups may assign | Done ([decision](../decisions/nc-system-tags.md)) |
 | File requests: upload links where guests give a name | Done ([decision](../decisions/nc-resharing-and-link-uploads.md)) |
 | Sharing on what another server shared | in work, last step of federation |
