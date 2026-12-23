@@ -2228,7 +2228,20 @@
     "op_between": "が次の間",
     "op_between_not": "が次の間以外",
     "op_range": "が {{version}} の範囲内",
-    "op_range_not": "が {{version}} の範囲外"
+    "op_range_not": "が {{version}} の範囲外",
+    "action": "実行すること",
+    "action_tag": "タグを付ける",
+    "action_run": "コマンドを実行する",
+    "events": "次のあと",
+    "event_created": "ファイルの作成",
+    "event_written": "内容の書き込み（新しいファイルも含む）",
+    "event_renamed": "ファイルの名前変更または移動",
+    "event_copied": "ファイルのコピー",
+    "event_deleted": "ファイルまたはフォルダーの削除",
+    "event_tagged": "ファイルへのタグ付け",
+    "command": "コマンド",
+    "command_hint": "サーバー上で実行されます。%f はファイルのコピー、%n はパス、%x は以前のパス、%i は番号、%a は操作した人、%o は所有者、%e はイベントです。引用符で囲まないでください。",
+    "commands_off": "このサーバーではコマンドが許可されていないため機能しません (ENOIKO_NEXTCLOUD_FLOW_SCRIPTS)。"
   },
   "upgrade": {
     "title": "フルアカウントにアップグレード",

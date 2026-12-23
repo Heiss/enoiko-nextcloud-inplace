@@ -2256,7 +2256,20 @@
     "op_between": "사이",
     "op_between_not": "사이가 아님",
     "op_range": "{{version}} 범위 안",
-    "op_range_not": "{{version}} 범위 밖"
+    "op_range_not": "{{version}} 범위 밖",
+    "action": "그러면",
+    "action_tag": "태그 지정",
+    "action_run": "명령 실행",
+    "events": "다음 이후",
+    "event_created": "파일 생성",
+    "event_written": "내용 기록 (새 파일 포함)",
+    "event_renamed": "파일 이름 변경 또는 이동",
+    "event_copied": "파일 복사",
+    "event_deleted": "파일 또는 폴더 삭제",
+    "event_tagged": "파일에 태그 지정",
+    "command": "명령",
+    "command_hint": "서버에서 실행됩니다. %f는 파일의 사본, %n은 경로, %x는 이전 경로, %i는 번호, %a는 작업한 사람, %o는 소유자, %e는 이벤트입니다. 따옴표로 감싸지 마세요.",
+    "commands_off": "이 서버가 명령을 허용하지 않아 작동하지 않습니다 (ENOIKO_NEXTCLOUD_FLOW_SCRIPTS)."
   },
   "upgrade": {
     "title": "정식 계정으로 업그레이드",

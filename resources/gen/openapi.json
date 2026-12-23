@@ -27330,14 +27330,26 @@
       "SaveTagRuleDto": {
         "type": "object",
         "required": [
-          "checks",
-          "tags"
+          "checks"
         ],
         "properties": {
           "checks": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/TagRuleCheckDto"
+            }
+          },
+          "command": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Run this instead of setting tags."
+          },
+          "events": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TagRuleEvent"
             }
           },
           "name": {
@@ -28797,12 +28809,13 @@
           "name",
           "checks",
           "tags",
+          "events",
           "active"
         ],
         "properties": {
           "active": {
             "type": "boolean",
-            "description": "False when one of its tags was deleted: the rule then does nothing\nuntil it is saved again."
+            "description": "False when one of its tags was deleted, or the server's operator does\nnot allow commands: the rule then does nothing\nuntil it is saved again."
           },
           "checks": {
             "type": "array",
@@ -28810,6 +28823,20 @@
               "$ref": "#/components/schemas/TagRuleCheckDto"
             },
             "description": "All of them have to hold."
+          },
+          "command": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What it runs instead of setting tags; null for a rule that tags."
+          },
+          "events": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TagRuleEvent"
+            },
+            "description": "What a command waits for."
           },
           "id": {
             "type": "integer",
@@ -28827,14 +28854,31 @@
           }
         }
       },
+      "TagRuleEvent": {
+        "type": "string",
+        "description": "What happens to a file. `Deleted` also happens to folders.",
+        "enum": [
+          "Created",
+          "Written",
+          "Renamed",
+          "Copied",
+          "Deleted",
+          "Tagged"
+        ]
+      },
       "TagRulesDto": {
         "type": "object",
         "required": [
           "rules",
           "tags",
-          "groups"
+          "groups",
+          "commands"
         ],
         "properties": {
+          "commands": {
+            "type": "boolean",
+            "description": "Whether rules can run commands: only those for everyone, and only if\nthe server's operator allows it."
+          },
           "groups": {
             "type": "array",
             "items": {

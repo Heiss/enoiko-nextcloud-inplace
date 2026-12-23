@@ -2228,7 +2228,20 @@
     "op_between": "介于",
     "op_between_not": "不介于",
     "op_range": "在 {{version}} 范围内",
-    "op_range_not": "不在 {{version}} 范围内"
+    "op_range_not": "不在 {{version}} 范围内",
+    "action": "则",
+    "action_tag": "设置标签",
+    "action_run": "运行命令",
+    "events": "在以下事件后",
+    "event_created": "文件已创建",
+    "event_written": "内容已写入，包括新文件",
+    "event_renamed": "文件已重命名或移动",
+    "event_copied": "文件已复制",
+    "event_deleted": "文件或文件夹已删除",
+    "event_tagged": "文件已添加标签",
+    "command": "命令",
+    "command_hint": "在服务器上运行。%f 是文件的副本，%n 是路径，%x 是旧路径，%i 是编号，%a 是操作者，%o 是所有者，%e 是事件。不要给它们加引号。",
+    "commands_off": "不起作用，因为此服务器不允许命令 (ENOIKO_NEXTCLOUD_FLOW_SCRIPTS)。"
   },
   "upgrade": {
     "title": "升级为完整账户",

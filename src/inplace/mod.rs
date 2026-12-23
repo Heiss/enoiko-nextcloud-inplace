@@ -145,7 +145,7 @@ pub fn start_background(state: Arc<crate::common::di::AppState>) {
         return;
     };
     flow::context::set_origin(&state.core.config.base_url());
-    tokio::spawn(flow::run(pool.clone()));
+    tokio::spawn(flow::run(state.clone(), pool.clone()));
     let (s, p) = (state.clone(), pool.clone());
     tokio::spawn(async move {
         loop {

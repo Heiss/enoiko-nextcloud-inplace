@@ -5592,8 +5592,13 @@ export type SaveStorageSettingsDto = {
 
 export type SaveTagRuleDto = {
     checks: Array<TagRuleCheckDto>;
+    /**
+     * Run this instead of setting tags.
+     */
+    command?: string | null;
+    events?: Array<TagRuleEvent>;
     name?: string;
-    tags: Array<string>;
+    tags?: Array<string>;
 };
 
 /**
@@ -6846,7 +6851,8 @@ export type TagRuleCheckKind = 'FileName' | 'FileMimeType' | 'FileSize' | 'FileS
 
 export type TagRuleDto = {
     /**
-     * False when one of its tags was deleted: the rule then does nothing
+     * False when one of its tags was deleted, or the server's operator does
+     * not allow commands: the rule then does nothing
      * until it is saved again.
      */
     active: boolean;
@@ -6854,6 +6860,14 @@ export type TagRuleDto = {
      * All of them have to hold.
      */
     checks: Array<TagRuleCheckDto>;
+    /**
+     * What it runs instead of setting tags; null for a rule that tags.
+     */
+    command?: string | null;
+    /**
+     * What a command waits for.
+     */
+    events: Array<TagRuleEvent>;
     id: number;
     name: string;
     /**
@@ -6862,7 +6876,17 @@ export type TagRuleDto = {
     tags: Array<string>;
 };
 
+/**
+ * What happens to a file. `Deleted` also happens to folders.
+ */
+export type TagRuleEvent = 'Created' | 'Written' | 'Renamed' | 'Copied' | 'Deleted' | 'Tagged';
+
 export type TagRulesDto = {
+    /**
+     * Whether rules can run commands: only those for everyone, and only if
+     * the server's operator allows it.
+     */
+    commands: boolean;
     /**
      * Groups to choose from: all for an administrator, else the caller's.
      */
