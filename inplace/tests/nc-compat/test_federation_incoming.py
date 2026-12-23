@@ -89,6 +89,9 @@ class _Peer(http.server.BaseHTTPRequestHandler):
     def do_DELETE(self):
         self._proxy()
 
+    def do_PROPPATCH(self):
+        self._proxy()
+
     def do_GET(self):
         if self.path.startswith(("/public.php/", "/status.php")):
             return self._proxy()
@@ -450,6 +453,42 @@ def test_accepted_share_is_mounted_from_the_sender(target, peer):
         assert s.delete(f"{dav}/{name}/sub").status_code == 204
         assert bob.request("PROPFIND", f"{bdav}/sub", headers={"Depth": "0"}).status_code == 404
         assert ("GET", "/public.php/webdav/hello.txt") in _Peer.dav
+
+        # A lock inside the mount is this server's, as between two
+        # Nextclouds: it holds against the recipient's writes without its
+        # token, not against the sender (step 4).
+        lockinfo = ('<?xml version="1.0"?><d:lockinfo xmlns:d="DAV:"><d:lockscope><d:exclusive/>'
+                    '</d:lockscope><d:locktype><d:write/></d:locktype><d:owner>x</d:owner>'
+                    '</d:lockinfo>')
+        r = s.request("LOCK", f"{dav}/{name}/hello.txt", data=lockinfo,
+                      headers={"Timeout": "Second-600", "Content-Type": "application/xml"})
+        assert r.status_code == 200, r.text
+        lock = r.headers["Lock-Token"].strip("<>")
+        assert f"/remote.php/dav/files/{uid}/{name}/hello.txt" in r.text
+        assert s.put(f"{dav}/{name}/hello.txt", data=b"x").status_code == 423
+        assert bob.put(f"{bdav}/hello.txt", data=b"hello from bob").status_code == 204
+        r = s.put(f"{dav}/{name}/hello.txt", data=b"hello from bob",
+                  headers={"If": f"(<{lock}>)"})
+        assert r.status_code in (201, 204), r.text
+        r = s.request("UNLOCK", f"{dav}/{name}/hello.txt", headers={"Lock-Token": f"<{lock}>"})
+        assert r.status_code == 204
+
+        # A favorite stays here; the modification time goes to the sender.
+        fav = ('<?xml version="1.0"?><d:propertyupdate xmlns:d="DAV:" '
+               'xmlns:oc="http://owncloud.org/ns"><d:set><d:prop><oc:favorite>1</oc:favorite>'
+               '</d:prop></d:set></d:propertyupdate>')
+        r = s.request("PROPPATCH", f"{dav}/{name}/hello.txt", data=fav)
+        assert r.status_code == 207 and "HTTP/1.1 200 OK" in r.text, r.text
+        ask = ('<?xml version="1.0"?><d:propfind xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns">'
+               '<d:prop><oc:favorite/><d:getlastmodified/></d:prop></d:propfind>')
+        r = s.request("PROPFIND", f"{dav}/{name}/hello.txt", data=ask, headers={"Depth": "0"})
+        assert "<oc:favorite>1</oc:favorite>" in r.text, r.text
+        mtime = ('<?xml version="1.0"?><d:propertyupdate xmlns:d="DAV:"><d:set><d:prop>'
+                 '<d:lastmodified>1700000000</d:lastmodified></d:prop></d:set></d:propertyupdate>')
+        r = s.request("PROPPATCH", f"{dav}/{name}/hello.txt", data=mtime)
+        assert r.status_code == 207, r.text
+        assert f"/remote.php/dav/files/{uid}/{name}/hello.txt" in r.text
+        assert ("PROPPATCH", "/public.php/webdav/hello.txt") in _Peer.dav
 
         # Deleting the mount point leaves the share.
         assert s.delete(f"{dav}/{name}").status_code == 204
