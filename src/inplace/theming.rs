@@ -12,7 +12,9 @@ const LOGO_QUERY: &str = "?v=0";
 /// What upstream's capabilities name.
 const UPSTREAM_LOGO: &str = "/logo.png";
 
-static SVG: &str = include_str!("../../frontend/static/logo/logo-plain.svg");
+/// A copy of `frontend/static/logo/logo-plain.svg`: the image's Rust build
+/// stages copy `src/` only, so the file the web build serves is out of reach.
+static SVG: &str = include_str!("logo.svg");
 
 /// The picture behind `/core/img/{group}/{name}`, when it is the logo.
 pub fn picture(group: &str, name: &str) -> Option<&'static str> {
