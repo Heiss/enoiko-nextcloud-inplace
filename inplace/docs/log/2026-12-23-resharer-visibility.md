@@ -29,3 +29,7 @@ generated: { by: claude-code/claude-opus-5-5, at: "2026-12-23T16:20:00Z" }
   when `shareapi_allow_view_without_download` is off; a reshare stays
   view-only and hides its download, a link of it keeps `hide_download`.
   Pinned in `test_view_only.py`, against the reference too.
+* **Test**: the Behat harness' door (`inplace/tests/nc-behat/door.py`)
+  forwards the testing app's `app/{app}/{key}` settings to the
+  `provisioning_api` config endpoints, so Behat steps that set a sharing
+  option reach the server.
