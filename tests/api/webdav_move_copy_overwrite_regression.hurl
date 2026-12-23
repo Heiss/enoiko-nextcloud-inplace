@@ -191,13 +191,14 @@ Overwrite: T
 HTTP 403
 
 # ── NextCloud DAV: onto own parent ──────────────────────────
+# inplace seam: Nextcloud refuses it with 403.
 MOVE {{base_url}}/remote.php/dav/files/{{username}}/regress-906/f/sub
 Destination: {{base_url}}/remote.php/dav/files/{{username}}/regress-906/f
 Overwrite: T
 [BasicAuth]
 {{nc_username}}: {{nc_password}}
 
-HTTP 409
+HTTP 403
 
 GET {{base_url}}/remote.php/dav/files/{{username}}/regress-906/f/inner.txt
 [BasicAuth]
