@@ -24,9 +24,15 @@
 * [Previews in Nextcloud's sizes, for every address a client asks at](nc-previews.md) - One size rule for ids, paths, versions, trash and links; why no previewgenerator is needed.
 * [Nextcloud uids keep their case in a layer table](case-preserving-nc-uid.md) - Mixed-case uids are stored per migrated account in inplace.nc_uids and echoed on the Nextcloud surface.
 * [Nextcloud's DAV tree is a front over upstream's CalDAV/CardDAV](nc-dav-front.md) - Discovery and collection listings rendered by the layer; object requests forwarded to upstream with hrefs mapped.
+* [A failed WebDAV request says why in Sabre's words](nc-dav-errors.md) - `d:error` documents, the sign-in challenge, headers and dates.
+* [A folder can be downloaded as a ZIP file](nc-folder-archive.md) - one's own or behind a link, streamed, no TAR.
+* [Checksums are kept with the content they were sent for](nc-checksums.md) - `OC-Checksum` on upload, download and in listings.
+* [Folders have their real size](nc-folder-sizes.md) - added up once per change, not per listing.
+* [Smaller answers of the files tree](nc-files-details.md) - dates set afterwards, favourites per folder, refused names, incomplete uploads, share marks.
 * [WebDAV SEARCH for the apps' media tab, search and favourites](nc-dav-search.md) - basicsearch at /remote.php/dav/ in SQL over the caller's drive; each result rendered by a PROPFIND.
 * [Nextcloud file properties and text previews come from the layer](nc-file-props-and-text-previews.md) - Missing file props answered with the reference values; text/Markdown previews drawn with a bitmap font; OC-ETag on GET.
 * [Bulk upload of small files in one request](nc-bulk-upload.md) - POST /remote.php/dav/bulk as dav.bulkupload 1.0; each part written through the Nextcloud WebDAV handler.
+* [Deleted folders open, and give back one thing at a time](nc-trash-bin.md) - PROPFIND, GET, MOVE and DELETE inside trash items, over upstream's trash of whole items.
 * [Trash items carry Nextcloud's names](nc-trash-names.md) - <name>.d<ts> hrefs, UUID on collisions and always accepted, real sizes.
 * [Nextcloud display names live in a layer table](nc-display-names.md) - inplace.nc_profiles; OCS cloud/user in full shape; principal and owner display names.
 * [status.php reports Nextcloud as the product name](nc-productname.md) - productname "Nextcloud", as the reference; chosen by the person.
@@ -34,6 +40,7 @@
 * [Direct editing of text files from the apps, with a plain editor page](nc-direct-editing.md) - directEditing API, one-time link, one-file editing session.
 * [App passwords reach the caller's own notifications](nc-notifications-for-app-passwords.md) - OCS notifications and push are scopeless, as in Nextcloud; the app-password ceiling is unchanged. Chosen by the person.
 * [The OCS share API is a front over upstream's share links](nc-share-api.md) - files_sharing shares in Nextcloud's shape over ShareService; public links first; label/note/hide-download in a layer table.
+* [Share rights](nc-share-rights.md) - A share with a person or group keeps Nextcloud's permission bits, and the engine goes by them.
 * [Federated sharing - measured, built in four steps](nc-federation.md) - OCM discovery (built), incoming and outgoing shares.
 * [Fork releases are tagged v<upstream>-nc.<n>](release-tags.md) - e.g. v0.11.0-nc.1, created on main as a GitHub release; approved by the person.
 * [Calendar objects keep the VCALENDAR header their client sent](nc-calendar-headers.md) - header lines stored per object and restored on GET/REPORT on the Nextcloud DAV front.

@@ -17,13 +17,17 @@ pub(super) mod addressbooks;
 mod album_page;
 mod album_upload;
 pub(in crate::inplace) mod albums;
+pub mod archive;
 pub(in crate::inplace) mod calendar_settings;
 mod calendars;
+pub mod checksums;
 mod collection;
 pub mod comments;
 pub mod contacts_import;
 pub mod contacts_interaction;
 pub(crate) mod delegate;
+pub mod errors;
+mod folder_sizes;
 pub mod live_photos;
 pub mod names;
 mod photo_props;
@@ -31,6 +35,7 @@ pub(in crate::inplace) mod photos;
 mod places;
 mod principal;
 pub(in crate::inplace) mod search;
+mod share_props;
 pub(in crate::inplace) mod shared;
 pub mod systemtags;
 pub mod tag_props;
@@ -188,11 +193,13 @@ fn base() -> &'static str {
     crate::common::config::server_base_path()
 }
 
-fn http_date(secs: i64) -> String {
-    let mut buf = [0u8; 31];
-    crate::common::fmt::rfc2822_utc(&mut buf, secs)
-        .map(str::to_owned)
+/// The one form of a date HTTP and `d:getlastmodified` know (RFC 9110
+/// §5.6.7), which Nextcloud writes. Upstream ends it in `+0000`.
+pub fn http_date(secs: i64) -> String {
+    chrono::DateTime::from_timestamp(secs, 0)
         .unwrap_or_default()
+        .format("%a, %d %b %Y %H:%M:%S GMT")
+        .to_string()
 }
 
 /// As Nextcloud writes it, which leaves parentheses alone.

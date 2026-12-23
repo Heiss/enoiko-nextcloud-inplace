@@ -11,7 +11,7 @@ use axum::{
     body::Body,
     extract::{Request, State},
     http::{StatusCode, header},
-    response::Response,
+    response::{IntoResponse, Response},
 };
 use uuid::Uuid;
 
@@ -67,7 +67,7 @@ pub async fn handle(State(state): State<Arc<AppState>>, req: Request) -> Respons
 
     if req.method().as_str() == "OPTIONS" {
         return super::options_response(
-            "OPTIONS, GET, HEAD, DELETE, PROPFIND, PUT, PROPPATCH, COPY, MOVE, REPORT",
+            "OPTIONS, GET, HEAD, DELETE, PROPFIND, PUT, PROPPATCH, COPY, MOVE, REPORT, MKCOL",
             "1, 3, extended-mkcol, access-control, addressbook",
         );
     }
@@ -141,13 +141,27 @@ pub async fn handle(State(state): State<Arc<AppState>>, req: Request) -> Respons
                 )]))
             }
             "REPORT" => super::multistatus_response(xml::multistatus(&[])),
+            "MKCOL" => super::status(StatusCode::METHOD_NOT_ALLOWED),
             _ => super::status(StatusCode::FORBIDDEN),
         };
     }
 
+    let creates = req.method().as_str() == "MKCOL";
     let Some(id) = uris::resolve(&books.mapped, &ids, book_uri) else {
+        if creates && object.is_empty() {
+            let internal = session.user.kind.is_internal();
+            return create(&state, pool, caller, internal, book_uri, req).await;
+        }
         return super::status(StatusCode::NOT_FOUND);
     };
+    if creates {
+        // It is there already, or is to be below an address book.
+        return super::status(if object.is_empty() {
+            StatusCode::METHOD_NOT_ALLOWED
+        } else {
+            StatusCode::FORBIDDEN
+        });
+    }
     let href = format!("{home}{}/", super::seg(book_uri));
     if object.is_empty() && req.method().as_str() == "PROPFIND" && super::depth(&req) == 0 {
         let props = match super::read_propfind(req).await {
@@ -175,6 +189,76 @@ pub async fn handle(State(state): State<Arc<AppState>>, req: Request) -> Respons
     }
     let rest = object.join("/");
     forward_with_stored_cards(&state, pool, req, id, &rest, &href).await
+}
+
+/// Extended `MKCOL` on a name that is free: how DAVx5, iOS and the Contacts
+/// app make an address book.
+async fn create(
+    state: &Arc<AppState>,
+    pool: &sqlx::PgPool,
+    caller: Uuid,
+    internal: bool,
+    uri: &str,
+    req: Request,
+) -> Response {
+    use super::webcal::{failed, read, text};
+    if !internal {
+        // Upstream gates its own CardDAV routes the same way; this is
+        // another door to the same service method.
+        tracing::info!(
+            target: "audit",
+            event = "address_book.create_rejected",
+            reason = "external_caller",
+            caller_id = %caller,
+            "👮🏻‍♂️ an external account may not create address books"
+        );
+        return super::status(StatusCode::FORBIDDEN);
+    }
+    let body = match read(req).await {
+        Ok(b) => b,
+        Err(r) => return r,
+    };
+    let updates = if body.is_empty() {
+        Vec::new()
+    } else {
+        match xml::proppatch(&body) {
+            Some(u) => u,
+            None => return super::status(StatusCode::BAD_REQUEST),
+        }
+    };
+    if !xml::mentions(&body, CARDDAV, "addressbook") {
+        // The home holds address books, not plain folders.
+        return super::status(StatusCode::FORBIDDEN);
+    }
+    let Some(service) = state.contact_use_case.as_ref() else {
+        return super::status(StatusCode::NOT_IMPLEMENTED);
+    };
+    let created = service
+        .create_address_book(CreateAddressBookDto {
+            name: text(&updates, DAV, "displayname").unwrap_or_else(|| uri.to_owned()),
+            owner_id: caller.to_string(),
+            description: text(&updates, CARDDAV, "addressbook-description"),
+            color: None,
+        })
+        .await;
+    let id: Uuid = match created {
+        Ok(b) => match b.id.parse() {
+            Ok(id) => id,
+            Err(e) => return failed("creating an address book", &e),
+        },
+        Err(e) => return crate::interfaces::errors::AppError::from(e).into_response(),
+    };
+    match uris::insert(pool, Kind::AddressBook, id, caller, uri).await {
+        Ok(true) => super::status(StatusCode::CREATED),
+        Ok(false) => {
+            // The same request twice at once, and the other one was first.
+            match service.delete_address_book(&id.to_string(), caller).await {
+                Ok(_) => super::status(StatusCode::METHOD_NOT_ALLOWED),
+                Err(e) => failed("removing an address book created twice", &e),
+            }
+        }
+        Err(e) => failed("recording the address-book URI", &e),
+    }
 }
 
 /// Largest REPORT request: a multiget naming every card of a big book.

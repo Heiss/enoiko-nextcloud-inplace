@@ -23,7 +23,9 @@ use crate::application::dtos::user_dto::PublicUserDto;
 use crate::application::ports::scope_ports::{Access, Condition, Op, Scope};
 use crate::application::services::scope_table::{PolicyRegistry, Site};
 use crate::common::di::AppState;
+use crate::domain::entities::user::UserRole;
 use crate::inplace::language::{Language, phrase, time_of_day};
+use crate::inplace::provisioning;
 use crate::inplace::shares::{ocs, ocs_error};
 use crate::interfaces::middleware::auth::AuthUser;
 use crate::interfaces::nextcloud::basic_auth_middleware::basic_auth_middleware;
@@ -64,7 +66,11 @@ pub fn routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
         router = router.route(path, get(card));
     }
     for path in FIELDS {
-        router = router.route(path, get(fields));
+        router = if path.ends_with("{uid}") {
+            router.route(path, get(fields_of))
+        } else {
+            router.route(path, get(fields))
+        };
     }
     router
         .route_layer(middleware::from_fn_with_state(
@@ -312,6 +318,38 @@ fn apart(language: &str, seconds: i32) -> String {
     phrase(language, words)
         .replace("{h}", &h.to_string())
         .replace("{m}", &m.to_string())
+}
+
+/// The fields of an account by its uid: one's own, or anyone's for an
+/// administrator.
+async fn fields_of(
+    State(state): State<Arc<AppState>>,
+    auth: AuthUser,
+    Path(uid): Path<String>,
+    uri: Uri,
+) -> Response {
+    let Some(pool) = state.db_pool.as_deref() else {
+        return provisioning::fail(&uri, 996, "");
+    };
+    let target = match provisioning::account(pool, &uid).await {
+        Ok(a) => a,
+        Err(e) => {
+            tracing::error!(target: "oxicloud::nc", "fields of an account: {e}");
+            return provisioning::fail(&uri, 996, "");
+        }
+    };
+    let caller_admin = auth.kind.role().at_least(UserRole::Admin);
+    if !target.is_some_and(|a| a.id == auth.id || caller_admin) {
+        tracing::info!(
+            target: "audit",
+            event = "nc_provisioning.rejected",
+            reason = "not_own_fields",
+            caller_id = %auth.id,
+            "👮🏻‍♂️ field list of another account refused (answered as not found)",
+        );
+        return provisioning::fail(&uri, 998, "");
+    }
+    fields(uri).await
 }
 
 async fn fields(uri: Uri) -> Response {

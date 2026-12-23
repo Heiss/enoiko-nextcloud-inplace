@@ -53,6 +53,9 @@ map to the smallest role that covers them:
 * create alone → contributor;
 * otherwise → viewer.
 
+The role is what Enoiko's own pages show. What the share allows is kept to the
+bit beside it since [nc-share-rights](nc-share-rights.md).
+
 Resharing and links that take uploads:
 [decision](nc-resharing-and-link-uploads.md). Group shares are refused with OCS 400.
 `shared_with_me` answers an empty list, because items shared with a user

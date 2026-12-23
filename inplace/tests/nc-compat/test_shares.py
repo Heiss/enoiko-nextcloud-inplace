@@ -108,8 +108,7 @@ def test_user_share_round_trip(target):
         sid = share["id"]
         assert isinstance(sid, str) and sid.isdigit(), sid
         assert (share["share_type"], share["share_with"], share["item_type"]) == (0, bob, "folder")
-        # Editor: read, update, create, but no delete or reshare upstream.
-        assert share["permissions"] & 1 and share["permissions"] & 2
+        assert share["permissions"] == 31
 
         r = s.get(f"{base}{V2}", params={"format": "json", "path": "/pin-ushare"})
         assert [d["id"] for d in r.json()["ocs"]["data"]] == [sid]
