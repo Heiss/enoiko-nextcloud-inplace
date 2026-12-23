@@ -683,7 +683,7 @@ def scenario(server: Server, want: dict):
     settings = "SELECT configkey || '=' || configvalue FROM inplace.nc_appconfig ORDER BY 1"
     check("6 settings of the administrator" in out, "the report counts the settings for sharing", out)
     same(sql(settings).splitlines(), sorted([
-        "link_defaultExpDays=20", "shareapi_default_expire_date=yes", "shareapi_default_internal_expire_date=no",
+        "link_defaultExpDays=20", "shareapi_default_expire_date=1", "shareapi_default_internal_expire_date=no",
         "shareapi_exclude_groups=yes", r'shareapi_exclude_groups_list=["Au\u00dfer Haus"]',
         "shareapi_expire_after_n_days=20"]), "the administrator's settings for sharing")
     # An administrator's change, here back to the default, outlives later runs.
