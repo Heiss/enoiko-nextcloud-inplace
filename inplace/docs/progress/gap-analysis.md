@@ -17,7 +17,7 @@ differences that stay.
 | Nextcloud | where |
 |---|---|
 | Upper case in account names | [decision](../decisions/case-preserving-nc-uid.md) |
-| Calendars, tasks and contacts below `/remote.php/dav` | [paths](../decisions/nc-dav-front.md), [subscriptions](../decisions/nc-calendar-subscriptions.md), [settings](../decisions/nc-calendar-settings.md), [shared ones](../decisions/nc-shared-collections.md), [private events](../decisions/nc-event-privacy.md), [published ones and `?export`](../decisions/nc-public-calendars.md), [search for people](../decisions/nc-principal-search.md), [import](../decisions/nc-contacts-import.md), [recently contacted](../decisions/nc-contacts-interaction.md) |
+| Calendars, tasks and contacts below `/remote.php/dav` | [paths](../decisions/nc-dav-front.md), [subscriptions](../decisions/nc-calendar-subscriptions.md), [settings](../decisions/nc-calendar-settings.md), [shared ones](../decisions/nc-shared-collections.md), [import](../decisions/nc-contacts-import.md), [recently contacted](../decisions/nc-contacts-interaction.md) |
 | `files_sharing`, `sharebymail`, `files_downloadlimit` | [share API](../decisions/nc-share-api.md), [shares in the tree](../decisions/nc-share-mounts.md), [what a share allows](../decisions/nc-share-rights.md), [resharing and upload links](../decisions/nc-resharing-and-link-uploads.md), [by mail](../decisions/nc-share-by-mail.md), [download limit](../decisions/nc-download-limit.md), [recipient search](../decisions/nc-sharees.md) |
 | `federatedfilesharing` | [sharing between servers](../decisions/nc-federation.md) in both directions; sharing on is [open](#open) |
 | `notifications`, push | [list and reminders](../decisions/nc-file-reminders.md), [push](../decisions/nc-push.md) |
@@ -41,9 +41,10 @@ differences that stay.
 
 | point | state |
 |---|---|
+| Published calendars, `?export` of calendars and address books, search for people by calendar apps | found by Nextcloud's own suites |
+| File requests: upload links where guests give a name | found by Nextcloud's own suites |
 | Invitations: the server tells the other people of an event about it, by mail and in their calendars | Enoiko says it does (`calendar-auto-schedule`) and does not; next to be built |
 | Tags that only some groups may assign | found by Nextcloud's own suites |
-| File requests: upload links where guests give a name | found by Nextcloud's own suites |
 | Sharing on what another server shared | in work, last step of federation |
 | Pictures in HEIC and AVIF | waits for a decision ([draft](../decisions/heic-and-avif.md)); until then they have no preview and are not in the catalogue |
 | Trial run with unchanged clients on real devices | needs the devices ([roadmap](roadmap.md), item 4) |

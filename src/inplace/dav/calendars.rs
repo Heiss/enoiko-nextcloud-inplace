@@ -14,7 +14,7 @@ use std::sync::Arc;
 use axum::{
     extract::{Request, State},
     http::StatusCode,
-    response::{IntoResponse, Response},
+    response::Response,
 };
 use uuid::Uuid;
 
@@ -23,7 +23,6 @@ use super::collection::{
     self, CALENDAR_RO, CALENDAR_RW, CALENDAR_SHARED_RW, HOME, HOME_ALL, Privileges,
 };
 use super::delegate::{self, Upstream};
-use super::public_calendars;
 use super::shared::{self, Shared};
 use super::uris::{self, Kind};
 use super::webcal;
@@ -35,9 +34,7 @@ use crate::application::ports::calendar_ports::{
 };
 use crate::common::di::AppState;
 use crate::inplace::language::{self, Name};
-use crate::inplace::scheduling;
 use crate::inplace::subscriptions::{self, Subscription};
-use crate::interfaces::middleware::auth::CurrentCaller;
 
 const PREFIX: &str = "/remote.php/dav/calendars/";
 
@@ -76,7 +73,7 @@ pub async fn handle(State(state): State<Arc<AppState>>, req: Request) -> Respons
     if req.method().as_str() == "OPTIONS" {
         return super::options_response(
             "OPTIONS, GET, HEAD, DELETE, PROPFIND, PUT, PROPPATCH, COPY, MOVE, REPORT, MKCOL, \
-             MKCALENDAR, POST",
+             MKCALENDAR",
             "1, 3, extended-mkcol, access-control, calendar-access, calendar-auto-schedule, \
              nc-calendar-webcal-cache, calendarserver-subscribed",
         );
@@ -96,11 +93,10 @@ pub async fn handle(State(state): State<Arc<AppState>>, req: Request) -> Respons
         .iter()
         .filter_map(|c| c.calendar.id.parse().ok())
         .collect();
-    let (subscribed, components, settings, published) = match tokio::try_join!(
+    let (subscribed, components, settings) = match tokio::try_join!(
         subscriptions::of(pool, caller),
         uris::components(pool, &ids),
-        calendar_settings::of(pool, caller, &ids),
-        public_calendars::tokens(pool, &ids)
+        calendar_settings::of(pool, caller, &ids)
     ) {
         Ok(found) => found,
         Err(e) => {
@@ -120,7 +116,6 @@ pub async fn handle(State(state): State<Arc<AppState>>, req: Request) -> Respons
         subscribed: &subscribed,
         components: &components,
         settings: &settings,
-        published: &published,
         language,
         cached,
     };
@@ -165,9 +160,6 @@ pub async fn handle(State(state): State<Arc<AppState>>, req: Request) -> Respons
                 )]))
             }
             "REPORT" => super::multistatus_response(xml::multistatus(&[])),
-            "POST" if cal_uri == OUTBOX => scheduling::outbox(&state, caller, req)
-                .await
-                .unwrap_or_else(|e| e.into_response()),
             "MKCOL" | "MKCALENDAR" => super::status(StatusCode::METHOD_NOT_ALLOWED),
             _ => super::status(StatusCode::FORBIDDEN),
         };
@@ -239,45 +231,7 @@ pub async fn handle(State(state): State<Arc<AppState>>, req: Request) -> Respons
         let resp = view.collection(c, &names).await;
         return super::multistatus_response(xml::multistatus(&[resp]));
     }
-    if object.is_empty() && matches!(req.method().as_str(), "GET" | "HEAD" | "POST") {
-        let (Some(c), Some(as_caller)) = (
-            calendars
-                .list
-                .iter()
-                .find(|c| c.calendar.id == id.to_string()),
-            req.extensions().get::<Arc<CurrentCaller>>().cloned(),
-        ) else {
-            return super::status(StatusCode::NOT_FOUND);
-        };
-        if req.method().as_str() == "POST" {
-            return public_calendars::post(pool, caller, id, view.may_publish(c), req).await;
-        }
-        if !public_calendars::exports(req.uri()) {
-            return public_calendars::for_clients();
-        }
-        let theirs = calendars.shared.get(&id);
-        return public_calendars::Export {
-            collection: id,
-            caller: as_caller,
-            uri: cal_uri,
-            title: &theirs.map_or_else(|| c.calendar.name.clone(), |s| s.name(&c.calendar.name)),
-            color: theirs
-                .and_then(|s| s.own_color.as_deref())
-                .or(c.calendar.color.as_deref()),
-        }
-        .answer(&state)
-        .await;
-    }
-    let changes = matches!(req.method().as_str(), "PUT" | "DELETE");
-    let owner = calendars
-        .list
-        .iter()
-        .find(|c| c.calendar.id == id.to_string())
-        .and_then(|c| c.calendar.owner_id.parse::<Uuid>().ok());
     let rest = object.join("/");
-    if let ([name], true, None, Some(owner)) = (object, changes, subscription, owner) {
-        return scheduling::forward(&state, pool, req, id, owner, name.clone(), &href).await;
-    }
     forward_keeping_headers(&state, pool, req, id, rest, &href).await
 }
 
@@ -327,37 +281,12 @@ struct View<'a> {
     subscribed: &'a HashMap<Uuid, Subscription>,
     components: &'a HashMap<Uuid, String>,
     settings: &'a HashMap<Uuid, Settings>,
-    /// The tokens of published calendars.
-    published: &'a HashMap<Uuid, String>,
     language: &'static str,
     /// The client wants the events of subscriptions, not their source.
     cached: bool,
 }
 
-/// Journals, which Nextcloud would take, have no place here.
-pub(super) fn component_set(kinds: Option<&str>) -> Value {
-    Value::Xml(
-        kinds
-            .unwrap_or("VEVENT,VTODO")
-            .split(',')
-            .filter(|c| matches!(*c, "VEVENT" | "VTODO"))
-            .map(|c| format!("<cal:comp name=\"{c}\"/>"))
-            .collect(),
-    )
-}
-
 impl View<'_> {
-    /// Its own calendars, where links may be shared at all.
-    fn may_publish(&self, c: &AccessibleCalendar) -> bool {
-        self.state.core.config.features.enable_file_sharing
-            && c.calendar.owner_id == self.caller.to_string()
-            && !c
-                .calendar
-                .id
-                .parse()
-                .is_ok_and(|id| self.subscribed.contains_key(&id))
-    }
-
     /// A calendar, or a subscription in the form this client gets it.
     async fn collection(&self, c: &AccessibleCalendar, names: &[QualifiedName]) -> xml::Response {
         let id: Uuid = c.calendar.id.parse().unwrap_or_default();
@@ -437,11 +366,17 @@ impl View<'_> {
                     // Nextcloud's `personal` holds events only; tasks go to a
                     // calendar of their own. Enoiko calendars hold both.
                     let comps = match self.components.get(&id) {
-                        Some(c) => Some(c.as_str()),
-                        None if uri == DEFAULT_URI => Some("VEVENT"),
-                        None => None,
+                        Some(c) => c.as_str(),
+                        None if uri == DEFAULT_URI => "VEVENT",
+                        None => "VEVENT,VTODO",
                     };
-                    r.found(n, component_set(comps))
+                    // Journals, which Nextcloud would take, have no place here.
+                    let comps: String = comps
+                        .split(',')
+                        .filter(|c| matches!(*c, "VEVENT" | "VTODO"))
+                        .map(|c| format!("<cal:comp name=\"{c}\"/>"))
+                        .collect();
+                    r.found(n, Value::Xml(comps))
                 }
                 (ICAL, "calendar-color") => match color {
                     Some(color) => r.found(n, Value::Text(color.clone())),
@@ -460,18 +395,6 @@ impl View<'_> {
                         None => r.missing(n),
                     }
                 }
-                (CS, "publish-url") => match self.published.get(&id) {
-                    Some(token) => r.found(n, public_calendars::publish_url(state, token)),
-                    None => r.missing(n),
-                },
-                (CS, "allowed-sharing-modes") => r.found(
-                    n,
-                    if self.may_publish(c) {
-                        Value::Xml("<cs:can-be-published/>".into())
-                    } else {
-                        Value::Empty
-                    },
-                ),
                 // Of a calendar it is always said, of an address book only
                 // when it is shared.
                 (OC, "owner-principal") if shared.is_none() => {
@@ -494,7 +417,7 @@ impl View<'_> {
 /// Forward to upstream, keeping the client's `VCALENDAR` header lines
 /// (`super::vcal_header`): captured on `PUT`, dropped on `DELETE` and
 /// `MOVE`, put back in `GET` bodies and in multistatus `calendar-data`.
-pub(in crate::inplace) async fn forward_keeping_headers(
+async fn forward_keeping_headers(
     state: &Arc<AppState>,
     pool: &sqlx::PgPool,
     req: Request,
@@ -570,7 +493,7 @@ pub(in crate::inplace) async fn forward_keeping_headers(
 }
 
 /// Largest calendar object a client PUTs or GETs through the front.
-pub(in crate::inplace) const MAX_OBJECT: usize = 64 * 1024 * 1024;
+const MAX_OBJECT: usize = 64 * 1024 * 1024;
 
 struct Calendars {
     list: Vec<AccessibleCalendar>,
@@ -689,7 +612,7 @@ async fn visible_calendars(
     })
 }
 
-pub(super) fn requested(props: PropFindType) -> Vec<QualifiedName> {
+fn requested(props: PropFindType) -> Vec<QualifiedName> {
     match props {
         PropFindType::Prop(names) => names,
         PropFindType::AllProp | PropFindType::PropName => vec![
@@ -719,7 +642,7 @@ fn home_response(home: &str, names: &[QualifiedName]) -> xml::Response {
 /// The collection's current sync token — upstream's, so a sync-collection
 /// REPORT forwarded to upstream understands it. Doubles as the ctag: both
 /// change exactly when the collection does.
-pub(super) async fn sync_token(state: &Arc<AppState>, id: Uuid, caller: Uuid) -> Option<String> {
+async fn sync_token(state: &Arc<AppState>, id: Uuid, caller: Uuid) -> Option<String> {
     let svc = state.caldav_sync_collection_service.as_ref()?;
     svc.mint_initial_token(id, caller)
         .await

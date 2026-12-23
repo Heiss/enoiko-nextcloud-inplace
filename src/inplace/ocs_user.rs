@@ -49,12 +49,10 @@ pub(super) fn complete(
             put(&format!("{}Scope", field.name), json!(profile.scope(field)));
         }
     }
-    let mails: Vec<&str> = profile.additional_mails().collect();
+    put("additional_mail", json!([]));
     if own {
-        let scopes: Vec<&str> = mails.iter().map(|_| "v2-local").collect();
-        put("additional_mailScope", json!(scopes));
+        put("additional_mailScope", json!([]));
     }
-    put("additional_mail", json!(mails));
     put("backend", json!("Database"));
     put(
         "backendCapabilities",

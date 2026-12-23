@@ -16,7 +16,21 @@ Nextcloud 35.0.4's integration suites, run against Enoiko with
 The numbers are a map, not a score: a scenario fails as a whole when one of
 its steps needs `occ` or a page that Enoiko does not have.
 
-TABLE
+| suite | passed | of |
+|---|---|---|
+| `comments` | 11 | 11 |
+| `files_reminders` | 3 | 3 |
+| `dav` | 82 | 119 |
+| `files` | 64 | 147 |
+| `filesdrop` | 6 | 21 |
+| `default` | 37 | 155 |
+| `collaboration` | 1 | 14 |
+| `capabilities` | 1 | 12 |
+| `routing` | 0 | 3 |
+| `theming` | 0 | 9 |
+
+`sharing` and `sharees` are being measured again, because shares only now
+have the numbers their scenarios look for.
 
 # What the rest needs
 
@@ -24,7 +38,7 @@ TABLE
 
 * `occ` commands that have no counterpart, such as `files:transfer-ownership`
   or `files:scan`, and a look into the data directory or a local external
-  storage.
+  storage. All 16 scenarios about downloaded archives read them there.
 * Nextcloud's web login (`/index.php/login`) and its session cookies. Enoiko
   has its own pages ([clients sign in](../decisions/index.md) with app
   passwords and the login flow).
@@ -42,6 +56,7 @@ TABLE
   who may share with whom), which the scenarios set through the `testing` app;
 * published calendars, `?export`, and the search for people over CalDAV;
 * file requests (`filesdrop`): uploads into a folder of the uploader's name;
+* tags that only some groups may assign, and a share's note on public links;
 * changing one's e-mail address through the provisioning API, generated
   avatars for guests, enforced two-factor sign-in.
 

@@ -67,12 +67,8 @@ Measured on the reference (35.0.4):
 
 # Differences that stay
 
-* **E-mail address** (`key=email`): an administrator sets it, and it counts
-  as confirmed. An address another account has is refused with 101, because
-  Enoiko signs people in by it; Nextcloud allows it twice. People change
-  their own only on Enoiko's page, with a mail to confirm it.
-* **Further addresses** (`additional_mail`) are kept and shown, and used for
-  nothing, since nobody confirms them. Their scope cannot be changed.
+* **E-mail address** (`key=email`) is refused with 101: Enoiko changes an
+  address only through its own confirmation flow.
 * **No password**: Nextcloud mails a link to set one; here 108 either way
   until that mail exists.
 * **Default quota**: an account created without `quota` gets the role's
@@ -80,7 +76,8 @@ Measured on the reference (35.0.4):
 * **A seeded group never goes empty**: upstream refuses removing the last
   member; Nextcloud allows an empty group.
 * A non-administrator's login password is not taken here (401, not 403).
-* There are no sub-admins; their lists are empty.
+* Sub-admins, `subadmins` endpoints, `cloud/users/{userid}/subadmins` and
+  the `additional_mail` keys are not served.
 
 # Evidence
 

@@ -142,67 +142,39 @@ pub(super) fn first_occurrences(
     }
     let mut out = Vec::new();
     for (uid, rows) in by_uid {
-        if let Some((at, row)) = in_window(&rows, from, to, until)
+        // (start, title) of every occurrence in the window.
+        let mut starts: Vec<(DateTime<Utc>, &str)> = Vec::new();
+        let overridden: Vec<DateTime<Utc>> = rows.iter().filter_map(|r| r.recurrence_id).collect();
+        for row in &rows {
+            // Measured: an event without a `SUMMARY` line is left out, one
+            // with an empty title is listed with it.
+            if cancelled(&row.ical_data) || event_property(&row.ical_data, "SUMMARY").is_none() {
+                continue;
+            }
+            match (&row.rrule, row.recurrence_id) {
+                (Some(_), None) => {
+                    for at in occurrences(row, from, to, until) {
+                        if !overridden.contains(&at) {
+                            starts.push((at, &row.summary));
+                        }
+                    }
+                }
+                _ => starts.push((row.start_time, &row.summary)),
+            }
+        }
+        if let Some((at, title)) = starts
             .into_iter()
+            .filter(|(at, _)| *at >= from && *at < to)
             .min_by_key(|(at, _)| *at)
         {
             out.push(Upcoming {
-                title: row.summary.clone(),
+                title: title.to_owned(),
                 uid: uid.to_owned(),
                 start: at.timestamp(),
                 color: color.map(str::to_owned),
             });
         }
     }
-    out
-}
-
-/// Every occurrence of the event `rows` make up that starts in `[from, to)`
-/// and is not cancelled, with the row that says what it is.
-fn in_window<'a>(
-    rows: &[&'a CalendarEventDto],
-    from: DateTime<Utc>,
-    to: DateTime<Utc>,
-    until: Instant,
-) -> Vec<(DateTime<Utc>, &'a CalendarEventDto)> {
-    let overridden: Vec<DateTime<Utc>> = rows.iter().filter_map(|r| r.recurrence_id).collect();
-    let mut starts = Vec::new();
-    for &row in rows {
-        // Measured: an event without a `SUMMARY` line is left out, one
-        // with an empty title is listed with it.
-        if cancelled(&row.ical_data) || event_property(&row.ical_data, "SUMMARY").is_none() {
-            continue;
-        }
-        match (&row.rrule, row.recurrence_id) {
-            (Some(_), None) => starts.extend(
-                occurrences(row, from, to, until)
-                    .into_iter()
-                    .filter(|at| !overridden.contains(at))
-                    .map(|at| (at, row)),
-            ),
-            _ => starts.push((row.start_time, row)),
-        }
-    }
-    starts.retain(|(at, _)| *at >= from && *at < to);
-    starts
-}
-
-/// The occurrences of all `events` in `[from, to)`, soonest first.
-pub(super) fn all_occurrences(
-    events: &[CalendarEventDto],
-    from: DateTime<Utc>,
-    to: DateTime<Utc>,
-) -> Vec<(DateTime<Utc>, &CalendarEventDto)> {
-    let until = Instant::now() + EXPANDING;
-    let mut by_uid: HashMap<&str, Vec<&CalendarEventDto>> = HashMap::new();
-    for e in events {
-        by_uid.entry(e.ical_uid.as_str()).or_default().push(e);
-    }
-    let mut out: Vec<_> = by_uid
-        .values()
-        .flat_map(|rows| in_window(rows, from, to, until))
-        .collect();
-    out.sort_by(|a, b| (a.0, &a.1.summary).cmp(&(b.0, &b.1.summary)));
     out
 }
 

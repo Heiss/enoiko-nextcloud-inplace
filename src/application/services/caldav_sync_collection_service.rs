@@ -70,7 +70,6 @@ pub struct CalendarSyncDelta {
 pub struct CaldavSyncCollectionService {
     engine: SyncCollectionEngine<CalendarSyncChangePgRepository, CalendarUidResolver>,
     calendar_storage: Arc<CalendarStorageAdapter>,
-    authz: Arc<PgAclEngine>,
 }
 
 impl CaldavSyncCollectionService {
@@ -83,7 +82,7 @@ impl CaldavSyncCollectionService {
             engine: SyncCollectionEngine::new(
                 change_log,
                 CalendarUidResolver,
-                authz.clone(),
+                authz,
                 Resource::Calendar,
                 // The "href hint" stays the bare UID: this service, not
                 // the handler, turns it into a resource (see above).
@@ -91,7 +90,6 @@ impl CaldavSyncCollectionService {
                 "CalendarSyncChange",
             ),
             calendar_storage,
-            authz,
         }
     }
 
@@ -147,18 +145,14 @@ impl CaldavSyncCollectionService {
         }
 
         let calendar_id = collection_calendar_id.to_string();
-        let sight =
-            crate::inplace::event_privacy::sight(&self.authz, &calendar_id, caller_id).await?;
         let events = self
             .calendar_storage
             .find_events_by_ical_uids(&calendar_id, &touched)
-            .await
-            .map(|found| sight.all(found))?;
+            .await?;
         let todos = self
             .calendar_storage
             .find_todos_by_ical_uids(&calendar_id, &touched)
-            .await
-            .map(|found| sight.all(found))?;
+            .await?;
 
         let live: HashSet<&str> = events
             .iter()

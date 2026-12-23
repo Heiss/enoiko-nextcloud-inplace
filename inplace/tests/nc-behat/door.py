@@ -29,7 +29,6 @@ SCOPES = "enoiko:files:rw,enoiko:calendar:rw,enoiko:contacts:rw,enoiko:sharing:r
 PROVISIONING = re.compile(r"(/index\.php)?/ocs/v[12]\.php/cloud/(users|groups)\b")
 # Settings of apps by their database keys, and apps switched on and off.
 SETTINGS = re.compile(r"(/index\.php)?/ocs/v([12])\.php/(apps/testing/|cloud/apps/)")
-TESTING_CONFIG = re.compile(r"(?:/index\.php)?/ocs/v([12])\.php/apps/testing/api/v1/app/([^/?]+/[^/?]+)")
 APPS = re.compile(r"/ocs/v[12]\.php/cloud/apps(\?|$)")
 # Every request with the start of its answer, in .work/door.log.
 LOG = bool(os.environ.get("NC_BEHAT_LOG"))
@@ -111,14 +110,6 @@ class Door(BaseHTTPRequestHandler):
         body = self.body()
         if self.path.startswith("/apps/testing/"):
             return self.answer(200, "OK", [], b"")
-        if (m := TESTING_CONFIG.match(self.path)) and self.command in ("POST", "DELETE"):
-            # A setting by its app and key: Nextcloud's app config, which
-            # the server keeps (provisioning_api config, admin password).
-            path = f"/ocs/v{m[1]}.php/apps/provisioning_api/api/v1/config/apps/{m[2]}"
-            headers = [(k, v) for k, v in self.headers.items()
-                       if k.lower() not in HOP | {"content-length", "expect"}]
-            headers.append(("Content-Length", str(len(body))))
-            return self.answer(*fetch(self.command, path, headers, body))
         if m := SETTINGS.match(self.path):
             if self.command != "GET":
                 code = 100 if m[2] == "1" else 200

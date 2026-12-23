@@ -11,7 +11,6 @@ use axum::{
 
 use crate::common::di::AppState;
 
-use super::principal_search::SABRE;
 use super::xml::{self, CALDAV, CARDDAV, DAV, Value, qn};
 use crate::application::adapters::webdav_adapter::{PropFindType, QualifiedName};
 
@@ -24,12 +23,9 @@ pub async fn handle_root(State(state): State<Arc<AppState>>, req: Request) -> Re
         };
         return super::search::handle(state, session, req).await;
     }
-    if req.method().as_str() == "REPORT" {
-        return super::principal_search::handle(State(state), req).await;
-    }
     if req.method().as_str() != "PROPFIND" {
         // The pre-existing probe answer, unchanged for every other method.
-        let mut r = super::options_response("OPTIONS, GET, HEAD, PROPFIND, REPORT, SEARCH", "1, 3");
+        let mut r = super::options_response("OPTIONS, GET, HEAD, PROPFIND, SEARCH", "1, 3");
         if super::is(&req, "OPTIONS") || super::is(&req, "GET") || super::is(&req, "HEAD") {
             return r;
         }
@@ -54,7 +50,6 @@ pub async fn handle_root(State(state): State<Arc<AppState>>, req: Request) -> Re
         match (name.namespace.as_str(), name.name.as_str()) {
             (DAV, "current-user-principal") => resp.found(&name, Value::href(&principal)),
             (DAV, "resourcetype") => resp.found(&name, Value::Xml("<d:collection/>".into())),
-            (DAV, "principal-collection-set") => resp.found(&name, collections()),
             _ => resp.missing(&name),
         }
     }
@@ -62,7 +57,7 @@ pub async fn handle_root(State(state): State<Arc<AppState>>, req: Request) -> Re
 }
 
 /// `/remote.php/dav/principals/users/<uid>/`: the home sets.
-pub async fn handle_principal(State(state): State<Arc<AppState>>, req: Request) -> Response {
+pub async fn handle_principal(req: Request) -> Response {
     match req.method().as_str() {
         "OPTIONS" => {
             return super::options_response(
@@ -71,7 +66,6 @@ pub async fn handle_principal(State(state): State<Arc<AppState>>, req: Request) 
             );
         }
         "PROPFIND" => {}
-        "REPORT" => return super::principal_search::handle(State(state), req).await,
         _ => return super::status(StatusCode::METHOD_NOT_ALLOWED),
     }
     let Some(session) = super::session(&req) else {
@@ -119,11 +113,6 @@ pub async fn handle_principal(State(state): State<Arc<AppState>>, req: Request) 
                 Value::Text(crate::inplace::nc_profile::display_name_for(&uid).to_string()),
             ),
             (DAV, "principal-URL") => resp.found(&name, Value::href(&principal)),
-            (DAV, "principal-collection-set") => resp.found(&name, collections()),
-            (CALDAV, "calendar-user-type") => resp.found(&name, Value::Text("INDIVIDUAL".into())),
-            (SABRE, "email-address") if !email.is_empty() => {
-                resp.found(&name, Value::Text(email.clone()))
-            }
             (CALDAV, "calendar-home-set") => {
                 resp.found(&name, Value::href(&super::calendar_home_href(&uid)))
             }
@@ -138,12 +127,6 @@ pub async fn handle_principal(State(state): State<Arc<AppState>>, req: Request) 
         }
     }
     super::multistatus_response(xml::multistatus(&[resp]))
-}
-
-/// Where to look for people and groups (`super::principal_search`).
-fn collections() -> Value {
-    let at = |kind: &str| format!("{}/remote.php/dav/principals/{kind}/", super::base());
-    Value::hrefs([at("users").as_str(), at("groups").as_str()])
 }
 
 /// The props a PROPFIND asks for; `allprop` / `propname` get `defaults`.

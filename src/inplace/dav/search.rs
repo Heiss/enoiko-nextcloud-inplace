@@ -45,8 +45,7 @@ use chrono::DateTime;
 use futures::StreamExt;
 use sqlx::Row;
 
-use super::xml::{DAV, NC, OC, qn};
-use crate::application::adapters::webdav_adapter::QualifiedName;
+use super::xml::{DAV, NC, OC};
 use crate::common::di::AppState;
 use crate::interfaces::nextcloud::session::{NcSession, SharedNcSession};
 
@@ -61,25 +60,15 @@ const RENDER_CONCURRENCY: usize = 8;
 pub(super) struct Node {
     ns: String,
     name: String,
-    pub(super) text: String,
-    pub(super) children: Vec<Node>,
-    attributes: Vec<(String, String)>,
+    text: String,
+    children: Vec<Node>,
 }
 
 impl Node {
-    pub(super) fn is(&self, ns: &str, name: &str) -> bool {
+    fn is(&self, ns: &str, name: &str) -> bool {
         self.ns == ns && self.name == name
     }
-    pub(super) fn qualified(&self) -> QualifiedName {
-        qn(&self.ns, &self.name)
-    }
-    pub(super) fn attribute(&self, name: &str) -> Option<&str> {
-        self.attributes
-            .iter()
-            .find(|(n, _)| n == name)
-            .map(|(_, v)| v.as_str())
-    }
-    pub(super) fn child(&self, ns: &str, name: &str) -> Option<&Node> {
+    fn child(&self, ns: &str, name: &str) -> Option<&Node> {
         self.children.iter().find(|c| c.is(ns, name))
     }
     /// The first child of any name in DAV: whose local name is `name`.
@@ -91,7 +80,7 @@ impl Node {
 /// How deep a request may be nested. The apps stay below ten.
 const MAX_DEPTH: usize = 64;
 
-pub(super) fn parse(body: &[u8]) -> Option<Node> {
+fn parse(body: &[u8]) -> Option<Node> {
     use quick_xml::events::Event;
     use quick_xml::name::ResolveResult;
     let mut reader = quick_xml::NsReader::from_reader(body);
@@ -112,18 +101,9 @@ pub(super) fn parse(body: &[u8]) -> Option<Node> {
                     return None;
                 }
                 let (ns, name) = name_of(&reader, e.name());
-                let attributes = e
-                    .attributes()
-                    .flatten()
-                    .map(|a| {
-                        let text = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
-                        (text(a.key.as_ref()), text(&a.value))
-                    })
-                    .collect();
                 stack.push(Node {
                     ns,
                     name,
-                    attributes,
                     ..Default::default()
                 });
             }
