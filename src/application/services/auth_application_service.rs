@@ -6311,6 +6311,21 @@ impl AuthApplicationService {
             }
             Err(e) => Err(e),
         };
+        // inplace seam: the account Nextcloud gives this identity
+        // (src/inplace/sso.rs).
+        let lookup_result = match lookup_result {
+            Err(e) if e.kind == ErrorKind::NotFound => {
+                use crate::inplace::sso::{Claim, claim};
+                match claim(&self.user_storage, &claims, &token_set.id_token).await? {
+                    Claim::Account(id) => self.user_storage.get_user_by_id(id).await,
+                    Claim::Refused(reason) => {
+                        return Ok(OidcCallbackResult::AutoLinkRefused { reason });
+                    }
+                    Claim::Unknown => Err(e),
+                }
+            }
+            other => other,
+        };
         let user = match lookup_result {
             Ok(mut existing_user) => {
                 // Lazy-rebind: if the row's stored issuer doesn't match

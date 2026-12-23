@@ -22,6 +22,7 @@ mod reminders;
 mod report;
 mod shares;
 mod source;
+mod sso;
 mod store;
 mod tags;
 mod target;
@@ -161,6 +162,7 @@ async fn dispatch(action: Action) -> Result<u8, String> {
             let src = from.open().await?;
             let dst = Target::open().await?;
             remember_instance(&src, &dst).await?;
+            sso::remember(&src, &dst).await?;
             let code = shares::import(&src, &dst).await?;
             let db = |e: sqlx::Error| format!("Enoiko database: {e}");
             dst.settle(dst.pool.begin().await.map_err(db)?)
@@ -220,6 +222,7 @@ async fn import(
     let dst = Target::open().await?;
     remember_instance(src, &dst).await?;
     oauth::clients(src, &dst).await?;
+    sso::remember(src, &dst).await?;
     let mut failed = 0u8;
     if all {
         let done = account::done(&dst).await?;

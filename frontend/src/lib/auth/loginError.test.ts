@@ -56,6 +56,11 @@ describe('loginErrorMessage', () => {
 		expect(loginErrorMessage('email_ambiguous')).toMatch(/administrator/i);
 	});
 
+	// Without its own case the person reads "try again", and does, for days.
+	it('nextcloud_account_not_moved → wait for the administrator', () => {
+		expect(loginErrorMessage('nextcloud_account_not_moved')).toMatch(/not been moved/i);
+	});
+
 	// ── Generic callback failure buckets — kept for backward compat +
 	//    for any AccessDenied path that didn't get its own reason yet.
 	it('callback_denied → link-expired copy', () => {

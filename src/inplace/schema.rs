@@ -956,6 +956,25 @@ const STEPS: &[(i32, &str)] = &[
          CREATE INDEX nc_import_shared_item_owner
              ON inplace.nc_import_shared (item_owner_id);",
     ),
+    (
+        110,
+        // What a single sign-on is checked against (src/inplace/sso.rs), as
+        // of the importer's last run. nc_accounts: everybody Nextcloud has;
+        // local: with an entry in its own user table.
+        // nc_oidc_providers: how each provider's tokens name an account.
+        "CREATE TABLE inplace.nc_accounts (
+            nc_uid TEXT PRIMARY KEY,
+            local  BOOLEAN NOT NULL
+         );
+         CREATE TABLE inplace.nc_oidc_providers (
+            id             BIGINT PRIMARY KEY,
+            issuer         TEXT NOT NULL,
+            client_id      TEXT NOT NULL,
+            uid_claim      TEXT NOT NULL,
+            unique_uid     BOOLEAN NOT NULL,
+            local_accounts BOOLEAN NOT NULL
+         );",
+    ),
     // 200-299: the photo catalogue (src/inplace/photos/).
     (
         200,

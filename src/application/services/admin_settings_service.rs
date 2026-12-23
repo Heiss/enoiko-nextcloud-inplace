@@ -129,7 +129,12 @@ impl AdminSettingsService {
                 .get("oidc.client_secret")
                 .cloned()
                 .unwrap_or(d.client_secret),
-            redirect_uri: self.callback_url(),
+            // inplace seam: Nextcloud's callback, if the settings are from there.
+            redirect_uri: crate::inplace::sso::callback_url(
+                &db,
+                &self.server_base_url,
+                self.callback_url(),
+            ),
             scopes: db.get("oidc.scopes").cloned().unwrap_or(d.scopes),
             frontend_url: self.server_base_url.clone(),
             auto_provision: db

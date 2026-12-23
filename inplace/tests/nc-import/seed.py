@@ -33,6 +33,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from client import Client, oauth_token, q, totp  # noqa: E402
+from idp import Idp, browse  # noqa: E402
 
 FIXTURES = HERE.parents[2] / "tests" / "fixtures"
 
@@ -49,14 +50,16 @@ ACCOUNTS = [
     # A uid Enoiko usernames cannot hold: must be refused with a reason.
     {"uid": "eve space", "password": "ImportEve1!", "display_name": "Eve", "email": "eve@example.com"},
 ]
-# Signs in through OpenID Connect only (app user_oidc): no local password.
-# Frank has signed in since user_oidc keeps the subject, so his identity can
-# be linked; Gina has not, and has to be matched at her first sign-in.
+# Sign in through OpenID Connect only (app user_oidc): no local password.
+# Nextcloud still remembers Frank's sign-in, so his identity comes over; of
+# Gina's it forgot the subject, as it does with sessions that ended.
 OIDC = [
-    {"uid": "Frank", "display_name": "Frank Sso", "email": "frank@example.com", "sub": "sub-frank"},
-    {"uid": "gina", "display_name": "Gina Sso", "email": "gina@example.com", "sub": None},
+    {"uid": "Frank", "display_name": "Frank Sso", "email": "frank@example.com", "sub": "sub-frank",
+     "remembered": True},
+    {"uid": "gina", "display_name": "Gina Sso", "email": "gina@example.com", "sub": "sub-gina",
+     "remembered": False},
 ]
-ISSUER = "https://idp.example.invalid/application/o/nextcloud/"
+IDP_PORT = 1099
 
 T0 = 1_600_000_000  # 2020-09-13; every mtime below is relative to it
 
@@ -312,26 +315,42 @@ class Seeder:
         }
 
     def oidc_accounts(self):
-        """What user_oidc leaves behind: rows in oc_user_oidc, none in oc_users.
-        There is no identity provider here, so the rows are written directly."""
+        """Accounts user_oidc makes of real sign-ins, which leave rows in
+        oc_user_oidc and none in oc_users."""
+        gateway = subprocess.run(
+            ["docker", "inspect", "-f", "{{range .NetworkSettings.Networks}}{{.Gateway}}{{end}}",
+             self.container], check=True, capture_output=True, text=True).stdout.strip()
+        idp = Idp(gateway, IDP_PORT)
+        self.expected["idp"] = {"host": gateway, "port": IDP_PORT, "issuer": idp.issuer}
+        self.occ("config:system:set", "allow_local_remote_servers", "--value=true", "--type=boolean")
+        self.occ("config:app:set", "user_oidc", "allow_insecure_http", "--value=1", "--type=boolean")
         self.occ("user_oidc:provider", "sso", "--clientid=nc", "--clientsecret=not-a-secret",
-                 "--discoveryuri=http://idp.example.invalid/.well-known/openid-configuration")
-        for i, u in enumerate(OIDC):
-            sub = f"'{u['sub']}'" if u["sub"] else "NULL"
-            provider = "(SELECT MAX(id) FROM oc_user_oidc_providers)"
-            self.sql("INSERT INTO oc_user_oidc (user_id, display_name, provider_id, sub) VALUES "
-                     f"('{u['uid']}', '{u['display_name']}', {provider}, {sub})")
-            if u["sub"]:
-                self.sql("INSERT INTO oc_user_oidc_sessions (sid, sub, iss, authtoken_id, nc_session_id,"
-                         " created_at, user_id, provider_id) VALUES "
-                         f"('sid{i}', {sub}, '{ISSUER}', 0, 'nc{i}', {T0}, '{u['uid']}', {provider})")
+                 f"--discoveryuri={idp.issuer}.well-known/openid-configuration",
+                 "--unique-uid=0", "--mapping-uid=preferred_username", "--mapping-display-name=display")
+
+        def sign_in(uid: str, **claims):
+            idp.login(name=uid, **claims)
+            for _ in range(60):  # the web server caches settings occ changed
+                url, page = browse(f"{self.base}/apps/user_oidc/login/1")
+                if f'data-user="{uid}"' in page:
+                    return
+                time.sleep(1)
+            raise SystemExit(f"signing in as {uid} ended at {url}")
+
+        # A local account can sign in this way too, and stays a local one.
+        carol = next(u for u in ACCOUNTS if u["uid"] == "Carol.Smith")
+        sign_in(carol["uid"], sub="sub-carol", email=carol["email"], display=carol["display_name"])
+        for u in OIDC:
+            sign_in(u["uid"], sub=u["sub"], email=u["email"], display=u["display_name"])
+            if not u["remembered"]:
+                self.sql(f"DELETE FROM oc_user_oidc_sessions WHERE user_id = '{u['uid']}'")
             self.occ("user:setting", u["uid"], "settings", "email", u["email"])
             token = self.occ("user:auth-tokens:add", "--name=Phone", u["uid"]).strip().splitlines()[-1]
             c = Client(self.base, u["uid"], token)
             c.request("GET", "/ocs/v2.php/cloud/user?format=json", ok=(200,))
             c.put_file("sso.txt", b"from sso\n", T0 + 1)
             self.expected["users"][u["uid"]] = {
-                "password": None, "sub": u["sub"], "issuer": ISSUER if u["sub"] else None,
+                "password": None, "sub": u["sub"],
                 "app_passwords": [token], "display_name": u["display_name"], "email": u["email"],
                 "sha256": {"sso.txt": hashlib.sha256(b"from sso\n").hexdigest()}, **c.account()}
 

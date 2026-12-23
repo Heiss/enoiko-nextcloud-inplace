@@ -18,12 +18,14 @@ import subprocess
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from email.utils import parsedate_to_datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from client import Client, oauth_token, q, totp  # noqa: E402
+from idp import Idp, browse  # noqa: E402
 
 CLI = os.environ["NC_IMPORT_CLI"]
 # The rehearsal runs it next to a live Nextcloud, in a container.
@@ -405,8 +407,44 @@ def activities(base: str, uid: str, want: dict):
             same(got[i], e, f"{uid}: activity {i}, {e['subject']}")
 
 
+def sso(base: str, idp: Idp, sub: str, name: str, email: str | None = None) -> str:
+    """Sign in like a browser; the account's name, or why there was none."""
+    idp.login(sub, name, email)
+    url, _ = browse(f"{base}/apps/user_oidc/login/1")
+    query = urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)
+    if "oidc_code" not in query:
+        return query.get("login_error", [url])[0]
+    req = urllib.request.Request(f"{base}/api/auth/oidc/exchange", method="POST",
+                                 data=json.dumps({"code": query["oidc_code"][0]}).encode(),
+                                 headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=60) as r:
+        return json.load(r)["user"]["full"]["user"]["username"]
+
+
+def sign_ins(base: str, idp: Idp):
+    """Everybody lands in the account they had, and nobody in another's."""
+    count = "SELECT COUNT(*) FROM auth.users"
+    before = sql(count)
+    # No provider here says anything about `email_verified`, and gina's
+    # address has changed: neither matters to Nextcloud.
+    for sub, name, email in (("sub-frank", "Frank", "frank@example.com"),
+                             ("sub-gina", "gina", "new@example.com"),
+                             ("sub-carol", "Carol.Smith", None), ("sub-alice", "alice", None)):
+        same(sso(base, idp, sub, name, email), name.lower(), f"{name} signs in with SSO")
+        same(sso(base, idp, sub, f"{name}-renamed", email), name.lower(), f"{name} again, renamed")
+    same(urllib.parse.urlsplit(idp.redirect_uris[-1]).path, "/apps/user_oidc/code",
+         "the provider sees Nextcloud's callback")
+    same(sso(base, idp, "sub-other", "gina"), "already_linked_elsewhere",
+         "who is given gina's name does not get her account")
+    same(sso(base, idp, "sub-eve", "eve space"), "nextcloud_account_not_moved",
+         "an account that stayed in Nextcloud")
+    same(sql(count), before, "no sign-in made a second account")
+    same(sso(base, idp, "sub-zoe", "zoe", "zoe@example.com"), "zoe", "somebody new gets an account")
+
+
 def scenario(server: Server, want: dict):
     base, users = server.base, want["users"]
+    idp = Idp(want["idp"]["host"], want["idp"]["port"])
 
     print("check: lists every account, names the one that cannot come over")
     code, out = cli("check", *FROM)
@@ -481,6 +519,14 @@ def scenario(server: Server, want: dict):
     second_factor(base, "Alice", users["Alice"])
     oauth(base, "Alice", users["Alice"], want["oauth_client"], live=False)
 
+    print("single sign-on works like in Nextcloud, for who is here")
+    same(sql("SELECT value FROM auth.admin_settings WHERE key = 'oidc.client_secret'"), "not-a-secret",
+         "the provider's settings came along")
+    same(sso(base, idp, "sub-bob", "bob", "bob@example.com"), "nextcloud_account_not_moved",
+         "bob is told to wait")
+    same(sql("SELECT COUNT(*) FROM auth.users WHERE username LIKE 'bob%'"), "0",
+         "and gets no empty account that his own would run into")
+
     print("an account with missing content stays switched off until it is complete")
     bring_back = take_away("bob", users["bob"]["tree"]["archive.zip"]["fileid"])
     try:
@@ -507,7 +553,7 @@ def scenario(server: Server, want: dict):
     same(s, 401, "dave cannot sign in")
     same(sql("SELECT federation_issuer || '|' || federation_subject || '|' || sso_pending"
              " FROM auth.users WHERE username = 'frank'"),
-         f"{users['Frank']['issuer']}|{users['Frank']['sub']}|false", "Frank's SSO identity is linked")
+         f"{want['idp']['issuer']}|{users['Frank']['sub']}|false", "Frank's SSO identity is linked")
     same(sql("SELECT federation_subject IS NULL, sso_pending FROM auth.users WHERE username = 'gina'"),
          "t|t", "Gina is matched at her first SSO sign-in")
     same(sql("SELECT storage_quota_bytes FROM auth.users WHERE username = 'alice'"), str(5 << 30),
@@ -521,6 +567,7 @@ def scenario(server: Server, want: dict):
     same(sql("SELECT COUNT(*) FROM inplace.nc_file_versions v JOIN storage.files f ON f.id = v.file_id"
              " JOIN storage.drives d ON d.id = f.drive_id JOIN auth.users u ON u.id = d.default_for_user"
              " WHERE f.is_trashed AND u.username = 'alice'"), "1", "a deleted file keeps its versions")
+    sign_ins(base, idp)
     print("shares, the last step")
     shares(base, want)
     for uid, w in users.items():
