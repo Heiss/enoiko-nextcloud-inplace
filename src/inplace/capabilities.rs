@@ -89,17 +89,31 @@ pub fn extend(payload: &mut Value, base_url: &str, min_password_length: u8) {
         );
         files.insert("windows_compatible_filenames".into(), false.into());
         files.insert("blacklisted_files".into(), json!([".htaccess"]));
+        // No file conversions are offered; Nextcloud lists none either
+        // without a conversion provider.
+        files.insert("file_conversions".into(), json!([]));
     }
     if let Some(core) = caps.get_mut("core").and_then(Value::as_object_mut) {
         // Served by `super::legacy_webdav`, as Nextcloud reports it.
         core.insert("webdav-root".into(), "remote.php/webdav".into());
         // `GET /ocs/v2.php/core/getapppassword` exists.
         core.insert("can-create-app-token".into(), true.into());
+        // Accounts keep no language, locale or time zone of their own;
+        // Nextcloud's answer for an account that set none.
+        core.insert(
+            "user".into(),
+            json!({ "language": "", "locale": "", "timezone": "UTC" }),
+        );
     }
     if let Some(dav) = caps.get_mut("dav").and_then(Value::as_object_mut) {
         // `POST /remote.php/dav/bulk` (`super::bulk_upload`); the desktop
         // client batches small files only when this is advertised.
         dav.insert("bulkupload".into(), "1.0".into());
+        // SEARCH filters and sorts on these (`super::dav::search`); the
+        // apps sort their media view by upload time only when told.
+        // Creation time is not stored, so it is not advertised.
+        dav.insert("search_supports_upload_time".into(), true.into());
+        dav.insert("search_supports_last_activity".into(), true.into());
     }
     if let Some(theming) = caps.get_mut("theming").and_then(Value::as_object_mut) {
         // The product name the clients show; decision nc-productname.md.
@@ -261,6 +275,11 @@ mod tests {
         );
         assert_eq!(caps["core"]["webdav-root"], "remote.php/webdav");
         assert_eq!(caps["dav"]["bulkupload"], "1.0");
+        // SEARCH is served (decision nc-dav-search.md); the apps read these
+        // before sorting their media view by upload time.
+        assert_eq!(caps["dav"]["search_supports_upload_time"], true);
+        assert_eq!(caps["dav"].get("search_supports_creation_time"), None);
+        assert_eq!(caps["core"]["user"]["timezone"], "UTC");
         assert_eq!(caps["theming"]["name"], "Nextcloud");
         assert_eq!(caps["systemtags"]["enabled"], true);
         // Push is served (decision nc-push.md); without `devices` the

@@ -4,7 +4,7 @@ title: Compatibility baseline
 description: Which Nextcloud 35.0.4 behaviours Enoiko matches today, per scenario and account. Generated from known_gaps.toml.
 tags: [compatibility, testing]
 status: stable
-generated: { by: "process:nc-compat-report", at: "2026-12-22T23:45:50Z" }
+generated: { by: "process:nc-compat-report", at: "2026-12-23T01:16:45Z" }
 sources:
   - id: gaps
     resource: ../../tests/nc-compat/known_gaps.toml
@@ -26,7 +26,7 @@ pins it). Work items are on the [roadmap](roadmap.md).
 | Scenario | What a client does | bob | Alice | Gap |
 |---|---|---|---|---|
 | `core.status` | status.php as probed by every client | ✓ | ✓ |  |
-| `core.capabilities` | OCS capabilities (feature detection in all apps) | gap | gap | capability blocks of apps the fork does not have (circles, app_api, ...); notes, files_sharing, sharebymail (except link uploads), activity, downloadlimit, user_status, password_policy, notifications (push), theming colours and files.locking match (item 5) |
+| `core.capabilities` | OCS capabilities (feature detection in all apps) | gap | gap | capability blocks of apps the fork does not have (circles, app_api, weather_status, recommendations, client_integration, provisioning_api scopes, notifications admin-notifications, dav absence, public share chunking, search by creation time); notes, files_sharing, sharebymail (except link uploads), activity, downloadlimit, user_status, password_policy, notifications (push), theming colours, files.locking, dav search keys and core.user match (item 5) |
 | `core.user` | OCS current user — the uid clients build DAV paths from | ✓ | ✓ |  |
 | `core.login-flow-v2` | Login flow v2 start (desktop + Android account setup) | ✓ | ✓ |  |
 | `core.well-known-caldav` | /.well-known/caldav redirect (iOS, DAVx5) | ✓ | ✓ |  |
