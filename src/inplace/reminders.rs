@@ -80,7 +80,7 @@ fn failed(uri: &Uri, e: &dyn std::fmt::Display) -> Response {
 }
 
 /// Nextcloud's date form: `2099-01-02T01:04:05+00:00`.
-fn atom(t: DateTime<Utc>) -> String {
+pub(super) fn atom(t: DateTime<Utc>) -> String {
     t.format("%Y-%m-%dT%H:%M:%S+00:00").to_string()
 }
 
@@ -115,6 +115,22 @@ pub(super) async fn due_date(
         .bind(nc_id)
         .fetch_optional(pool)
         .await
+}
+
+/// The caller's due dates on these nodes, for `nc:reminder-due-date`.
+pub(super) async fn due_dates(
+    pool: &PgPool,
+    user: Uuid,
+    nc_ids: &[i64],
+) -> Result<std::collections::HashMap<i64, DateTime<Utc>>, sqlx::Error> {
+    let rows: Vec<(i64, DateTime<Utc>)> = sqlx::query_as(
+        "SELECT nc_id, due_at FROM inplace.nc_reminders WHERE user_id = $1 AND nc_id = ANY($2)",
+    )
+    .bind(user)
+    .bind(nc_ids)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows.into_iter().collect())
 }
 
 async fn set(
