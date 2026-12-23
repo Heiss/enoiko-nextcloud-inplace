@@ -13,6 +13,7 @@ use uuid::Uuid;
 use super::link_rights::{self, CREATE, DELETE, LinkAccess, READ, UPDATE};
 use crate::application::ports::authorization_ports::AuthorizationEngine;
 use crate::application::ports::scope_ports::{Condition, Scope};
+use crate::common::config::StorageConfig;
 use crate::common::di::AppState;
 use crate::domain::services::authorization::{Permission, Resource, Subject};
 use crate::interfaces::api::policy_router::{GatedRouter, get, put};
@@ -48,6 +49,20 @@ pub struct PublicLinkRightsDto {
     pub create: bool,
     pub update: bool,
     pub delete: bool,
+    /// Larger files go to `public.php/dav/uploads` in parts of this many bytes.
+    pub part_size: u64,
+}
+
+/// Nextcloud's 10 MiB, or what the server takes in one request.
+fn part_size(limits: &StorageConfig) -> u64 {
+    [
+        10 * 1024 * 1024,
+        limits.chunk_max_bytes,
+        limits.direct_put_max_bytes,
+    ]
+    .into_iter()
+    .min()
+    .unwrap_or_default() as u64
 }
 
 /// The link, if it is the caller's or of something that is.
@@ -143,5 +158,6 @@ pub async fn get_public_link_rights(
         create: bits & CREATE != 0,
         update: bits & UPDATE != 0,
         delete: bits & DELETE != 0,
+        part_size: part_size(&state.core.config.storage),
     }))
 }

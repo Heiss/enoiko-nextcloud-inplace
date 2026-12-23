@@ -1,4 +1,4 @@
-//! `/public.php/dav/files/{token}` and `/public.php/webdav`: WebDAV for
+//! `/public.php/dav/files/{token}` (parts of large files: [`public_uploads`]) and `/public.php/webdav`: WebDAV for
 //! whoever has a public link, as on Nextcloud
 //! ([decision](../../inplace/docs/decisions/nc-resharing-and-link-uploads.md)).
 //!
@@ -29,6 +29,7 @@ use uuid::Uuid;
 
 use super::link_rights::{self, CREATE, DELETE, READ, UPDATE};
 use super::multistatus::map_responses;
+use super::public_uploads;
 use crate::application::dtos::folder_dto::FolderDto;
 use crate::application::dtos::share_dto::ShareDto;
 use crate::application::dtos::user_dto::CurrentCaller;
@@ -58,6 +59,7 @@ pub fn routes() -> Router<Arc<AppState>> {
         .route("/public.php/dav/files/{token}", any(files))
         .route("/public.php/dav/files/{token}/", any(files))
         .route("/public.php/dav/files/{token}/{*path}", any(files_below))
+        .route("/public.php/dav/uploads/{token}/{*path}", any(uploads))
         .route("/public.php/webdav", any(webdav))
         .route("/public.php/webdav/", any(webdav))
         .route("/public.php/webdav/{*path}", any(webdav))
@@ -69,7 +71,16 @@ async fn files(
     req: Request,
 ) -> Response {
     let base = format!("{FILES}/{}", urlencoding::encode(&token));
-    answer(state, token, base, false, req).await
+    answer(state, token, base, Door::Files, req).await
+}
+
+async fn uploads(
+    State(state): State<Arc<AppState>>,
+    Path((token, _)): Path<(String, String)>,
+    req: Request,
+) -> Response {
+    let base = format!("{FILES}/{}", urlencoding::encode(&token));
+    answer(state, token, base, Door::Uploads, req).await
 }
 
 async fn files_below(
@@ -84,14 +95,24 @@ async fn files_below(
 async fn webdav(State(state): State<Arc<AppState>>, req: Request) -> Response {
     let token = basic(req.headers()).map(|(user, _)| user);
     let token = token.unwrap_or_default();
-    answer(state, token, WEBDAV.into(), true, req).await
+    answer(state, token, WEBDAV.into(), Door::Webdav, req).await
+}
+
+/// The address a visitor came to.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Door {
+    Files,
+    /// The same for a token that is the user name.
+    Webdav,
+    /// Parts of a file, see [`public_uploads`].
+    Uploads,
 }
 
 // ───────────────────────────── the visitor ─────────────────────────
 
 /// Why a visitor gets nothing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum No {
+pub(super) enum No {
     Unknown,
     Password,
     Slow(u64),
@@ -104,19 +125,19 @@ impl From<StatusCode> for No {
     }
 }
 
-struct Link {
-    share: ShareDto,
-    id: Uuid,
+pub(super) struct Link {
+    pub share: ShareDto,
+    pub id: Uuid,
     bits: i64,
-    maker: Arc<CurrentCaller>,
+    pub maker: Arc<CurrentCaller>,
 }
 
 impl Link {
-    fn is_folder(&self) -> bool {
+    pub fn is_folder(&self) -> bool {
         self.share.item_type == "folder"
     }
 
-    fn may(&self, bits: i64) -> bool {
+    pub fn may(&self, bits: i64) -> bool {
         self.bits & bits == bits
     }
 
@@ -304,7 +325,7 @@ const HEADERS: [&str; 14] = [
     "x-oc-mtime",
 ];
 
-fn plain(status: StatusCode) -> Response {
+pub(super) fn plain(status: StatusCode) -> Response {
     status.into_response()
 }
 
@@ -312,16 +333,17 @@ async fn answer(
     state: Arc<AppState>,
     token: String,
     base: String,
-    by_name: bool,
+    door: Door,
     req: Request,
 ) -> Response {
+    let by_name = door == Door::Webdav;
     let (parts, body) = req.into_parts();
     let method = parts.method.clone();
     let link = match open(&state, &token, &parts).await {
         Ok(link) => link,
         Err(no) => return refuse(no, &parts.headers, by_name),
     };
-    let r = match serve(&state, &link, &base, &parts, body).await {
+    let r = match serve(&state, &link, &base, door, &parts, body).await {
         Ok(r) => r,
         Err(no) => {
             if no == No::Status(StatusCode::FORBIDDEN) {
@@ -407,7 +429,7 @@ async fn jail(state: &AppState, link: &Link) -> Result<(FolderDto, Option<String
 }
 
 /// The path below the link's address, decoded.
-fn below(path: &str, base: &str) -> Result<String, No> {
+pub(super) fn below(path: &str, base: &str) -> Result<String, No> {
     let rest = path.strip_prefix(base).ok_or(StatusCode::NOT_FOUND)?;
     if !rest.is_empty() && !rest.starts_with('/') {
         return Err(StatusCode::NOT_FOUND.into());
@@ -421,7 +443,7 @@ fn below(path: &str, base: &str) -> Result<String, No> {
 }
 
 /// Where a `Destination` is below the link; nowhere else is allowed.
-fn destination(headers: &HeaderMap, base: &str) -> Result<String, No> {
+pub(super) fn destination(headers: &HeaderMap, base: &str) -> Result<String, No> {
     let to = headers
         .get("destination")
         .and_then(|v| v.to_str().ok())
@@ -439,12 +461,12 @@ fn destination(headers: &HeaderMap, base: &str) -> Result<String, No> {
 }
 
 /// One link's folder, as its maker.
-struct Jail<'a> {
-    state: &'a Arc<AppState>,
-    session: SharedNcSession,
+pub(super) struct Jail<'a> {
+    pub state: &'a Arc<AppState>,
+    pub session: SharedNcSession,
     root: Arc<FolderDto>,
     /// How upstream's answers address it.
-    name: &'a str,
+    pub name: &'a str,
 }
 
 impl Jail<'_> {
@@ -476,6 +498,43 @@ impl Jail<'_> {
         .map_err(|e| No::Status(e.status_code))
     }
 
+    /// Where the link lets a file be written that a visitor calls `path`.
+    pub(super) async fn place(
+        &self,
+        link: &Link,
+        headers: &HeaderMap,
+        path: &str,
+    ) -> Result<Place, No> {
+        if link.is_drop() {
+            let path = dropped(headers, path)?;
+            if let Some((dir, _)) = path.rsplit_once('/') {
+                self.folder(dir).await?;
+            }
+            let (path, writing) = free_name(self, &path).await?;
+            return Ok(Place {
+                path,
+                replaces: false,
+                _writing: Some(writing),
+            });
+        }
+        let forbidden = || No::Status(StatusCode::FORBIDDEN);
+        let replaces = self.at(path).await?.is_some();
+        if replaces && !link.may(UPDATE) || !replaces && !link.may(CREATE) {
+            return Err(forbidden());
+        }
+        let writing = if replaces {
+            None
+        } else {
+            let key = self.root.path.clone() + "/" + path;
+            Some(Writing::begin(self.root.drive_id, key).ok_or_else(forbidden)?)
+        };
+        Ok(Place {
+            path: path.to_owned(),
+            replaces,
+            _writing: writing,
+        })
+    }
+
     /// The folder `path`, made with those above it where it is missing.
     async fn folder(&self, path: &str) -> Result<(), No> {
         let mut at = String::new();
@@ -501,6 +560,13 @@ impl Jail<'_> {
         }
         Ok(())
     }
+}
+
+/// A name an upload may use, for as long as this lives.
+pub(super) struct Place {
+    pub path: String,
+    pub replaces: bool,
+    _writing: Option<Writing>,
 }
 
 /// Names that uploads through links are writing right now. Who may not
@@ -573,10 +639,10 @@ async fn serve(
     state: &Arc<AppState>,
     link: &Link,
     base: &str,
+    door: Door,
     parts: &Parts,
     body: Body,
 ) -> Result<Response, No> {
-    let path = below(parts.uri.path(), base)?;
     let (root, file) = jail(state, link).await?;
     let root = Arc::new(root);
     let jail = Jail {
@@ -589,11 +655,15 @@ async fn serve(
         root,
         name: &link.share.token,
     };
+    if door == Door::Uploads {
+        return public_uploads::serve(&jail, link, base, parts, body).await;
+    }
+    let path = below(parts.uri.path(), base)?;
     if parts.method == Method::OPTIONS {
         return Ok(options(link));
     }
     if link.is_drop() {
-        return drop_in(&jail, parts, body, &path).await;
+        return drop_in(&jail, link, parts, body, &path).await;
     }
     let (inner, at_root) = match &file {
         Some(name) if path.is_empty() => (name.clone(), false),
@@ -619,17 +689,8 @@ async fn serve(
             if at_root {
                 return Err(forbidden());
             }
-            let there = jail.at(&inner).await?.is_some();
-            if there && !link.may(UPDATE) || !there && !link.may(CREATE) {
-                return Err(forbidden());
-            }
-            let writing = if there {
-                None
-            } else {
-                let key = jail.root.path.clone() + "/" + &inner;
-                Some(Writing::begin(jail.root.drive_id, key).ok_or_else(forbidden)?)
-            };
-            if writing.is_some() && !link.may(UPDATE) {
+            let place = jail.place(link, &parts.headers, &inner).await?;
+            if !place.replaces && !link.may(UPDATE) {
                 headers.insert(header::IF_NONE_MATCH, HeaderValue::from_static("*"));
             }
             return jail.run(method, headers, body, &inner).await;
@@ -678,7 +739,7 @@ async fn serve(
 }
 
 /// The request's headers that mean something to the handler; not who sent it.
-fn inner_headers(headers: &HeaderMap) -> HeaderMap {
+pub(super) fn inner_headers(headers: &HeaderMap) -> HeaderMap {
     let mut out = headers.clone();
     for name in [
         "authorization",
@@ -735,30 +796,37 @@ async fn read(
 
 /// A link that only takes uploads. Nothing there is ever replaced, and an
 /// answer does not say whether a name was taken.
-async fn drop_in(jail: &Jail<'_>, parts: &Parts, body: Body, path: &str) -> Result<Response, No> {
-    let path = match nickname(&parts.headers)? {
-        Some(who) if path.is_empty() => who,
-        Some(who) => format!("{who}/{path}"),
-        None => path.to_owned(),
-    };
+async fn drop_in(
+    jail: &Jail<'_>,
+    link: &Link,
+    parts: &Parts,
+    body: Body,
+    path: &str,
+) -> Result<Response, No> {
     match parts.method.as_str() {
         "MKCOL" => {
-            jail.folder(&path).await?;
+            jail.folder(&dropped(&parts.headers, path)?).await?;
             Ok(plain(StatusCode::CREATED))
         }
         "PUT" if path.is_empty() => Err(StatusCode::FORBIDDEN.into()),
         "PUT" => {
-            if let Some((dir, _)) = path.rsplit_once('/') {
-                jail.folder(dir).await?;
-            }
-            let (name, _writing) = free_name(jail, &path).await?;
+            let place = jail.place(link, &parts.headers, path).await?;
             let mut headers = inner_headers(&parts.headers);
             headers.remove(header::IF_MATCH);
             headers.insert(header::IF_NONE_MATCH, HeaderValue::from_static("*"));
-            jail.run(Method::PUT, headers, body, &name).await
+            jail.run(Method::PUT, headers, body, &place.path).await
         }
         _ => Err(StatusCode::METHOD_NOT_ALLOWED.into()),
     }
+}
+
+/// Where an upload to `path` goes: into the folder of whoever says a name.
+fn dropped(headers: &HeaderMap, path: &str) -> Result<String, No> {
+    Ok(match nickname(headers)? {
+        Some(who) if path.is_empty() => who,
+        Some(who) => format!("{who}/{path}"),
+        None => path.to_owned(),
+    })
 }
 
 /// `path`, or the first number behind it that nobody has or is writing.

@@ -1,6 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { choices, makeFolders, numbered, pathBelow, upload } from './linkUploads';
 
+vi.mock('$lib/api/generated/openapi/sdk.gen', () => ({
+	getLinkAccess: vi.fn(),
+	setLinkAccess: vi.fn(),
+	getPublicLinkRights: async () => ({ part_size: 10 * 1024 * 1024 })
+}));
 vi.mock('$app/paths', () => ({ resolve: (p: string) => p, base: '/sub', assets: '' }));
 
 interface Call {
@@ -51,6 +56,50 @@ describe('uploads through a link', () => {
 			'X-NC-Nickname': 'J%C3%B6rg',
 			'X-OC-Mtime': '5'
 		});
+	});
+
+	// A proxy or the server may refuse one request of a gigabyte; and a part
+	// that got lost must not cost the whole file.
+	it('sends a large file in parts, and a lost part again', async () => {
+		vi.useFakeTimers();
+		const big = new File([new Uint8Array(21 * 1024 * 1024)], 'big.bin', { lastModified: 5000 });
+		let lost = false;
+		const calls = server((c) => {
+			if (c.url.endsWith('/2') && !lost) {
+				lost = true;
+				return 502;
+			}
+			// The name is taken: the parts stay, only the last step is repeated.
+			return c.headers.Destination?.endsWith('/d/big.bin') ? 412 : 201;
+		});
+		const done = upload('tok', 'd/big.bin', big, undefined, 'Jo');
+		await vi.runAllTimersAsync();
+		await done;
+		const parts = calls[0].url;
+		expect(parts).toMatch(/^\/sub\/public\.php\/dav\/uploads\/tok\/web-file-upload-[\d-]+$/);
+		expect(calls.map((c) => `${c.method} ${c.url.slice(parts.length)}`)).toEqual([
+			'MKCOL ',
+			'PUT /1',
+			'PUT /2',
+			'PUT /2',
+			'PUT /3',
+			'MOVE /.file',
+			'MOVE /.file'
+		]);
+		expect(calls[6].headers).toMatchObject({
+			Destination: '/sub/public.php/dav/files/tok/d/big%20(2).bin',
+			Overwrite: 'F',
+			'OC-Total-Length': String(big.size),
+			'X-NC-Nickname': 'Jo',
+			'X-OC-Mtime': '5'
+		});
+	});
+
+	it('takes its parts away when the server has no room', async () => {
+		const big = new File([new Uint8Array(11 * 1024 * 1024)], 'big.bin');
+		const calls = server((c) => (c.method === 'PUT' ? 507 : 201));
+		await expect(upload('tok', 'big.bin', big)).rejects.toThrow('507');
+		expect(calls.map((c) => c.method)).toEqual(['MKCOL', 'PUT', 'DELETE']);
 	});
 
 	// A visitor must never replace what somebody else put there.
