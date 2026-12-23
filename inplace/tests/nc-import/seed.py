@@ -492,6 +492,22 @@ class Seeder:
         for uid, expires in (("Alice", 1_700_000_000), ("Carol.Smith", 2_100_000_000)):
             self.sql(f"UPDATE oc_authtoken SET expires = {expires} WHERE uid = '{uid}' AND expires IS NOT NULL")
 
+    def share_settings(self):
+        """The administrator's rules for sharing, last: they bind from then
+        on. Set the way the settings page does; Nextcloud keeps the second
+        as `1`, the others as they are."""
+        gid = "Außer Haus"  # no valid Enoiko group name
+        self.occ("group:add", gid)
+        self.occ("group:adduser", gid, "Carol.Smith")
+        admin = Client(self.base, "admin", "CompatAdmin1!")
+        for key, value in (("shareapi_default_internal_expire_date", "no"), ("shareapi_default_expire_date", "yes"),
+                           ("shareapi_expire_after_n_days", "20"), ("link_defaultExpDays", "20"),
+                           ("shareapi_exclude_groups", "yes"),
+                           ("shareapi_exclude_groups_list", json.dumps([gid]))):
+            admin.request("POST", f"/ocs/v2.php/apps/provisioning_api/api/v1/config/apps/core/{key}", ok=(200,),
+                          body=urllib.parse.urlencode({"value": value}).encode(),
+                          headers={"Content-Type": "application/x-www-form-urlencoded"})
+
     def theming(self):
         """The administrator's own name, colours, logo and background."""
         for key, value in (("name", "Cloud of <b>Müller</b>"), ("slogan", "Alles an einem Ort"),
@@ -815,6 +831,7 @@ def main():
     s.tag_rules()
     s.oauth()
     s.theming()
+    s.share_settings()
     s.second_factors()
     for u in ACCOUNTS:
         if u.get("disabled"):

@@ -11,6 +11,7 @@ mod account;
 // Also read by the provisioning API (`cloud/users` `quota`).
 pub(crate) use account::parse_quota;
 mod activity;
+mod admin_settings;
 mod albums;
 mod comments;
 mod favorites;
@@ -234,6 +235,11 @@ async fn import(
     if let Some(notes) = theming::import(src, &dst).await? {
         println!("name, colours and logo of the instance: taken over");
         report::list("note", &notes);
+    }
+    if let Some(n) = admin_settings::import(src, &dst).await?
+        && n > 0
+    {
+        println!("{n} settings of the administrator for sharing: taken over");
     }
     let mut failed = 0u8;
     if all {

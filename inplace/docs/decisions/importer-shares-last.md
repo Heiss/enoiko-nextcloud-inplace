@@ -31,6 +31,16 @@ reused: its members would get what was not meant for them. Nextcloud's
 `admin` group is a role in Enoiko and only comes over when something is
 shared with it.
 
+**The administrator's settings for sharing come first**, with the first
+account and once (`nc_instance.settings_taken`, step 117): otherwise people
+could share under looser rules until the last step. Only those Enoiko acts on
+([app config](nc-app-config.md)) are taken. Nextcloud 35.0.4 stores some
+switches as `1` and others as `yes` (measured); Enoiko gets `yes` for both.
+Where a list names a group that is called differently in Enoiko, the list
+follows when the group is made, and `admin` becomes a group when a list names
+it. Until the groups are there, a rule that allows sharing only to or within
+groups lets nobody share.
+
 **Shares** become grants with the role the
 [share API](nc-share-api.md) gives the same permission bits, made by whoever
 made them there, with their expiry date. Recipients are not notified.

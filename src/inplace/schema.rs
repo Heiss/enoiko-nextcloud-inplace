@@ -1288,6 +1288,14 @@ const STEPS: &[(i32, &str)] = &[
                 CHECK (kind IN ('member', 'share', 'dav', 'reminder', 'photo', 'album',
                                 'own_name', 'lock', 'favorite'));",
     ),
+    (
+        117,
+        // settings_taken: the administrator's sharing settings came over
+        // (src/inplace/import/admin_settings.rs). A setting that is not in
+        // nc_appconfig may as well have been reset in Enoiko.
+        "ALTER TABLE inplace.nc_instance
+            ADD COLUMN settings_taken BOOLEAN NOT NULL DEFAULT FALSE;",
+    ),
     // 200-299: the photo catalogue (src/inplace/photos/).
     (
         200,

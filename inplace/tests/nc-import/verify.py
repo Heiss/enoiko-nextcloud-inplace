@@ -21,6 +21,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from datetime import date, timedelta
 from email.utils import parsedate_to_datetime
 from pathlib import Path
 
@@ -360,7 +361,7 @@ def shares(base: str, want: dict):
     same(sql("SELECT g.name, g.description, string_agg(u.username, ',' ORDER BY u.username)"
              " FROM auth.subject_groups g JOIN auth.subject_group_members m ON m.group_id = g.id"
              " JOIN auth.users u ON u.id = m.member_user_id GROUP BY 1, 2 ORDER BY 1"),
-         "Buero-2.-OG|Büro 2. OG|alice,bob\nfamily||bob,carol.smith", "groups and their members")
+         "Ausser-Haus|Außer Haus|carol.smith\nBuero-2.-OG|Büro 2. OG|alice,bob\nfamily||bob,carol.smith", "groups and their members")
     same(sql("SELECT n.note FROM inplace.nc_grant_notes n JOIN storage.role_grants g ON g.id = n.grant_id"),
          "The plan is in here", "the note on a share with a person")
     same(sql("SELECT t.name, string_agg(g.group_name, ',') FROM inplace.nc_systemtag_groups g"
@@ -467,9 +468,18 @@ def shares(base: str, want: dict):
                             headers={"Content-Type": "application/x-www-form-urlencoded"})
     same(s, 200, "an imported app password may share")
     if s == 200:
-        new = json.loads(body)["ocs"]["data"]["id"]
+        made_now = json.loads(body)["ocs"]["data"]
+        new = made_now["id"]
+        same(made_now["expiration"], f"{date.today() + timedelta(20)} 23:59:59",
+             "a new link ends when the administrator said")
         check(int(new) > 1_000_000, "new shares have numbers Nextcloud never gave", new)
         alice.request("DELETE", f"{api}/{new}", ok=(200,))
+
+    # The group she is in has another name in Enoiko.
+    s, _ = Client(base, "Carol.Smith", users["Carol.Smith"]["app_passwords"][0]).request(
+        "POST", f"{api}?format=json", body=b"path=/empty.bin&shareType=3",
+        headers={"Content-Type": "application/x-www-form-urlencoded"})
+    same(s, 403, "who may not share still may not")
 
     print("  a second run changes nothing, also not what was changed in Enoiko")
     sql(f"DELETE FROM storage.role_grants WHERE resource_id = '{folder['/Documents']}'")
@@ -651,7 +661,15 @@ def scenario(server: Server, want: dict):
             break
         time.sleep(0.5)
     same(theming(base), want["theming"], "name, colours, logo and background")
+    # Nextcloud keeps some switches as 1, which is not how the others say "on".
+    settings = "SELECT configkey || '=' || configvalue FROM inplace.nc_appconfig ORDER BY 1"
+    check("6 settings of the administrator" in out, "the report counts the settings for sharing", out)
+    same(sql(settings).splitlines(), sorted([
+        "link_defaultExpDays=20", "shareapi_default_expire_date=yes", "shareapi_default_internal_expire_date=no",
+        "shareapi_exclude_groups=yes", r'shareapi_exclude_groups_list=["Au\u00dfer Haus"]',
+        "shareapi_expire_after_n_days=20"]), "the administrator's settings for sharing")
     # An administrator's change, here back to the default, outlives later runs.
+    sql("DELETE FROM inplace.nc_appconfig WHERE configkey = 'shareapi_default_internal_expire_date'")
     sql("DELETE FROM inplace.nc_theming; DELETE FROM inplace.nc_theming_images")
     same(sql("SELECT DISTINCT quiet FROM probe.seen"), "on", "the import leaves no activities")
     sql("DROP SCHEMA probe CASCADE")
@@ -700,6 +718,7 @@ def scenario(server: Server, want: dict):
     same(code, 0, "import --replace")
     check("1 OAuth2 clients, two-factor sign-in (TOTP)" in out, "the report names both", out)
     same(sql("SELECT COUNT(*) FROM inplace.nc_theming"), "0", "the theming is taken over once")
+    check("shareapi_default_internal_expire_date" not in sql(settings), "so are the settings for sharing", "")
     m = re.search(r"(\d+) files in .*?(\d+) already stored\), (\d+) old versions", out)
     check(bool(m) and int(m[1]) + int(m[3]) == int(m[2]), "no content is read twice", out)
     server.stop()  # it still knows the deleted account (playbook)
