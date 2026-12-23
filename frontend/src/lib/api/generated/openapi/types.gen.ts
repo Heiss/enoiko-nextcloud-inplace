@@ -7119,6 +7119,44 @@ export type ThemeDiagnosticDto = {
 };
 
 /**
+ * What an administrator can set. Empty: the default.
+ */
+export type ThemingDto = {
+    /**
+     * `#rrggbb`; without one the background has the primary colour.
+     */
+    background_color?: string;
+    imprint_url?: string;
+    /**
+     * What the apps call this server.
+     */
+    name?: string;
+    /**
+     * `#rrggbb`
+     */
+    primary_color?: string;
+    privacy_url?: string;
+    slogan?: string;
+    /**
+     * Where the name leads.
+     */
+    url?: string;
+};
+
+/**
+ * The settings and what is uploaded beside them.
+ */
+export type ThemingStateDto = {
+    has_background: boolean;
+    has_logo: boolean;
+    /**
+     * Rises with every change; part of the pictures' addresses.
+     */
+    revision: number;
+    settings: ThemingDto;
+};
+
+/**
  * Thumbnail-moka occupancy snapshot. Separate struct from the
  * file-content moka one because the granularity differs: each
  * thumbnail entry is one encoded WebP/AVIF payload keyed by
@@ -9728,6 +9766,114 @@ export type UpdateTagRuleResponses = {
 };
 
 export type UpdateTagRuleResponse = UpdateTagRuleResponses[keyof UpdateTagRuleResponses];
+
+export type GetThemingData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/admin/nextcloud/theming';
+};
+
+export type GetThemingResponses = {
+    /**
+     * The settings
+     */
+    200: ThemingStateDto;
+};
+
+export type GetThemingResponse = GetThemingResponses[keyof GetThemingResponses];
+
+export type PutThemingData = {
+    body: ThemingDto;
+    path?: never;
+    query?: never;
+    url: '/api/admin/nextcloud/theming';
+};
+
+export type PutThemingErrors = {
+    /**
+     * Not a colour, a web address or a short text
+     */
+    400: ApiErrorBody;
+};
+
+export type PutThemingError = PutThemingErrors[keyof PutThemingErrors];
+
+export type PutThemingResponses = {
+    /**
+     * The settings as stored
+     */
+    200: ThemingStateDto;
+};
+
+export type PutThemingResponse = PutThemingResponses[keyof PutThemingResponses];
+
+export type DeleteThemingImageData = {
+    body?: never;
+    path: {
+        /**
+         * `logo` or `background`
+         */
+        kind: string;
+    };
+    query?: never;
+    url: '/api/admin/nextcloud/theming/{kind}';
+};
+
+export type DeleteThemingImageErrors = {
+    /**
+     * No such picture
+     */
+    404: ApiErrorBody;
+};
+
+export type DeleteThemingImageError = DeleteThemingImageErrors[keyof DeleteThemingImageErrors];
+
+export type DeleteThemingImageResponses = {
+    /**
+     * The settings
+     */
+    200: ThemingStateDto;
+};
+
+export type DeleteThemingImageResponse = DeleteThemingImageResponses[keyof DeleteThemingImageResponses];
+
+export type PutThemingImageData = {
+    /**
+     * The file, up to 5 MB
+     */
+    body?: unknown;
+    path: {
+        /**
+         * `logo` or `background`
+         */
+        kind: string;
+    };
+    query?: never;
+    url: '/api/admin/nextcloud/theming/{kind}';
+};
+
+export type PutThemingImageErrors = {
+    /**
+     * Not a picture, or too large
+     */
+    400: ApiErrorBody;
+    /**
+     * No such picture
+     */
+    404: ApiErrorBody;
+};
+
+export type PutThemingImageError = PutThemingImageErrors[keyof PutThemingImageErrors];
+
+export type PutThemingImageResponses = {
+    /**
+     * The settings
+     */
+    200: ThemingStateDto;
+};
+
+export type PutThemingImageResponse = PutThemingImageResponses[keyof PutThemingImageResponses];
 
 export type GetNotifyInfoData = {
     body?: never;

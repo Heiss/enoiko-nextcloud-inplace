@@ -116,5 +116,19 @@
 	"share.link_edit_failed": "実行できませんでした。名前が既に使われている可能性があります。",
 	"share.may_share_on": "再共有できます。クリックで禁止",
 	"share.may_share_off": "再共有できません。クリックで許可",
-	"share.not_yours": "共有できるのは所有者のみです。"
+	"share.not_yours": "共有できるのは所有者のみです。",
+	"theming.title": "アプリでの名前と色",
+	"theming.hint": "スマートフォンやパソコンの Nextcloud アプリに表示されるこのサーバーの情報です。空欄は既定値になります。",
+	"theming.name": "名前",
+	"theming.slogan": "スローガン",
+	"theming.url": "ウェブサイト",
+	"theming.imprint": "法的通知",
+	"theming.privacy": "プライバシーポリシー",
+	"theming.primary_color": "メインカラー",
+	"theming.background_color": "背景色",
+	"theming.logo": "ロゴ",
+	"theming.background": "背景画像",
+	"theming.default": "既定値を使用",
+	"theming.save": "名前と色を保存",
+	"theming.saved": "保存しました。アプリが次に接続したときに表示されます。"
 }

@@ -116,5 +116,19 @@
 	"share.link_edit_failed": "Não foi possível. Talvez o nome já esteja em uso.",
 	"share.may_share_on": "Pode voltar a partilhar. Clique para impedir",
 	"share.may_share_off": "Não pode voltar a partilhar. Clique para permitir",
-	"share.not_yours": "Só o proprietário pode partilhar isto."
+	"share.not_yours": "Só o proprietário pode partilhar isto.",
+	"theming.title": "Nome e cores nas aplicações",
+	"theming.hint": "O que as aplicações Nextcloud em telefones e computadores mostram deste servidor. Os campos vazios têm o valor predefinido.",
+	"theming.name": "Nome",
+	"theming.slogan": "Slogan",
+	"theming.url": "Site",
+	"theming.imprint": "Aviso legal",
+	"theming.privacy": "Política de privacidade",
+	"theming.primary_color": "Cor principal",
+	"theming.background_color": "Cor de fundo",
+	"theming.logo": "Logótipo",
+	"theming.background": "Imagem de fundo",
+	"theming.default": "Usar predefinição",
+	"theming.save": "Guardar nome e cores",
+	"theming.saved": "Guardado. As aplicações mostram-no na próxima ligação."
 }

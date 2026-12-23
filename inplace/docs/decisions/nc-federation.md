@@ -171,5 +171,5 @@ sender's discovery publishes; the trusted-servers list (`federation` app)
 is not needed for that. Remote mounts are fetched only from public
 addresses, like the push proxy.
 
-The importer moves existing federated shares only after step 3; until
-then they are reported as not moved.
+The importer moves existing federated shares
+([decision](importer-shares-last.md)).

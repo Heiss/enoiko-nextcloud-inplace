@@ -67,14 +67,32 @@ pub fn redirect(mime: &str) -> Response {
 
 /// `/core/img/<group>/<name>.svg`
 pub async fn icon(Path((group, name)): Path<(String, String)>) -> Response {
-    // The instance logo shares the address space (`crate::inplace::theming`).
-    let logo = crate::inplace::theming::picture(&group, &name).map(str::to_owned);
-    let Some(svg) = logo.or_else(|| {
-        name.strip_suffix(".svg")
-            .and_then(|name| draw(&format!("{group}/{name}")))
-    }) else {
-        return StatusCode::NOT_FOUND.into_response();
-    };
+    // The instance's logo shares the address space (`theming`).
+    match crate::inplace::theming::picture(&group, &name) {
+        Some(logo) => picture(logo.to_owned()),
+        None => answer(&format!("{group}/{name}")),
+    }
+}
+
+/// `/apps/<app>/img/<name>.svg`
+pub async fn of_app(Path((app, name)): Path<(String, String)>) -> Response {
+    app_icon(&app, &name)
+}
+
+/// The same where the app's other addresses have a route of their own that
+/// would take these (`links`).
+pub fn app_icon(app: &str, name: &str) -> Response {
+    answer(&format!("{app}/img/{name}"))
+}
+
+fn answer(address: &str) -> Response {
+    match address.strip_suffix(".svg").and_then(draw) {
+        Some(svg) => picture(svg),
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+fn picture(svg: String) -> Response {
     (
         [
             (header::CONTENT_TYPE, "image/svg+xml"),
@@ -146,6 +164,43 @@ mod tests {
             assert_eq!(of_type(mime), name, "{mime}");
             assert!(draw(&format!("filetypes/{name}")).is_some(), "{name}");
         }
+    }
+
+    /// Clients show a broken picture where the layer names one it does not
+    /// draw, as it did for the activity's, the dashboard's and the
+    /// notifications' icons: every address in the layer's code has one.
+    #[test]
+    fn every_picture_the_layer_names_is_drawn() {
+        let mut dirs = vec![concat!(env!("CARGO_MANIFEST_DIR"), "/src/inplace").into()];
+        let mut seen = 0;
+        while let Some(dir) = dirs.pop() {
+            for entry in std::fs::read_dir::<std::path::PathBuf>(dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    dirs.push(path);
+                } else if path.extension().is_some_and(|e| e == "rs") {
+                    let code = std::fs::read_to_string(&path).unwrap();
+                    for (end, _) in code.match_indices(".svg") {
+                        let start = code[..end]
+                            .rfind(|c: char| !(c.is_ascii_alphanumeric() || "/_-".contains(c)))
+                            .map_or(0, |i| i + 1);
+                        let address = code[start..end].trim_start_matches('/');
+                        let name = match address.split_once('/') {
+                            Some(("core", rest)) => rest.strip_prefix("img/"),
+                            Some(("apps", rest)) if rest.contains("/img/") => Some(rest),
+                            _ => None,
+                        };
+                        // The logo is `theming`'s.
+                        let Some(name) = name.filter(|n| *n != "logo/logo") else {
+                            continue;
+                        };
+                        assert!(draw(name).is_some(), "{name} in {}", path.display());
+                        seen += 1;
+                    }
+                }
+            }
+        }
+        assert!(seen > 30, "{seen}");
     }
 
     #[test]

@@ -116,5 +116,19 @@
 	"share.link_edit_failed": "नहीं हो सका। शायद यह नाम पहले से है।",
 	"share.may_share_on": "आगे साझा कर सकते हैं। रोकने के लिए क्लिक करें",
 	"share.may_share_off": "आगे साझा नहीं कर सकते। अनुमति देने के लिए क्लिक करें",
-	"share.not_yours": "इसे केवल स्वामी साझा कर सकता है।"
+	"share.not_yours": "इसे केवल स्वामी साझा कर सकता है।",
+	"theming.title": "ऐप्स में नाम और रंग",
+	"theming.hint": "फ़ोन और कंप्यूटर पर Nextcloud ऐप्स इस सर्वर के बारे में क्या दिखाते हैं। खाली फ़ील्ड में डिफ़ॉल्ट मान रहता है।",
+	"theming.name": "नाम",
+	"theming.slogan": "नारा",
+	"theming.url": "वेबसाइट",
+	"theming.imprint": "कानूनी सूचना",
+	"theming.privacy": "गोपनीयता नीति",
+	"theming.primary_color": "मुख्य रंग",
+	"theming.background_color": "पृष्ठभूमि का रंग",
+	"theming.logo": "लोगो",
+	"theming.background": "पृष्ठभूमि चित्र",
+	"theming.default": "डिफ़ॉल्ट का उपयोग करें",
+	"theming.save": "नाम और रंग सहेजें",
+	"theming.saved": "सहेजा गया। ऐप्स अगली बार कनेक्ट होने पर इसे दिखाएँगे।"
 }

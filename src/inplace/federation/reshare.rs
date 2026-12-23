@@ -33,8 +33,8 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use super::incoming::{Peer, notify, post_signed, remote_of};
-use super::outgoing::{self, Offer, endpoint_at, recipient};
+use super::incoming::{Peer, Server, notify, post_signed, remote_of};
+use super::outgoing::{self, Offer, recipient};
 use crate::application::dtos::share_dto::CreateShareDto;
 use crate::application::ports::share_ports::ShareUseCase;
 use crate::common::di::AppState;
@@ -111,6 +111,7 @@ fn rejected(reason: &'static str, peer: &Peer, id: &str) {
 
 #[derive(sqlx::FromRow)]
 struct Shared {
+    share_id: Uuid,
     created_by: Uuid,
     item_id: String,
     item_name: Option<String>,
@@ -120,15 +121,17 @@ struct Shared {
     shared_by: Option<String>,
 }
 
-async fn shared(pool: &PgPool, id: Uuid) -> Result<Option<Shared>, sqlx::Error> {
+/// A federated share of ours by the number the other server knows it by:
+/// its id, or Nextcloud's number for one the importer carried over.
+async fn shared(pool: &PgPool, provider_id: &str) -> Result<Option<Shared>, sqlx::Error> {
     sqlx::query_as(
-        "SELECT s.created_by, s.item_id, s.item_name, s.item_type, s.token,
+        "SELECT f.share_id, s.created_by, s.item_id, s.item_name, s.item_type, s.token,
                 f.share_with, f.shared_by
            FROM inplace.nc_federated_shares f
            JOIN storage.shares s ON s.id = f.share_id
-          WHERE f.share_id = $1",
+          WHERE COALESCE(f.provider_id, f.share_id::text) = $1",
     )
-    .bind(id)
+    .bind(provider_id)
     .fetch_optional(pool)
     .await
 }
@@ -156,10 +159,7 @@ pub(super) async fn requested(
         Value::Number(x) => x.to_string(),
         _ => return missing("senderId"),
     };
-    let Ok(id) = Uuid::parse_str(provider_id) else {
-        return unknown(provider_id);
-    };
-    let s = match shared(pool, id).await {
+    let s = match shared(pool, provider_id).await {
         Ok(Some(s)) => s,
         Ok(None) => return unknown(provider_id),
         Err(e) => {
@@ -193,7 +193,7 @@ pub(super) async fn requested(
         );
         return internal(base);
     }
-    let bits = match link_rights::of(pool, id).await {
+    let bits = match link_rights::of(pool, s.share_id).await {
         Ok(b) => b,
         Err(e) => {
             tracing::error!(target: "oxicloud::nc", "reshare request: {e}");
@@ -298,21 +298,20 @@ pub(crate) async fn revoked(
     let Some(remote) = remote_of(&shared_by) else {
         return;
     };
-    match endpoint_at(&remote).await {
-        Ok(endpoint) => {
-            notify(
-                pool,
-                &super::base(state),
-                &endpoint,
-                "RESHARE_UNDO",
-                &remote_id,
-                &token,
-                REVOKED,
-            )
-            .await;
-        }
-        Err(e) => tracing::warn!(target: "oxicloud::nc", "reshare revoke not delivered: {e}"),
-    }
+    let to = Server {
+        remote: &remote,
+        endpoint: "",
+    };
+    notify(
+        pool,
+        &super::base(state),
+        to,
+        "RESHARE_UNDO",
+        &remote_id,
+        &token,
+        REVOKED,
+    )
+    .await;
 }
 
 /// `RESHARE_UNDO`: the asking server withdrew a reshare it asked us for,
@@ -325,10 +324,7 @@ pub(super) async fn undo(
     secret: &str,
     base: &str,
 ) -> Response {
-    let Ok(id) = Uuid::parse_str(provider_id) else {
-        return unknown(provider_id);
-    };
-    let ours = match shared(pool, id).await {
+    let ours = match shared(pool, provider_id).await {
         Ok(s) => s.filter(|s| s.shared_by.is_some()),
         Err(e) => {
             tracing::error!(target: "oxicloud::nc", "reshare undo: {e}");
@@ -345,13 +341,16 @@ pub(super) async fn undo(
             return not_found();
         }
         if let Some(svc) = state.applications.share_service.as_ref()
-            && let Err(e) = svc.delete_shared_link(id, s.created_by).await
+            && let Err(e) = svc.delete_shared_link(s.share_id, s.created_by).await
         {
             tracing::error!(target: "oxicloud::nc", "reshare undo: {e}");
             return internal(base);
         }
         return (StatusCode::CREATED, Json(json!([]))).into_response();
     }
+    let Ok(id) = Uuid::parse_str(provider_id) else {
+        return unknown(provider_id);
+    };
     let theirs: Result<Option<(String, String)>, _> = sqlx::query_as(
         "SELECT r.token, m.remote FROM inplace.nc_federated_reshares r
            JOIN inplace.nc_remote_shares m ON m.id = r.remote_share_id
@@ -648,26 +647,29 @@ pub(crate) async fn withdraw(state: &AppState, r: &Reshare) -> Result<(), sqlx::
     };
     let base = super::base(state);
     if let Some((_, remote)) = recipient(&r.share_with) {
-        match endpoint_at(&remote).await {
-            Ok(endpoint) => {
-                notify(
-                    pool,
-                    &base,
-                    &endpoint,
-                    "SHARE_UNSHARED",
-                    &r.provider_id,
-                    &r.token,
-                    UNSHARED,
-                )
-                .await;
-            }
-            Err(e) => tracing::warn!(target: "oxicloud::nc", "reshare unshare not delivered: {e}"),
-        }
+        let to = Server {
+            remote: &remote,
+            endpoint: "",
+        };
+        notify(
+            pool,
+            &base,
+            to,
+            "SHARE_UNSHARED",
+            &r.provider_id,
+            &r.token,
+            UNSHARED,
+        )
+        .await;
     }
+    let owner = Server {
+        remote: &r.received.remote,
+        endpoint: &r.received.endpoint,
+    };
     notify(
         pool,
         &base,
-        &r.received.endpoint,
+        owner,
         "RESHARE_UNDO",
         &r.provider_id,
         &r.token,

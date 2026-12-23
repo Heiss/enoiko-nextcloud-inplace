@@ -9,6 +9,7 @@ Standard library only.
 from __future__ import annotations
 
 import argparse
+import base64
 import hashlib
 import json
 import os
@@ -26,6 +27,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from client import Client, oauth_token, q, totp  # noqa: E402
 from idp import Idp, browse  # noqa: E402
+from peer import FILE, Peer  # noqa: E402
 
 CLI = os.environ["NC_IMPORT_CLI"]
 # The rehearsal runs it next to a live Nextcloud, in a container.
@@ -96,8 +98,10 @@ class Server:
 
     def start(self):
         with open(os.environ["NC_IMPORT_SERVER_LOG"], "ab") as log:
+            # Not for the importer: its report says when this is missing.
             self.process = subprocess.Popen([CLI, "--config", self.config], stdout=log, stderr=log,
-                                            start_new_session=True)
+                                            start_new_session=True, env={
+                                                **os.environ, "ENOIKO_NEXTCLOUD_ALLOW_LOCAL_REMOTE_SERVERS": "true"})
         for _ in range(180):
             if self.process.poll() is not None:
                 raise SystemExit("enoiko exited during startup")
@@ -202,7 +206,8 @@ def compare(base: str, uid: str, want: dict):
         check(login(base, uid, "Wrong" + want["password"]) in (401, 403), f"{uid}: a wrong password is refused")
 
     # ── files: the same tree, ids, dates, sizes ──────────────────────────
-    got = c.tree()
+    # What another server shares is not Nextcloud's to list: see federated().
+    got = {p: f for p, f in c.tree().items() if p.split("/")[0] != "From afar"}
     same([sorted(got.keys() - want["tree"].keys()), sorted(want["tree"].keys() - got.keys())], [[], []],
          f"{uid}: same paths (too many, missing)")
     for path, w in want["tree"].items():
@@ -412,7 +417,8 @@ def shares(base: str, want: dict):
     same(sql("SELECT item_name, max_downloads, download_count, m.label, m.note, to_char(r.expires_at"
              " AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS') FROM storage.shares s"
              " JOIN inplace.nc_share_meta m ON m.share_id = s.id"
-             " JOIN storage.role_grants r ON r.subject_id = s.id ORDER BY 1"),
+             " JOIN storage.role_grants r ON r.subject_id = s.id"
+             " WHERE s.id NOT IN (SELECT share_id FROM inplace.nc_federated_shares) ORDER BY 1"),
          "Music|||For the band||2099-12-31 23:59:59".replace("|||", "||0|")
          + "\narchive.zip||0|||\ndup||0|||\nletter.odt||0|||\nplan.md|3|1||Please read|", "links in detail")
 
@@ -459,6 +465,53 @@ def shares(base: str, want: dict):
     code, out = cli("shares", *FROM)
     same((code, sql(GRANTS)), (0, before), "second run")
     check("0 shares, 0 public links" in out, "second run imports nothing", out)
+
+
+def federated(base: str, want: dict):
+    """Shares with other servers go on, and neither those servers nor their
+    accounts notice: tokens stay, and so does the number Nextcloud gave a
+    share, by which the other server names it."""
+    print("  shares with another server go on")
+    other = Peer(want["federated"]["peer"])
+    other.secrets |= {"remote0secret", "remote1secret"}
+    api = "/ocs/v2.php/apps/files_sharing/api/v1"
+    try:
+        alice, gina = (Client(base, u, want["users"][u]["app_passwords"][0]) for u in ("Alice", "gina"))
+
+        def sent() -> dict:
+            _, body = alice.request("GET", f"{api}/shares?format=json&path=/Documents/plan.md")
+            return {s["share_with"]: s for s in json.loads(body)["ocs"]["data"] if s["share_type"] == 6}
+        shares = sent()
+        same({w: (s["token"], s["permissions"]) for w, s in shares.items()},
+             {s["with"]: (s["token"], 19) for s in want["federated"]["sent"]}, "shares with another server")
+        carla, dora = want["federated"]["sent"]
+        same(fetch(f"{base}/public.php/webdav/", "PROPFIND", headers={
+            "Depth": "0", "Authorization": "Basic " + base64.b64encode(f"{carla['token']}:".encode()).decode()})[0],
+            207, "the other server reaches what was shared with it")
+        same(other.tell(base, "SHARE_DECLINED", dora["id"], "wrong"), 400, "a wrong secret takes nothing back")
+        same(other.tell(base, "SHARE_DECLINED", dora["id"], dora["token"]), 201, "the other server gives a share back")
+        same(list(sent()), [carla["with"]], "which is gone here, too")
+        alice.request("DELETE", f"{api}/shares/{shares[carla['with']]['id']}", ok=(200,))
+
+        tree = gina.tree()
+        check("From afar/hello.txt" in tree, "a share from another server is where it was", str(sorted(tree)))
+        _, body = gina.request("GET", f"{gina.files}/From%20afar/hello.txt")
+        same(body, FILE, "a file on another server")
+        _, body = gina.request("GET", f"{api}/remote_shares/pending?format=json")
+        waiting = json.loads(body)["ocs"]["data"]
+        same([(w["name"], w["remote_id"], w["owner"]) for w in waiting], [("/Later", "41", "Carla Remote")],
+             "a share nobody accepted yet")
+        _, body = gina.request("GET", "/ocs/v2.php/apps/notifications/api/v2/notifications?format=json")
+        same([n["object_id"] for n in json.loads(body)["ocs"]["data"] if n["object_type"] == "remote_share"],
+             [w["id"] for w in waiting], "it can still be accepted from the notification")
+        gina.request("DELETE", f"{api}/remote_shares/pending/{waiting[0]['id']}", ok=(200,))
+        same(other.tell(base, "SHARE_UNSHARED", "40", "remote0secret"), 201, "the other server takes its share back")
+        check("From afar" not in gina.tree(), "which is gone here, too", "")
+        same([(t["notificationType"], t["providerId"], t["notification"]["sharedSecret"]) for t in other.told],
+             [("SHARE_UNSHARED", carla["id"], carla["token"]), ("SHARE_DECLINED", "41", "remote1secret")],
+             "what the other server is told, by the names it knows")
+    finally:
+        other.stop()
 
 
 def tag_rules(base: str, want: dict):
@@ -660,6 +713,7 @@ def scenario(server: Server, want: dict):
     sign_ins(base, idp)
     print("shares, the last step")
     shares(base, want)
+    federated(base, want)
     tag_rules(base, want)
     for uid, w in users.items():
         if "activities" in w:

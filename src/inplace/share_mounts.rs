@@ -160,6 +160,61 @@ struct Row {
     granted_by: Uuid,
 }
 
+impl Row {
+    /// Taken out of the tree by the recipient (see [`load`]).
+    fn hidden(&self) -> bool {
+        self.target.as_deref() == Some("")
+    }
+
+    fn into_mount(self) -> Mount {
+        Mount {
+            target: self.target.unwrap_or_default(),
+            is_folder: self.resource_type == "folder",
+            resource_id: self.resource_id,
+            name: self.name,
+            owner_uid: self.owner_uid,
+            role: self.role,
+            resharable: self.resharable,
+            grant_id: self.grant_id,
+            stime: self.stime,
+            group_name: self.group_name,
+            owner_id: self.owner_id,
+            granted_by: self.granted_by,
+        }
+    }
+}
+
+/// The incoming shares the caller took out of their tree, each with the
+/// place it would come back to.
+pub(super) async fn hidden(state: &AppState, recipient: Uuid) -> Result<Vec<Mount>, AppError> {
+    let rows = load(&*pool(state)?, recipient).await?;
+    Ok(rows
+        .into_iter()
+        .filter(Row::hidden)
+        .map(|r| {
+            let mut m = r.into_mount();
+            m.target = format!("/{}", m.name);
+            m
+        })
+        .collect())
+}
+
+/// Put a hidden share back: forgotten, it is placed anew like a share that
+/// just arrived.
+pub(super) async fn restore(state: &AppState, recipient: Uuid, m: &Mount) -> Result<(), AppError> {
+    sqlx::query(
+        "DELETE FROM inplace.nc_share_targets
+          WHERE recipient_id = $1 AND resource_type = $2 AND resource_id = $3 AND target IS NULL",
+    )
+    .bind(recipient)
+    .bind(if m.is_folder { "folder" } else { "file" })
+    .bind(m.resource_id)
+    .execute(&*pool(state)?)
+    .await
+    .map_err(db_error)?;
+    Ok(())
+}
+
 /// The caller's incoming user shares, with their target paths, placing new
 /// ones first. Shares of the caller's own items, trashed items and hidden
 /// mounts are left out.
@@ -170,24 +225,13 @@ pub async fn mounts(state: &Arc<AppState>, session: &NcSession) -> Result<Vec<Mo
     let mut out = Vec::new();
     let mut unplaced = Vec::new();
     for r in rows {
-        let m = Mount {
-            target: r.target.clone().unwrap_or_default(),
-            is_folder: r.resource_type == "folder",
-            resource_id: r.resource_id,
-            name: r.name,
-            owner_uid: r.owner_uid,
-            role: r.role,
-            resharable: r.resharable,
-            grant_id: r.grant_id,
-            stime: r.stime,
-            group_name: r.group_name,
-            owner_id: r.owner_id,
-            granted_by: r.granted_by,
-        };
-        match r.target {
-            Some(t) if !t.is_empty() => out.push(m),
-            Some(_) => {}
-            None => unplaced.push(m),
+        let hidden = r.hidden();
+        let placed = r.target.is_some();
+        let m = r.into_mount();
+        match (placed, hidden) {
+            (true, false) => out.push(m),
+            (true, true) => {}
+            (false, _) => unplaced.push(m),
         }
     }
     if !unplaced.is_empty() {

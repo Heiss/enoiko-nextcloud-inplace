@@ -37,12 +37,12 @@ fn ocs_err(statuscode: u16, message: &str) -> serde_json::Value {
 
 pub async fn handle_capabilities_v1(State(state): State<Arc<AppState>>) -> Response {
     tracing::debug!("[NC] capabilities v1 requested, returning payload");
-    capabilities_response(&state, 1)
+    capabilities_response(&state, 1).await
 }
 
 pub async fn handle_capabilities_v2(State(state): State<Arc<AppState>>) -> Response {
     tracing::debug!("[NC] capabilities v2 requested, returning payload");
-    capabilities_response(&state, 2)
+    capabilities_response(&state, 2).await
 }
 
 /// Pre-serialized capabilities bodies, `[v1, v2]`. The payload is
@@ -53,7 +53,7 @@ pub async fn handle_capabilities_v2(State(state): State<Arc<AppState>>) -> Respo
 /// once; a poll is a `Bytes` refcount bump.
 static CAPABILITIES_BODIES: std::sync::OnceLock<[bytes::Bytes; 2]> = std::sync::OnceLock::new();
 
-fn capabilities_response(state: &AppState, ocs_version: u8) -> Response {
+async fn capabilities_response(state: &AppState, ocs_version: u8) -> Response {
     let bodies = CAPABILITIES_BODIES.get_or_init(|| {
         let base_url = state.core.config.base_url();
         let emulated = state.core.config.nextcloud.emulated_version;
@@ -74,6 +74,8 @@ fn capabilities_response(state: &AppState, ocs_version: u8) -> Response {
         })
     });
     let body = bodies[usize::from(ocs_version != 1)].clone();
+    // inplace seam: the instance's own name, colours and logo (src/inplace/theming.rs).
+    let body = crate::inplace::theming::themed(state, body, ocs_version).await;
     (
         [(axum::http::header::CONTENT_TYPE, "application/json")],
         body,

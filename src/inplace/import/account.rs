@@ -17,6 +17,7 @@ use crate::domain::entities::app_password::{AppPassword, AppPasswordOrigin};
 use crate::domain::entities::user::{FederationKind, User, UserRole};
 use crate::domain::repositories::drive_repository::DriveRepository;
 use crate::infrastructure::repositories::pg::transaction_utils::retry_on_deadlock;
+use crate::inplace::federation::incoming::{self, Known};
 use crate::inplace::shares::nextcloud_app_password_scopes;
 
 /// An account as Nextcloud describes it.
@@ -218,6 +219,9 @@ pub async fn import(
     pim::import(src, dst, &acc.uid, id, &mut rep).await?;
     if src.has_table("recent_contact").await? {
         pim::recent(src, dst, &acc.uid, id, &mut rep).await?;
+    }
+    if src.has_table("share_external").await? {
+        received(src, dst, &acc.uid, id, &mut rep).await?;
     }
     online_status(src, dst, &acc.uid, id).await?;
     dashboard(src, dst, &acc.uid, id).await?;
@@ -577,6 +581,46 @@ async fn dashboard(src: &Source, dst: &Target, uid: &str, user: Uuid) -> Result<
         .await
         .map(|_| ())
         .map_err(|e| format!("dashboard: {e}"))
+}
+
+/// What other servers shared with the account. It needs nobody else here.
+async fn received(
+    src: &Source,
+    dst: &Target,
+    uid: &str,
+    user: Uuid,
+    rep: &mut Report,
+) -> Result<(), String> {
+    let rows = src
+        .rows(
+            "SELECT int(share_type) AS share_type, remote, remote_id, refresh_token AS secret, \
+                    name, owner, mountpoint, int(accepted) AS accepted \
+             FROM {share_external} WHERE \"user\" = ? ORDER BY id",
+            &[Arg::S(uid)],
+        )
+        .await?;
+    for r in rows {
+        let Some(secret) = r.opt("secret").filter(|_| r.int("share_type") == 0) else {
+            rep.notes.push(format!(
+                "'{}', shared from another server, is not imported",
+                r.text("name")
+            ));
+            continue;
+        };
+        let known = Known {
+            remote: r.text("remote"),
+            remote_id: r.text("remote_id"),
+            secret,
+            name: r.text("name"),
+            owner_name: r.text("owner"),
+            mountpoint: r.opt("mountpoint").filter(|_| r.int("accepted") == 1),
+        };
+        incoming::adopt(&dst.pool, user, &known)
+            .await
+            .map_err(|e| format!("Enoiko database: {e}"))?;
+        rep.received += 1;
+    }
+    Ok(())
 }
 
 /// The online status and its message (decision `nc-user-status.md`). Not the
