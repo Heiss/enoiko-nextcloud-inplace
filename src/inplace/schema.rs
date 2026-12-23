@@ -2084,6 +2084,21 @@ const STEPS: &[(i32, &str)] = &[
              created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
          );",
     ),
+    (
+        217,
+        // The links in the mails of invitations, `scheduling::links`: whom a
+        // token answers for. Without `expires_at` the event has no end.
+        "CREATE TABLE inplace.nc_invitations (
+             token        TEXT PRIMARY KEY,
+             organizer_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+             ical_uid     TEXT NOT NULL,
+             attendee     TEXT NOT NULL,
+             occurrence   TEXT,
+             expires_at   TIMESTAMPTZ
+         );
+         CREATE INDEX nc_invitations_event
+             ON inplace.nc_invitations (organizer_id, ical_uid, attendee);",
+    ),
 ];
 
 /// Arbitrary, fixed: the advisory-lock key of the layer's migrator.

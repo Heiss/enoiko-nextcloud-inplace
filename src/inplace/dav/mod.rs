@@ -20,7 +20,7 @@ pub(in crate::inplace) mod albums;
 pub mod archive;
 pub mod calendar_page;
 pub(in crate::inplace) mod calendar_settings;
-mod calendars;
+pub(in crate::inplace) mod calendars;
 pub mod checksums;
 mod collection;
 pub mod comments;
@@ -192,6 +192,8 @@ pub fn routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
             );
     }
 
+    public = public.merge(super::scheduling::links::routes());
+
     Router::new().merge(root).merge(protected).merge(public)
 }
 
@@ -250,7 +252,7 @@ fn system_principal_href() -> String {
     format!("{}/remote.php/dav/principals/system/system/", base())
 }
 
-fn principal_href(uid: &str) -> String {
+pub(in crate::inplace) fn principal_href(uid: &str) -> String {
     format!("{}/remote.php/dav/principals/users/{}/", base(), seg(uid))
 }
 
@@ -272,7 +274,7 @@ fn multistatus_response(body: String) -> Response {
     r
 }
 
-fn status(code: StatusCode) -> Response {
+pub(in crate::inplace) fn status(code: StatusCode) -> Response {
     code.into_response()
 }
 

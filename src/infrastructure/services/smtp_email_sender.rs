@@ -92,6 +92,14 @@ impl SmtpEmailSender {
 
 #[async_trait]
 impl EmailSender for SmtpEmailSender {
+    async fn send_invitation(
+        &self,
+        message: EmailMessage,
+        event: crate::inplace::scheduling::Invitation,
+    ) -> Result<EmailSendOutcome, DomainError> {
+        crate::inplace::scheduling::by_smtp(&self.transport, &self.from, message, event).await
+    }
+
     async fn send(&self, message: EmailMessage) -> Result<EmailSendOutcome, DomainError> {
         let to: Mailbox = message.to.parse().map_err(|e| {
             DomainError::new(

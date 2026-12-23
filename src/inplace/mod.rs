@@ -61,6 +61,7 @@ pub mod recommendations;
 pub mod reminders;
 pub mod reshare;
 mod rich_workspace;
+pub mod scheduling;
 pub mod schema;
 mod share_mail;
 pub mod share_mounts;

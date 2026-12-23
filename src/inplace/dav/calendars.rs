@@ -14,7 +14,7 @@ use std::sync::Arc;
 use axum::{
     extract::{Request, State},
     http::StatusCode,
-    response::Response,
+    response::{IntoResponse, Response},
 };
 use uuid::Uuid;
 
@@ -35,6 +35,7 @@ use crate::application::ports::calendar_ports::{
 };
 use crate::common::di::AppState;
 use crate::inplace::language::{self, Name};
+use crate::inplace::scheduling;
 use crate::inplace::subscriptions::{self, Subscription};
 use crate::interfaces::middleware::auth::CurrentCaller;
 
@@ -164,6 +165,9 @@ pub async fn handle(State(state): State<Arc<AppState>>, req: Request) -> Respons
                 )]))
             }
             "REPORT" => super::multistatus_response(xml::multistatus(&[])),
+            "POST" if cal_uri == OUTBOX => scheduling::outbox(&state, caller, req)
+                .await
+                .unwrap_or_else(|e| e.into_response()),
             "MKCOL" | "MKCALENDAR" => super::status(StatusCode::METHOD_NOT_ALLOWED),
             _ => super::status(StatusCode::FORBIDDEN),
         };
@@ -264,7 +268,16 @@ pub async fn handle(State(state): State<Arc<AppState>>, req: Request) -> Respons
         .answer(&state)
         .await;
     }
+    let changes = matches!(req.method().as_str(), "PUT" | "DELETE");
+    let owner = calendars
+        .list
+        .iter()
+        .find(|c| c.calendar.id == id.to_string())
+        .and_then(|c| c.calendar.owner_id.parse::<Uuid>().ok());
     let rest = object.join("/");
+    if let ([name], true, None, Some(owner)) = (object, changes, subscription, owner) {
+        return scheduling::forward(&state, pool, req, id, owner, name.clone(), &href).await;
+    }
     forward_keeping_headers(&state, pool, req, id, rest, &href).await
 }
 
@@ -481,7 +494,7 @@ impl View<'_> {
 /// Forward to upstream, keeping the client's `VCALENDAR` header lines
 /// (`super::vcal_header`): captured on `PUT`, dropped on `DELETE` and
 /// `MOVE`, put back in `GET` bodies and in multistatus `calendar-data`.
-pub(super) async fn forward_keeping_headers(
+pub(in crate::inplace) async fn forward_keeping_headers(
     state: &Arc<AppState>,
     pool: &sqlx::PgPool,
     req: Request,
@@ -557,7 +570,7 @@ pub(super) async fn forward_keeping_headers(
 }
 
 /// Largest calendar object a client PUTs or GETs through the front.
-pub(super) const MAX_OBJECT: usize = 64 * 1024 * 1024;
+pub(in crate::inplace) const MAX_OBJECT: usize = 64 * 1024 * 1024;
 
 struct Calendars {
     list: Vec<AccessibleCalendar>,

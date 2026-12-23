@@ -2977,7 +2977,7 @@ mod wire_shape_tests {
     //!
     //! The three NC-specific traps this guards:
     //!
-    //!   - `D:getlastmodified` MUST be RFC 1123 HTTP-date (` +0000`).
+    //!   - `D:getlastmodified` MUST be RFC 1123 HTTP-date (` GMT`).
     //!     NC desktop + mobile parse via `strptime("%a, %d %b %Y %H:%M:%S %z")`.
     //!   - `D:creationdate` MUST be RFC 3339 with the `+00:00` suffix.
     //!   - `nc:creation_time` + `nc:upload_time` MUST be INTEGER Unix
@@ -3048,7 +3048,7 @@ mod wire_shape_tests {
     fn nc_file_response_emits_rfc1123_getlastmodified() {
         let xml = render_file_response(fixture_file());
         assert!(
-            xml.contains("Wed, 15 Nov 2023 22:13:20 +0000"),
+            xml.contains("Wed, 15 Nov 2023 22:13:20 GMT"),
             "NC getlastmodified not in RFC 1123 shape; XML:\n{xml}"
         );
     }
