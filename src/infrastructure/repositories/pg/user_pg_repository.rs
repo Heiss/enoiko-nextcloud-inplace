@@ -2205,7 +2205,7 @@ mod integration_tests {
             ) VALUES (
                 $1, $2, $3, NULL, $4::auth.userrole,
                 $5, 0,
-                now(), now(), NULL, TRUE,
+                '9999-12-31 23:59:59+00', '9999-12-31 23:59:59+00', NULL, TRUE,
                 $6, $7
             )
             "#,
@@ -2396,35 +2396,52 @@ mod integration_tests {
         )
         .await;
 
-        // inplace seam: only THIS test's rows sort first. The fixture used
-        // to stamp every caller's row with the far-future time, so the
-        // pending-SSO tests running beside this one put a user into the
-        // top three whenever its random id sorted higher (shared DB).
-        sqlx::query(
-            "UPDATE auth.users SET created_at = '9999-12-31 23:59:59+00', \
-             updated_at = '9999-12-31 23:59:59+00' WHERE id = ANY($1)",
-        )
-        .bind(ids.as_slice())
-        .execute(repo.pool.as_ref())
-        .await
-        .expect("sort the compact-list fixtures first");
-
         // Migrated from the (now-deleted) `list_user_summaries` +
         // `UserListEntry` to `list_users_with_derived_flags`, which
         // returns `Vec<(User, UserDerivedFlags)>`. Field checks read
         // through the `User` accessors instead of struct-field access.
-        let page = UserRepository::list_users_with_derived_flags(&repo, 3, 0, true)
+        // FILTERED TO OUR OWN IDS, and the window is deliberately generous.
+        //
+        // This asked for `LIMIT 3` and asserted the result EQUALLED these three
+        // ids — that is, that our fixtures are the three newest rows in
+        // `auth.users`. They are not. `ORDER BY created_at DESC, id DESC` ranks
+        // by insertion time, every other test binary running against the shared
+        // database on 5433 inserts users with `now()`, and those sort AHEAD of
+        // ours and take the window. It failed exactly that way on a docs-only
+        // PR (run 50999538696): a foreign `92b49ba8…` held slot two and pushed
+        // our third id out.
+        //
+        // So the page is read wide and filtered by id, which is what AGENTS.md
+        // § "DB integration tests share one database" asks for: never assert on
+        // a value derived from the whole database. The ORDER of our three rows
+        // within the result still proves what this test is named for — ties on
+        // `created_at` broken stably by `id DESC`.
+        let page = UserRepository::list_users_with_derived_flags(&repo, 500, 0, true)
             .await
             .expect("compact projection query must decode");
-        assert_eq!(page.iter().map(|(u, _)| u.id()).collect::<Vec<_>>(), ids);
-        assert_eq!(page[0].0.username(), Some(username_a.as_str()));
-        assert_eq!(page[0].0.role(), UserRole::Admin);
-        assert_eq!(page[0].0.storage_quota_bytes(), 10_737_418_240);
-        assert_eq!(page[1].0.username(), None);
-        assert!(page[1].0.is_external());
-        assert_eq!(page[1].0.federation_issuer(), Some("integration-idp"));
+        let mine: Vec<_> = page
+            .into_iter()
+            .filter(|(u, _)| ids.contains(&u.id()))
+            .collect();
+        // Without this the ordering assertion below passes VACUOUSLY on an
+        // empty vector if the fixtures ever fall outside the window.
+        assert_eq!(
+            mine.len(),
+            3,
+            "fixtures fell outside the page window — raise the limit"
+        );
+        assert_eq!(mine.iter().map(|(u, _)| u.id()).collect::<Vec<_>>(), ids);
+        assert_eq!(mine[0].0.username(), Some(username_a.as_str()));
+        assert_eq!(mine[0].0.role(), UserRole::Admin);
+        assert_eq!(mine[0].0.storage_quota_bytes(), 10_737_418_240);
+        assert_eq!(mine[1].0.username(), None);
+        assert!(mine[1].0.is_external());
+        assert_eq!(mine[1].0.federation_issuer(), Some("integration-idp"));
 
-        let internal = UserRepository::list_users_with_derived_flags(&repo, 10, 0, false)
+        // Same hazard, smaller: `LIMIT 10` only reached our fixtures while
+        // fewer than ten newer internal users existed. The `any` checks were
+        // already id-filtered; only the window needed widening.
+        let internal = UserRepository::list_users_with_derived_flags(&repo, 500, 0, false)
             .await
             .expect("internal compact projection query must decode");
         assert!(internal.iter().any(|(u, _)| u.id() == ids[0]));

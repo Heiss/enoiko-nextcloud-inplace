@@ -1065,6 +1065,17 @@ impl AppServiceFactory {
             ),
         );
 
+        let transfer_service = Arc::new(
+            crate::application::services::transfer_service::TransferService::new(
+                repos.folder_repository.clone(),
+                repos.file_read_repository.clone(),
+                file_management_service.clone(),
+                folder_service.clone(),
+                authz.clone(),
+                mount_router.clone(),
+            ),
+        );
+
         tracing::info!("Application services initialized");
 
         ApplicationServices {
@@ -1072,6 +1083,7 @@ impl AppServiceFactory {
             folder_service_concrete: folder_service.clone(),
             // Traits for abstraction
             folder_service,
+            transfer_service,
             file_upload_service,
             delta_upload_service,
             file_retrieval_service,
@@ -1571,12 +1583,17 @@ impl AppServiceFactory {
     /// database is up — the triggers are always installed, and an undrained
     /// queue grows unboundedly while folder ETags freeze. Fire-and-forget on
     /// the maintenance pool, like the trash cleanup job.
-    fn start_tree_etag_flush_job(&self, maintenance_pool: &Arc<PgPool>) {
+    fn start_tree_etag_flush_job(
+        &self,
+        maintenance_pool: &Arc<PgPool>,
+        wakeup: crate::infrastructure::services::pg_queue_notifier::QueueWakeup,
+    ) {
         let service =
             crate::infrastructure::services::tree_etag_flush_service::TreeEtagFlushService::new(
                 maintenance_pool.clone(),
                 self.config.storage.tree_etag_flush_ms,
-            );
+            )
+            .with_wakeup(wakeup);
         service.start_flush_job();
         tracing::info!("Tree-ETag flush service initialized");
     }
@@ -1695,6 +1712,7 @@ impl AppServiceFactory {
         maintenance_pool: &Arc<PgPool>,
         core: &CoreServices,
         content_index: Option<(Arc<TantivyContentIndex>, bool)>,
+        wakeup: crate::infrastructure::services::pg_queue_notifier::QueueWakeup,
     ) {
         match content_index {
             Some((index, needs_reseed)) => {
@@ -1706,6 +1724,7 @@ impl AppServiceFactory {
                     self.config.content_search.max_extract_file_bytes,
                     self.config.content_search.max_text_bytes,
                 )
+                .with_wakeup(wakeup)
                 .start(needs_reseed);
                 tracing::info!("Content-index worker initialized");
             }
@@ -2502,7 +2521,11 @@ impl AppServiceFactory {
 
             storage_usage_service = Some(storage_usage.clone());
 
-            self.start_tree_etag_flush_job(&maintenance_pool);
+            let queue_notifier =
+                crate::infrastructure::services::pg_queue_notifier::PgQueueNotifier::spawn(
+                    maintenance_pool.clone(),
+                );
+            self.start_tree_etag_flush_job(&maintenance_pool, queue_notifier.tree_etag_wakeup());
 
             // Session janitor — bulk-deletes `auth.sessions` rows past
             // the retention window (90 days beyond `expires_at`). Runs
@@ -2515,7 +2538,12 @@ impl AppServiceFactory {
 
             self.start_db_pool_monitor(&pool);
 
-            self.start_content_index_job(&maintenance_pool, &core, content_index);
+            self.start_content_index_job(
+                &maintenance_pool,
+                &core,
+                content_index,
+                queue_notifier.search_index_wakeup(),
+            );
 
             grant_cleanup_service = if core.config.features.grant_cleanup.enabled {
                 // Self-registering constructor chain. Grant-cleanup owns
@@ -4690,6 +4718,7 @@ pub struct ApplicationServices {
     pub folder_service_concrete: Arc<FolderService>,
     // Traits for abstraction
     pub folder_service: Arc<FolderService>,
+    pub transfer_service: Arc<crate::application::services::transfer_service::TransferService>,
     pub file_upload_service: Arc<FileUploadService>,
     pub delta_upload_service:
         Arc<crate::application::services::delta_upload_service::DeltaUploadService>,

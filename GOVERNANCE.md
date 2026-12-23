@@ -48,6 +48,43 @@ already happens. These are the obligations that are actually scarce:
 - **Leave the project better documented than you found it.** A decision that
   lives only in your head is a bus-factor problem being recreated.
 
+## Important axes when reviewing
+
+The first four are [`VISION.md`](VISION.md)'s axes, in the form a reviewer
+needs them. The next two are how we keep those true over time. The last is
+about the people doing the work, and it is here on purpose: a project nobody
+enjoys contributing to has no reviewers to apply the rest.
+
+- **Resilience** — Enoiko stores people's data: no change may risk losing or
+  corrupting it. **Absolute**, not traded against anything.
+- **Security** — never introduce a weakness. Prefer deny-by-default over
+  assert-later; AuthZ belongs in the service layer, never a handler.
+  **Absolute.**
+- **Performance** — measured at 10k users, not on a dev instance. Watch the
+  complexity of the hot paths: listing, thumbnails and auth. A per-row query
+  there is a real regression even when it looks harmless.
+- **Privacy** — end-to-end encryption is the target, so a design that assumes
+  the server can always read plaintext is building something we will have to
+  undo.
+- **Covered by tests** — a *regression* ships with a test that would have
+  caught it, in the **same** pull request; a *feature* ships with coverage of
+  the behaviour it adds. The strict form, and which layer the test belongs in,
+  is in [`AGENTS.md`](AGENTS.md) § "Every regression gets its own coverage".
+- **Maintainability** — the code must stay simple and cheap to change. Never
+  duplicate logic: extract it before writing the second call site
+  ([`AGENTS.md`](AGENTS.md) names the home for each layer).
+- **Enjoyment** — take pleasure in working on this. Nobody here is paid to
+  contribute, so a review that is slow, curt or dismissive costs more than the
+  bug it catches: it costs the next contribution, and then the one after. Say
+  what is good before what is wrong, explain the *why* rather than issuing a
+  verdict, and leave people glad they sent it. This is not a licence to wave
+  things through — the axes above still hold — but a correct review delivered
+  badly has only done half its job.
+
+**Where two of the technical axes conflict, resilience and security win, and
+the cost is documented.** That sentence is the point of the list — without it a reviewer
+weighing "faster but slightly riskier" has nothing to decide with.
+
 ## Deciding whether to accept a pull request
 
 In order. The first failing gate is the answer, and the reviewer says which

@@ -13,6 +13,7 @@ import { fetchAsset } from '$lib/utils/assets';
  */
 import { apiFetch } from '$lib/api/client';
 import { getCsrfHeaders } from '$lib/api/csrf';
+import { layerStrings } from '$lib/inplace/strings';
 
 // Keep in sync with the locale files in static/locales (and, post-cutover,
 // frontend/static/locales). Mirrors AVAILABLE_LOCALES in the language selector.
@@ -199,6 +200,7 @@ async function loadDict(locale: string): Promise<Dict> {
 		console.error('i18n: failed to load locale', locale, err);
 		dicts[locale] = {};
 	}
+	dicts[locale] = { ...dicts[locale], ...(await layerStrings(locale)) };
 	return dicts[locale];
 }
 
