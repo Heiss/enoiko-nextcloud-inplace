@@ -56,7 +56,7 @@ visitors may do, up to only uploading
 ([links that take uploads](nc-resharing-and-link-uploads.md)). Such a link
 never has a grant on the folder, not even while it is imported. The right to
 share on comes over with a share, too.
-`/index.php/s/<token>` and `…/download` lead to the link's page.
+`/index.php/s/<token>` leads to the link's page, `…/download` to its content as on Nextcloud 35 (`links.rs`).
 
 **Shares with other servers go on without them noticing**
 ([federation](nc-federation.md)). The other server mounts a share with its

@@ -321,6 +321,20 @@ def fetch(url: str, method="GET", body=None, headers=None) -> tuple[int, bytes, 
         return e.code, e.read(), e.url
 
 
+class _Stay(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+def where_to(url: str) -> str:
+    """Where a redirect points, without following it."""
+    try:
+        with urllib.request.build_opener(_Stay).open(url, timeout=60) as r:
+            return r.headers.get("Location", "")
+    except urllib.error.HTTPError as e:
+        return e.headers.get("Location", "")
+
+
 GRANTS = """SELECT COALESCE(u.username, g.name) || ' ' || r.resource_type || ' ' ||
   COALESCE(o.id::text, c.uri, b.uri) || ' ' || r.role || ' by ' || w.username
   FROM storage.role_grants r JOIN auth.users w ON w.id = r.granted_by
@@ -417,8 +431,12 @@ def shares(base: str, want: dict):
         if s["password"]:
             same(fetch(f"{api}/verify", "POST", {"password": "Wrong-1!"})[0], 401, "wrong link password")
             same(fetch(f"{api}/verify", "POST", {"password": s["password"]})[0], 200, "link password")
-        for old in (f"/index.php/s/{s['token']}", f"/s/{s['token']}/download"):
-            same(fetch(base + old)[2], f"{base}/s/{s['token']}", f"{old} leads to the link's page")
+        old = f"/index.php/s/{s['token']}"
+        same(fetch(base + old)[2], f"{base}/s/{s['token']}", f"{old} leads to the link's page")
+        # `…/download` leads to the content, as on Nextcloud 35, or to the page of a link
+        # with a password. Not followed: fetching the file would count against its limit.
+        want = f"/s/{s['token']}" if s["password"] else f"/public.php/dav/files/{s['token']}"
+        same(where_to(f"{base}/s/{s['token']}/download"), want, "/download leads to the content")
     same(sql("SELECT item_name, max_downloads, download_count, m.label, m.note, to_char(r.expires_at"
              " AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS') FROM storage.shares s"
              " JOIN inplace.nc_share_meta m ON m.share_id = s.id"
