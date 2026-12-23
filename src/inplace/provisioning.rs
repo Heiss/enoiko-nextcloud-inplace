@@ -66,6 +66,8 @@ const DETAILS_V1: &str = "/ocs/v1.php/cloud/users/details";
 const DETAILS_V2: &str = "/ocs/v2.php/cloud/users/details";
 const USER_V1: &str = "/ocs/v1.php/cloud/users/{userid}";
 const USER_V2: &str = "/ocs/v2.php/cloud/users/{userid}";
+const USER_MAILS_V1: &str = "/ocs/v1.php/cloud/users/{userid}/additional_mail";
+const USER_MAILS_V2: &str = "/ocs/v2.php/cloud/users/{userid}/additional_mail";
 const ENABLE_V1: &str = "/ocs/v1.php/cloud/users/{userid}/enable";
 const ENABLE_V2: &str = "/ocs/v2.php/cloud/users/{userid}/enable";
 const DISABLE_V1: &str = "/ocs/v1.php/cloud/users/{userid}/disable";
@@ -110,7 +112,9 @@ enum Who {
     Roster,
 }
 
-const POLICIES: [(&str, &str, Who); 54] = [
+const POLICIES: [(&str, &str, Who); 56] = [
+    ("PUT", USER_MAILS_V1, Who::AdminWrite),
+    ("PUT", USER_MAILS_V2, Who::AdminWrite),
     ("GET", USERS_V1, Who::AdminRead),
     ("GET", USERS_V2, Who::AdminRead),
     ("POST", USERS_V1, Who::AdminWrite),
@@ -216,6 +220,8 @@ pub fn routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
             .route(group_users, get(group_members));
     }
     inner
+        .route(USER_MAILS_V1, put(edit_mails))
+        .route(USER_MAILS_V2, put(edit_mails))
         .route(APPS_V1, get(super::apps::list))
         .route(APPS_V2, get(super::apps::list))
         .route(APP_V1, get(super::apps::one))
@@ -856,6 +862,115 @@ pub(super) async fn may_modify(
     Ok(c.role.outranks(t.role))
 }
 
+/// Refuse to change `what` of an account the caller does not outrank.
+async fn outranked(
+    state: &AppState,
+    auth: &AuthUser,
+    a: &Account,
+    uri: &Uri,
+    what: &str,
+) -> Result<(), Response> {
+    match may_modify(state, auth.id, a.id).await {
+        Ok(true) => Ok(()),
+        Ok(false) => {
+            tracing::info!(
+                target: "audit",
+                event = "nc_provisioning.rejected",
+                reason = "rank",
+                caller_id = %auth.id,
+                target_id = %a.id,
+                what,
+                "👮🏻‍♂️ change of an account refused: the caller does not outrank it",
+            );
+            Err(fail(uri, 403, ""))
+        }
+        Err(e) => Err(refused(uri, &e, 101)),
+    }
+}
+
+/// Set the address of an account, or take it away; `false`: another account
+/// has it. An administrator's word counts as its confirmation, as it does
+/// for the accounts they create.
+async fn set_email(pool: &PgPool, id: Uuid, email: &str) -> Result<bool, sqlx::Error> {
+    let done = sqlx::query(
+        "UPDATE auth.users u
+            SET email = CASE WHEN $2 = '' THEN $3 ELSE $2 END,
+                email_verified_at = CASE WHEN $2 = '' THEN NULL ELSE now() END,
+                updated_at = now()
+          WHERE id = $1 AND lower(email) <> $2
+            AND NOT ($2 = '' AND email LIKE '%@no-email.invalid')
+            AND NOT EXISTS (SELECT 1 FROM auth.users o
+                             WHERE o.id <> $1 AND lower(o.email) = $2)",
+    )
+    .bind(id)
+    .bind(email)
+    .bind(format!("{}@no-email.invalid", Uuid::new_v4()))
+    .execute(pool)
+    .await;
+    match done {
+        Ok(done) if done.rows_affected() > 0 => Ok(true),
+        // It was so already, or somebody else has it.
+        Ok(_) => {
+            sqlx::query_scalar(
+                "SELECT NOT EXISTS (SELECT 1 FROM auth.users WHERE id <> $1 AND lower(email) = $2)",
+            )
+            .bind(id)
+            .bind(email)
+            .fetch_one(pool)
+            .await
+        }
+        Err(sqlx::Error::Database(e)) if e.is_unique_violation() => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
+/// Add to the further addresses of an account; `false`: it has it already.
+async fn add_mail(pool: &PgPool, id: Uuid, email: &str) -> Result<bool, sqlx::Error> {
+    let own: Option<bool> =
+        sqlx::query_scalar("SELECT lower(email) = $2 FROM auth.users WHERE id = $1")
+            .bind(id)
+            .bind(email)
+            .fetch_optional(pool)
+            .await?;
+    if own == Some(true) {
+        return Ok(false);
+    }
+    super::profile::add_mail(pool, id, email).await
+}
+
+/// `PUT cloud/users/{userid}/additional_mail`: `key` is one of the further
+/// addresses; without a `value` it is taken away.
+async fn edit_mails(
+    State(state): State<Arc<AppState>>,
+    auth: AuthUser,
+    Path(uid): Path<String>,
+    uri: Uri,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    let pool = pool_or_500!(state, uri);
+    let p = params(&uri, &headers, &body);
+    let Some(a) = try_db!(account(pool, &uid).await, uri) else {
+        return fail(&uri, 998, "");
+    };
+    if let Err(r) = outranked(&state, &auth, &a, &uri, "address").await {
+        return r;
+    }
+    let text = |k: &str| {
+        p.get(k)
+            .map(|v| v.trim().to_lowercase())
+            .unwrap_or_default()
+    };
+    if !text("value").is_empty() {
+        return fail(&uri, 101, "");
+    }
+    try_db!(
+        super::profile::remove_mail(pool, a.id, &text("key")).await,
+        uri
+    );
+    ok(&uri, json!([]))
+}
+
 /// `PUT cloud/users/{userid}` with `key` and `value`.
 async fn edit_user(
     State(state): State<Arc<AppState>>,
@@ -875,20 +990,8 @@ async fn edit_user(
     let value = p.get("value").cloned().unwrap_or_default();
     match key {
         "display" | "displayname" => {
-            match may_modify(&state, auth.id, a.id).await {
-                Ok(true) => {}
-                Ok(false) => {
-                    tracing::info!(
-                        target: "audit",
-                        event = "nc_provisioning.rejected",
-                        reason = "rank",
-                        caller_id = %auth.id,
-                        target_id = %a.id,
-                        "👮🏻‍♂️ display name change refused: the caller does not outrank the account",
-                    );
-                    return fail(&uri, 403, "");
-                }
-                Err(e) => return refused(&uri, &e, 101),
+            if let Err(r) = outranked(&state, &auth, &a, &uri, "display name").await {
+                return r;
             }
             if value.trim().is_empty() {
                 return fail(&uri, 101, "");
@@ -909,9 +1012,25 @@ async fn edit_user(
                 Err(e) => refused(&uri, &e, 101),
             }
         }
-        // Enoiko changes an address only through its own confirmation
-        // flow (decision nc-provisioning.md).
-        "email" => fail(&uri, 101, ""),
+        "email" | "additional_mail" => {
+            let value = value.trim().to_lowercase();
+            if !(value.is_empty() && key == "email" || super::share_mail::valid(&value)) {
+                return fail(&uri, 101, "");
+            }
+            if let Err(r) = outranked(&state, &auth, &a, &uri, "address").await {
+                return r;
+            }
+            let done = if key == "email" {
+                try_db!(set_email(pool, a.id, &value).await, uri)
+            } else {
+                try_db!(add_mail(pool, a.id, &value).await, uri)
+            };
+            if done {
+                ok(&uri, json!([]))
+            } else {
+                fail(&uri, 101, "")
+            }
+        }
         _ => edit_profile(&state, pool, &auth, &a, &uri, key, &value).await,
     }
 }
@@ -941,20 +1060,8 @@ async fn edit_profile(
     }) else {
         return fail(uri, 113, "");
     };
-    match may_modify(state, auth.id, a.id).await {
-        Ok(true) => {}
-        Ok(false) => {
-            tracing::info!(
-                target: "audit",
-                event = "nc_provisioning.rejected",
-                reason = "rank",
-                caller_id = %auth.id,
-                target_id = %a.id,
-                "👮🏻‍♂️ profile change refused: the caller does not outrank the account",
-            );
-            return fail(uri, 403, "");
-        }
-        Err(e) => return refused(uri, &e, 101),
+    if let Err(r) = outranked(state, auth, a, uri, "profile").await {
+        return r;
     }
     let kept;
     let change = if scope {

@@ -162,9 +162,10 @@ fn class_of(kind: TagRuleCheckKind) -> String {
 async fn tags(pool: &PgPool, whose: Whose) -> Result<Vec<(i64, String)>, AppError> {
     sqlx::query_as(
         "SELECT id, name FROM inplace.nc_systemtags
-          WHERE $1 OR (user_visible AND user_assignable) ORDER BY LOWER(name)",
+          WHERE $1 OR inplace.nc_may_assign_tag(id, $2) ORDER BY LOWER(name)",
     )
     .bind(whose == Whose::Everyone)
+    .bind(whose.user())
     .fetch_all(pool)
     .await
     .map_err(db_error)

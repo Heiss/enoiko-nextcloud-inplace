@@ -143,5 +143,7 @@
 	"theming.background": "Image de fond",
 	"theming.default": "Valeur par défaut",
 	"theming.save": "Enregistrer le nom et les couleurs",
-	"theming.saved": "Enregistré. Les applications l’afficheront à leur prochaine connexion."
+	"theming.saved": "Enregistré. Les applications l’afficheront à leur prochaine connexion.",
+	"share.link_access_request": "Demander des fichiers, un dossier par nom",
+	"share.drop_name_needed": "Votre nom"
 }

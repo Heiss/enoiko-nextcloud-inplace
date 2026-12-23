@@ -26,6 +26,13 @@ user shares as role grants under `/api/grants`, but no OCS share API.
 * `label`, `note` and `hideDownload`, which upstream does not store, are
   kept in `inplace.nc_share_meta` (layer schema step 5), so an edit is
   never silently dropped. The row goes with the link.
+* The note on a share with a person or group is kept beside its grant
+  (`inplace.nc_grant_notes`, layer schema step 220,
+  `src/inplace/share_notes.rs`) and comes over with the importer. Over DAV
+  `nc:note` tells it to the recipients, on the shared item and on what is in
+  it, and to the visitors of a link. Of several shares of one item each adds a
+  line. Nextcloud answers an empty `nc:note` where there is none; Enoiko
+  leaves it out.
 * A share's `id` is a number, as on Nextcloud: clients parse it as an
   integer (the Android library's `remoteId` is a `long`). Shares here are
   UUIDs of several tables, so `inplace.nc_share_ids` (layer schema step

@@ -125,6 +125,15 @@ impl CalendarService {
         }
         Ok(CalendarAccess::Read)
     }
+
+    /// Which entries of a calendar the caller sees, and how much of them.
+    async fn sight(
+        &self,
+        calendar_id: &str,
+        caller_id: Uuid,
+    ) -> Result<crate::inplace::event_privacy::Sight, DomainError> {
+        crate::inplace::event_privacy::sight(&self.authz, calendar_id, caller_id).await
+    }
 }
 
 impl CalendarUseCase for CalendarService {
@@ -327,6 +336,9 @@ impl CalendarUseCase for CalendarService {
         let may_replace = self
             .has_calendar_perm(&event.calendar_id, user_id, Permission::Update)
             .await?;
+        self.sight(&event.calendar_id, user_id)
+            .await?
+            .may_replace(&event.ical_data)?;
         match self
             .calendar_storage
             .upsert_ical_objects(event, may_replace)
@@ -366,6 +378,8 @@ impl CalendarUseCase for CalendarService {
             .await?;
         self.require_calendar_perm(&calendar_id, user_id, Permission::Update)
             .await?;
+        // Whoever does not see it does not change it either.
+        self.get_event(event_id, user_id).await?;
         self.calendar_storage.update_event(event_id, update).await
     }
 
@@ -380,7 +394,7 @@ impl CalendarUseCase for CalendarService {
         self.require_calendar_perm(&calendar_id, user_id, Permission::Update)
             .await?;
 
-        let event = self.calendar_storage.get_event(event_id).await?;
+        let event = self.get_event(event_id, user_id).await?;
         if event.recurrence_id.is_some() {
             // Deleting one override removes only that occurrence; the
             // master and the rest of the series stay.
@@ -414,7 +428,10 @@ impl CalendarUseCase for CalendarService {
         if !allowed {
             return Err(DomainError::not_found("Event", event_id));
         }
-        Ok(event)
+        self.sight(&event.calendar_id, user_id)
+            .await?
+            .of(event)
+            .ok_or_else(|| DomainError::not_found("Event", event_id))
     }
 
     async fn get_event_by_ical_uid(
@@ -430,9 +447,12 @@ impl CalendarUseCase for CalendarService {
         if !allowed {
             return Err(DomainError::not_found("Calendar", calendar_id));
         }
-        self.calendar_storage
+        let sight = self.sight(calendar_id, user_id).await?;
+        Ok(self
+            .calendar_storage
             .find_event_by_ical_uid(calendar_id, ical_uid)
-            .await
+            .await?
+            .and_then(|e| sight.of(e)))
     }
 
     async fn get_events_by_ical_uids(
@@ -451,9 +471,11 @@ impl CalendarUseCase for CalendarService {
         if ical_uids.is_empty() {
             return Ok(Vec::new());
         }
+        let sight = self.sight(calendar_id, user_id).await?;
         self.calendar_storage
             .find_events_by_ical_uids(calendar_id, ical_uids)
             .await
+            .map(|found| sight.all(found))
     }
 
     async fn list_events(
@@ -470,16 +492,19 @@ impl CalendarUseCase for CalendarService {
         if !allowed {
             return Err(DomainError::not_found("Calendar", calendar_id));
         }
+        let sight = self.sight(calendar_id, user_id).await?;
         if limit.is_some() || offset.is_some() {
             let limit = limit.unwrap_or(100);
             let offset = offset.unwrap_or(0);
             self.calendar_storage
                 .list_events_by_calendar_paginated(calendar_id, limit, offset)
                 .await
+                .map(|found| sight.all(found))
         } else {
             self.calendar_storage
                 .list_events_by_calendar(calendar_id)
                 .await
+                .map(|found| sight.all(found))
         }
     }
 
@@ -501,7 +526,8 @@ impl CalendarUseCase for CalendarService {
         if !allowed {
             return Err(DomainError::not_found("Calendar", calendar_id));
         }
-        Ok(self.calendar_storage.stream_events_uid_order(calendar_id))
+        let sight = self.sight(calendar_id, user_id).await?;
+        Ok(sight.stream(self.calendar_storage.stream_events_uid_order(calendar_id)))
     }
 
     async fn get_events_in_range(
@@ -518,9 +544,11 @@ impl CalendarUseCase for CalendarService {
         if !allowed {
             return Err(DomainError::not_found("Calendar", calendar_id));
         }
+        let sight = self.sight(calendar_id, user_id).await?;
         self.calendar_storage
             .get_events_in_time_range(calendar_id, &start, &end)
             .await
+            .map(|found| sight.all(found))
     }
 
     // ─── Todo (VTODO) operations — #754 ──────────────────────────
@@ -540,9 +568,12 @@ impl CalendarUseCase for CalendarService {
         if !allowed {
             return Err(DomainError::not_found("Calendar", calendar_id));
         }
-        self.calendar_storage
+        let sight = self.sight(calendar_id, user_id).await?;
+        Ok(self
+            .calendar_storage
             .find_todo_by_ical_uid(calendar_id, ical_uid)
-            .await
+            .await?
+            .and_then(|e| sight.of(e)))
     }
 
     async fn get_todos_by_ical_uids(
@@ -561,9 +592,11 @@ impl CalendarUseCase for CalendarService {
         if ical_uids.is_empty() {
             return Ok(Vec::new());
         }
+        let sight = self.sight(calendar_id, user_id).await?;
         self.calendar_storage
             .find_todos_by_ical_uids(calendar_id, ical_uids)
             .await
+            .map(|found| sight.all(found))
     }
 
     async fn get_todos_in_range(
@@ -580,9 +613,11 @@ impl CalendarUseCase for CalendarService {
         if !allowed {
             return Err(DomainError::not_found("Calendar", calendar_id));
         }
+        let sight = self.sight(calendar_id, user_id).await?;
         self.calendar_storage
             .get_todos_in_time_range(calendar_id, &start, &end)
             .await
+            .map(|found| sight.all(found))
     }
 
     async fn stream_todos_uid_order(
@@ -603,7 +638,8 @@ impl CalendarUseCase for CalendarService {
         if !allowed {
             return Err(DomainError::not_found("Calendar", calendar_id));
         }
-        Ok(self.calendar_storage.stream_todos_uid_order(calendar_id))
+        let sight = self.sight(calendar_id, user_id).await?;
+        Ok(sight.stream(self.calendar_storage.stream_todos_uid_order(calendar_id)))
     }
 
     async fn delete_todo(&self, todo_id: &str, user_id: Uuid) -> Result<(), DomainError> {
@@ -635,6 +671,8 @@ impl CalendarUseCase for CalendarService {
             return Err(DomainError::not_found("Calendar", calendar_id));
         }
 
+        let sight = self.sight(calendar_id, user_id).await?;
+
         // Events first, then tasks. A UID is unique per calendar across
         // both kinds, so the order is a cost choice, not a semantic one:
         // events are the overwhelmingly common case.
@@ -643,12 +681,13 @@ impl CalendarUseCase for CalendarService {
             .find_event_by_ical_uid(calendar_id, ical_uid)
             .await?
         {
-            return Ok(Some(CalendarObject::Event(event)));
+            return Ok(sight.of(event).map(CalendarObject::Event));
         }
         Ok(self
             .calendar_storage
             .find_todo_by_ical_uid(calendar_id, ical_uid)
             .await?
+            .and_then(|todo| sight.of(todo))
             .map(CalendarObject::Todo))
     }
 

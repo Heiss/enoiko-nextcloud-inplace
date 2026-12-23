@@ -41,7 +41,9 @@ The rest stays behind. A line below is the place to look before adding it.
 | `group_admin` | a group's administrator cannot manage it | Enoiko only has administrators of the whole server |
 | `calendar_appt_*`, `calendar_proposal_*` | booking pages are gone | pages of the Calendar app |
 | `calendar_reminders` | the server announces events of its own accord | the alarms are in the events, which come over; phones and desktop calendars ring by themselves |
-| `dav_absence`, `calendar_invitations`, `schedulingobjects`, `calendar_resources*`, `calendar_rooms*` | out-of-office dates, invitations by mail, rooms | no scheduling in Enoiko |
+| `calendar_invitations` | links in invitations already sent | to be taken over with `scheduling::links::store` |
+| `schedulingobjects` | the inbox of invitations | already entered into the calendars |
+| `dav_absence`, `calendar_resources*`, `calendar_rooms*` | out-of-office dates, rooms | not in Enoiko |
 | `dav_cal_proxy` | managing somebody's calendars as a delegate | share the calendars instead |
 | calendars and objects in Nextcloud's trash | cannot be restored | no calendar trash; the report counts them |
 | `sharing_*` (empty in 35.0.4), `federated_*` (but `federated_reshares`), `calendars_federated`, `trusted_servers` | shares with groups on other servers, calendars and the list of trusted servers | Enoiko's federation has none of them |

@@ -143,5 +143,7 @@
 	"theming.background": "صورة الخلفية",
 	"theming.default": "استخدام الافتراضي",
 	"theming.save": "حفظ الاسم والألوان",
-	"theming.saved": "تم الحفظ. ستعرضه التطبيقات عند اتصالها التالي."
+	"theming.saved": "تم الحفظ. ستعرضه التطبيقات عند اتصالها التالي.",
+	"share.link_access_request": "طلب ملفات، مجلد لكل اسم",
+	"share.drop_name_needed": "اسمك"
 }

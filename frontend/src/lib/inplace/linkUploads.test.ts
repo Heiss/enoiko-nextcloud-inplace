@@ -143,7 +143,9 @@ describe('uploads through a link', () => {
 	});
 
 	it('offers upload only for folders', () => {
-		expect(choices('folder')).toContain('drop');
-		expect(choices('file')).not.toContain('drop');
+		for (const c of ['drop', 'request'] as const) {
+			expect(choices('folder')).toContain(c);
+			expect(choices('file')).not.toContain(c);
+		}
 	});
 });

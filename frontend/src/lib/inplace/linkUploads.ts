@@ -19,7 +19,7 @@ export type { LinkAccess, PublicLinkRightsDto };
 
 /** What can be chosen for a link; `custom` only comes from other apps. */
 export function choices(itemType: 'file' | 'folder'): LinkAccess[] {
-	return itemType === 'folder' ? ['read', 'edit', 'drop'] : ['read', 'edit'];
+	return itemType === 'folder' ? ['read', 'edit', 'drop', 'request'] : ['read', 'edit'];
 }
 
 export async function accessOf(shareId: string): Promise<LinkAccess> {

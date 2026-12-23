@@ -358,3 +358,34 @@ def test_the_fields_of_an_account(target):
     assert own.get(f"{base}/bob", params={"format": "json"}).status_code == 404
     admin = _session(target, "admin", "app_password")
     assert admin.get(f"{base}/bob", params={"format": "json"}).json()["ocs"]["data"] == fields
+
+
+def test_an_administrator_sets_addresses(target):
+    # Regression: 101 for `email` and 113 for `additional_mail`, so that
+    # scripts could not give an account its address.
+    s = _session(target, "admin")
+    base, j = f"{target['base_url']}/ocs/v2.php/cloud/users", {"format": "json"}
+    tag = uuid.uuid4().hex[:8]
+    user, mail = f"{base}/mail{tag}", f"{tag}@example.com"
+    s.post(base, data={"userid": f"mail{tag}", "password": PASSWORD})
+
+    def change(path="", **data):
+        return _meta(s.put(user + path, params=j, data=data))["statuscode"]
+
+    def now():
+        d = _data(s.get(user, params=j))
+        return d["email"], d["additional_mail"]
+
+    try:
+        assert change(key="email", value=mail.upper()) == 200
+        assert change(key="email", value="nonsense") == 101
+        assert change(key="additional_mail", value=f"a{mail}") == 200
+        assert change(key="additional_mail", value=f"b{mail}") == 200
+        for refused in (f"a{mail}", mail, "nonsense"):
+            assert change(key="additional_mail", value=refused) == 101
+        assert now() == (mail, [f"a{mail}", f"b{mail}"])
+        assert change("/additional_mail", key=f"a{mail}", value="") == 200
+        assert change(key="email", value="") == 200
+        assert now() == (None, [f"b{mail}"])
+    finally:
+        s.delete(user)
