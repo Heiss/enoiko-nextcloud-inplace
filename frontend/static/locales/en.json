@@ -187,6 +187,18 @@
     "section_sharing": "Sharing",
     "profile_sections": "Profile sections"
   },
+  "reminders": {
+    "set": "Set reminder",
+    "later_today": "Later today",
+    "tomorrow": "Tomorrow",
+    "weekend": "This weekend",
+    "next_week": "Next week",
+    "custom": "Custom date and time",
+    "is_set": "You will be reminded of {{name}}: {{when}}.",
+    "due": "Reminder set: {{when}}",
+    "clear": "Clear reminder",
+    "cleared": "No reminder for {{name}} any more."
+  },
   "photos": {
     "empty_state": "No photos yet",
     "empty_hint": "Upload images or videos to see them here",
@@ -2330,7 +2342,20 @@
     "op_between": "between",
     "op_between_not": "not between",
     "op_range": "in the {{version}} range",
-    "op_range_not": "not in the {{version}} range"
+    "op_range_not": "not in the {{version}} range",
+    "action": "Then",
+    "action_tag": "set tags",
+    "action_run": "run a command",
+    "events": "After",
+    "event_created": "File created",
+    "event_written": "Content written, also of a new file",
+    "event_renamed": "File renamed or moved",
+    "event_copied": "File copied",
+    "event_deleted": "File or folder deleted",
+    "event_tagged": "File tagged",
+    "command": "Command",
+    "command_hint": "It runs on the server. %f is a copy of the file, %n its path, %x its old path, %i its number, %a who did it, %o the owner, %e the event. Do not put quotes around them.",
+    "commands_off": "Does nothing, because this server does not allow commands (ENOIKO_NEXTCLOUD_FLOW_SCRIPTS)."
   },
   "upgrade": {
     "title": "Upgrade to a full account",

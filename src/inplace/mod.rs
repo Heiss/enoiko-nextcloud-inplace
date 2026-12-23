@@ -5,6 +5,7 @@
 //! reach it only through the seams registered in
 //! `inplace/docs/progress/seams.md`.
 
+pub mod account_removal;
 pub mod activity;
 mod admin_password;
 pub mod avatars;
@@ -16,6 +17,7 @@ mod dashboard;
 pub mod dav;
 mod direct_editing;
 pub mod download_limit;
+pub mod file_api;
 pub mod file_locks;
 pub mod files;
 pub mod flow;
@@ -57,7 +59,6 @@ pub mod totp_api;
 pub mod trash;
 mod upcoming;
 mod user_status;
-pub mod web_links;
 
 use std::sync::Arc;
 
@@ -87,7 +88,6 @@ pub fn routes(
         .merge(shares::routes(state.clone()))
         .merge(links::routes())
         .merge(avatars::routes(state))
-        .merge(web_links::routes())
         .merge(oauth2::routes())
         .merge(sso::routes())
 }
@@ -160,7 +160,7 @@ pub fn start_background(state: Arc<crate::common::di::AppState>) {
         return;
     };
     flow::context::set_origin(&state.core.config.base_url());
-    tokio::spawn(flow::run(pool.clone()));
+    tokio::spawn(flow::run(state.clone(), pool.clone()));
     let (s, p) = (state.clone(), pool.clone());
     tokio::spawn(async move {
         loop {

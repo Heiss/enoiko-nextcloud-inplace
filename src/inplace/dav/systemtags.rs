@@ -353,7 +353,9 @@ impl SystemTags<'_> {
     async fn assign(&self, nc_id: i64, object: Object, tag_id: i64) -> Result<(), AppError> {
         let tag = self.assignable(nc_id, object, tag_id).await?;
         let mut tx = self.pool.begin().await.map_err(db_error)?;
-        let set = attach(&mut tx, object, &[tag.id]).await.map_err(db_error)?;
+        let set = attach(&mut tx, Some(self.caller.id), object, &[tag.id])
+            .await
+            .map_err(db_error)?;
         if set.is_empty() {
             return Err(AppError::conflict("PUT is not allowed on non-files."));
         }
@@ -396,13 +398,19 @@ impl SystemTags<'_> {
 
 /// Put tags on a file or folder; returns the ones it did not have yet. A
 /// tag or an item that is gone by now is left out. The caller [`touch`]es
-/// what comes back before it commits.
+/// what comes back before it commits. `actor` is whoever does it, for rules
+/// that wait for a tag.
 pub(in crate::inplace) async fn attach(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    actor: Option<uuid::Uuid>,
     object: Object,
     tags: &[i64],
 ) -> sqlx::Result<Vec<i64>> {
     let (file, folder) = object.columns();
+    sqlx::query("SELECT set_config('inplace.actor', $1, true)")
+        .bind(actor.map_or_else(String::new, |a| a.to_string()))
+        .execute(&mut **tx)
+        .await?;
     sqlx::query_scalar(
         "WITH file AS (
              SELECT id FROM storage.files WHERE id = $2 FOR KEY SHARE

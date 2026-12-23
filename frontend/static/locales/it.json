@@ -97,6 +97,18 @@
     "calendars": "Calendari",
     "profile_sections": "Sezioni del profilo"
   },
+  "reminders": {
+    "set": "Imposta promemoria",
+    "later_today": "Più tardi oggi",
+    "tomorrow": "Domani",
+    "weekend": "Questo fine settimana",
+    "next_week": "La prossima settimana",
+    "custom": "Data e ora personalizzate",
+    "is_set": "Promemoria per {{name}}: {{when}}.",
+    "due": "Promemoria impostato: {{when}}",
+    "clear": "Cancella promemoria",
+    "cleared": "Nessun promemoria per {{name}}."
+  },
   "photos": {
     "empty_state": "Nessuna foto ancora",
     "empty_hint": "Carica immagini o video per vederli qui",
@@ -2228,7 +2240,20 @@
     "op_between": "tra",
     "op_between_not": "non tra",
     "op_range": "nell'intervallo {{version}}",
-    "op_range_not": "fuori dall'intervallo {{version}}"
+    "op_range_not": "fuori dall'intervallo {{version}}",
+    "action": "Allora",
+    "action_tag": "assegna etichette",
+    "action_run": "esegui un comando",
+    "events": "Dopo",
+    "event_created": "File creato",
+    "event_written": "Contenuto scritto, anche di un file nuovo",
+    "event_renamed": "File rinominato o spostato",
+    "event_copied": "File copiato",
+    "event_deleted": "File o cartella eliminati",
+    "event_tagged": "File etichettato",
+    "command": "Comando",
+    "command_hint": "Viene eseguito sul server. %f è una copia del file, %n il suo percorso, %x il percorso precedente, %i il suo numero, %a chi l'ha fatto, %o il proprietario, %e l'evento. Non metterli tra virgolette.",
+    "commands_off": "Non fa nulla perché questo server non permette comandi (ENOIKO_NEXTCLOUD_FLOW_SCRIPTS)."
   },
   "upgrade": {
     "title": "Passa a un account completo",

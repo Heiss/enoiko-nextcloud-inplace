@@ -13,22 +13,27 @@
 		TagRuleCheckDto,
 		TagRuleCheckKind,
 		TagRuleDto,
+		TagRuleEvent,
 		TagRulesDto
 	} from '$lib/api/generated/openapi/types.gen';
 	import {
+		EVENTS,
 		KINDS,
 		NAMED,
 		OPERATORS,
+		bodyOf,
+		draftOf,
 		example,
 		loadTagRules,
 		newCheck,
+		newDraft,
 		readSpan,
 		removeTagRule,
 		ruleReady,
 		ruleZone,
 		saveTagRule,
-		splitTags,
 		writeSpan,
+		type Draft,
 		type RuleScope,
 		type Span
 	} from './tagRules';
@@ -39,13 +44,8 @@
 	const zone = ruleZone();
 
 	let data = $state<TagRulesDto | null>(null);
-	/** The rule in the form; `id` null for a new one. */
-	let draft = $state<{
-		id: number | null;
-		name: string;
-		checks: TagRuleCheckDto[];
-		tags: string;
-	} | null>(null);
+	/** The rule in the form. */
+	let draft = $state<Draft | null>(null);
 	let busy = $state(false);
 	let error = $state('');
 
@@ -78,6 +78,15 @@
 		matchesIPv6: () => t('tag_rules.op_range', { version: 'IPv6' }, 'in the {{version}} range'),
 		'!matchesIPv6': () =>
 			t('tag_rules.op_range_not', { version: 'IPv6' }, 'not in the {{version}} range')
+	};
+
+	const eventLabels: Record<TagRuleEvent, () => string> = {
+		Created: () => t('tag_rules.event_created', 'File created'),
+		Written: () => t('tag_rules.event_written', 'Content written, also of a new file'),
+		Renamed: () => t('tag_rules.event_renamed', 'File renamed or moved'),
+		Copied: () => t('tag_rules.event_copied', 'File copied'),
+		Deleted: () => t('tag_rules.event_deleted', 'File or folder deleted'),
+		Tagged: () => t('tag_rules.event_tagged', 'File tagged')
 	};
 
 	const operatorLabel = (op: string) => operatorLabels[op]?.() ?? op;
@@ -122,25 +131,14 @@
 
 	function open(rule?: TagRuleDto) {
 		error = '';
-		draft = rule
-			? {
-					id: rule.id,
-					name: rule.name,
-					checks: rule.checks.map((c) => ({ ...c })),
-					tags: rule.tags.join(', ')
-				}
-			: { id: null, name: '', checks: [newCheck('FileName', zone)], tags: '' };
+		draft = rule ? draftOf(rule) : newDraft(zone);
 	}
 
 	const save = (e: SubmitEvent) => {
 		e.preventDefault();
 		return run(async () => {
 			if (!draft) return;
-			await saveTagRule(scope, draft.id, {
-				name: draft.name,
-				checks: draft.checks,
-				tags: splitTags(draft.tags)
-			});
+			await saveTagRule(scope, draft.id, bodyOf(draft));
 			draft = null;
 		});
 	};
@@ -193,12 +191,23 @@
 							<span class="tag-rules__tags">
 								{#each rule.tags as tag (tag)}<span class="tag-rules__tag">{tag}</span>{/each}
 							</span>
+							{#if rule.command != null}
+								<code>{rule.command}</code>
+								<span class="tag-rules__muted">
+									{rule.events.map((e) => eventLabels[e]()).join(' · ')}
+								</span>
+							{/if}
 							{#if !rule.active}
 								<span class="tag-rules__error">
-									{t(
-										'tag_rules.inactive',
-										'Does nothing, because one of its tags was deleted. Edit and save the rule to use it again.'
-									)}
+									{rule.command != null
+										? t(
+												'tag_rules.commands_off',
+												'Does nothing, because this server does not allow commands (ENOIKO_NEXTCLOUD_FLOW_SCRIPTS).'
+											)
+										: t(
+												'tag_rules.inactive',
+												'Does nothing, because one of its tags was deleted. Edit and save the rule to use it again.'
+											)}
 								</span>
 							{/if}
 						</div>
@@ -334,19 +343,58 @@
 					</button>
 				</fieldset>
 
-				<label class="tag-rules__field">
-					<span>{t('tag_rules.tags', 'Set these tags, separated by commas')}</span>
-					<input
-						type="text"
-						data-testid="tag-rules-tags"
-						list="{uid}-tags"
-						bind:value={draft.tags}
-						disabled={busy}
-					/>
-					<datalist id="{uid}-tags">
-						{#each data.tags as tag (tag)}<option value={tag}></option>{/each}
-					</datalist>
-				</label>
+				{#if data.commands}
+					<label class="tag-rules__field">
+						<span>{t('tag_rules.action', 'Then')}</span>
+						<select data-testid="tag-rules-action" bind:value={draft.action} disabled={busy}>
+							<option value="tag">{t('tag_rules.action_tag', 'set tags')}</option>
+							<option value="run">{t('tag_rules.action_run', 'run a command')}</option>
+						</select>
+					</label>
+				{/if}
+
+				{#if draft.action === 'run'}
+					<fieldset class="tag-rules__checks">
+						<legend>{t('tag_rules.events', 'After')}</legend>
+						{#each EVENTS as event (event)}
+							<label class="tag-rules__event">
+								<input type="checkbox" value={event} bind:group={draft.events} disabled={busy} />
+								{eventLabels[event]()}
+							</label>
+						{/each}
+					</fieldset>
+					<label class="tag-rules__field">
+						<span>{t('tag_rules.command', 'Command')}</span>
+						<input
+							type="text"
+							data-testid="tag-rules-command"
+							placeholder="/scripts/scan %f"
+							maxlength="4096"
+							bind:value={draft.command}
+							disabled={busy}
+						/>
+						<span class="tag-rules__muted">
+							{t(
+								'tag_rules.command_hint',
+								'It runs on the server. %f is a copy of the file, %n its path, %x its old path, %i its number, %a who did it, %o the owner, %e the event. Do not put quotes around them.'
+							)}
+						</span>
+					</label>
+				{:else}
+					<label class="tag-rules__field">
+						<span>{t('tag_rules.tags', 'Set these tags, separated by commas')}</span>
+						<input
+							type="text"
+							data-testid="tag-rules-tags"
+							list="{uid}-tags"
+							bind:value={draft.tags}
+							disabled={busy}
+						/>
+						<datalist id="{uid}-tags">
+							{#each data.tags as tag (tag)}<option value={tag}></option>{/each}
+						</datalist>
+					</label>
+				{/if}
 
 				<div class="tag-rules__actions">
 					<button
@@ -361,7 +409,7 @@
 						type="submit"
 						class="btn btn-primary"
 						data-testid="tag-rules-save-btn"
-						disabled={busy || !ruleReady(draft.checks, draft.tags)}
+						disabled={busy || !ruleReady(draft)}
 					>
 						{t('common.save', 'Save')}
 					</button>
@@ -486,6 +534,12 @@
 	.tag-rules__check > button {
 		grid-column: 2;
 		grid-row: 1;
+	}
+
+	.tag-rules__event {
+		display: flex;
+		align-items: center;
+		gap: 0.5rem;
 	}
 
 	.tag-rules__span {

@@ -9,26 +9,33 @@
 //!
 //! An administrator's rules count for everyone's changes, a user's own rules
 //! for the changes they make themselves. [`ocs`] is Nextcloud's API for
-//! them, [`web`] the one of Enoiko's own pages.
+//! them, [`web`] the one of Enoiko's own pages. A rule can also run a
+//! command instead ([`script`], decision `nc-flow-scripts.md`).
 
 pub mod context;
 mod engine;
 pub mod ocs;
 pub mod rule;
+mod script;
 mod store;
 pub mod web;
+
+pub use store::ADMIN_GROUP;
 
 use std::sync::Arc;
 use std::time::Duration;
 
 use sqlx::PgPool;
 
+use crate::common::di::AppState;
+
 /// How often the queue is looked at without a reason to.
 const TICK: Duration = Duration::from_secs(2);
 
 /// Tag what the queue holds, for as long as the server runs. Several
 /// instances share the queue.
-pub async fn run(pool: Arc<PgPool>) {
+pub async fn run(state: Arc<AppState>, pool: Arc<PgPool>) {
+    tokio::spawn(script::run(state, pool.clone()));
     loop {
         // Rules may come from another instance or from the importer.
         if let Err(e) = context::refresh(&pool).await {

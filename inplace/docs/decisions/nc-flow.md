@@ -63,6 +63,13 @@ by `inplace/tests/nc-compat/test_flow.py`:
   everyone under Admin, policies; one's own on the profile page. There tags go
   by name.
 
+* **The importer brings the rules** (`src/inplace/import/flow.rs`): an
+  account's own with the account, everyone's with the first import, those
+  that ask for a group with the last step, which brings the groups. Tags and
+  groups get Enoiko's numbers and names. A tag that no longer exists becomes
+  number 0, which no tag has: the rule goes on doing nothing. What came over
+  once is not touched again.
+
 # Differences that stay
 
 * A tag appears a moment after the write (usually well under a second)
@@ -71,8 +78,8 @@ by `inplace/tests/nc-compat/test_flow.py`:
   something deep inside it changes; Nextcloud does so in some cases.
 * An IPv6 range never matches an IPv4 address. Nextcloud's answer there is
   arbitrary.
-* Rules of other apps (`workflow_script` and the like) are not run: there is
-  one operation, automated tagging.
+* Of other apps' rules only those of `workflow_script` are run
+  ([decision](nc-flow-scripts.md)).
 
 # Rejected
 

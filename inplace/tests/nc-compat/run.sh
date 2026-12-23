@@ -95,6 +95,8 @@ ENOIKO_NEXTCLOUD_ALLOW_LOCAL_PUSH_PROXY=true
 ENOIKO_NEXTCLOUD_ALLOW_LOCAL_REMOTE_SERVERS=true
 # The suite signs in "from" other addresses (suspicious logins).
 OXICLOUD_TRUST_PROXY_CIDR=127.0.0.1/32
+# Rules may run commands; test_flow_scripts.py has some.
+ENOIKO_NEXTCLOUD_FLOW_SCRIPTS=true
 set +a
 
 # shellcheck source=../../../tests/common/wipe-storage.sh

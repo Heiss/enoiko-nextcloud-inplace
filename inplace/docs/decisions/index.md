@@ -36,7 +36,10 @@
 * [X-OC-Mtime follows Nextcloud's lower bound on the Nextcloud surface](nc-client-mtime.md) - mtimes after 1970-01-02, integer or decimal, accepted on /remote.php/dav; upstream's 2000 floor stays on REST.
 * [System tags live in the layer's own tables, measured against the reference](nc-system-tags.md) - /remote.php/dav/systemtags and systemtags-relations; assignments cascade with their file or folder; admin-only edits.
 * [Rules that tag files, as Nextcloud's automated tagging](nc-flow.md) - files_automatedtagging and the nine conditions of workflowengine, run from a queue the file tables fill.
+* [Rules that run a command, also in an image without a shell](nc-flow-scripts.md) - workflow_script; off until the operator allows it, without the server's environment.
 * [File reminders end in an Enoiko notification that Nextcloud clients read too](nc-file-reminders.md) - The files_reminders API, how due reminders are sent, and the Nextcloud notification list.
+* [Reminders are set in Enoiko's web interface as in Nextcloud's](nc-reminders-web.md) - "Set reminder" with Nextcloud's presets, on the same table as the apps.
+* [Nextcloud's links to files lead to Enoiko's pages](nc-file-links.md) - /f/<file id> as a page, /apps/files/… redirected to it.
 * [A subscribed web calendar is an Enoiko calendar the server keeps up to date](nc-calendar-subscriptions.md) - Creating calendars and webcal subscriptions over DAV; feeds are fetched from public addresses only.
 * [Shared calendars and address books keep their Nextcloud address](nc-shared-collections.md) - `<uri>_shared_by_<owner>` in the recipient's home, with their own name and colour; removing one hides it for them only.
 * [Incoming shares are mounted into the recipient's Nextcloud tree](nc-share-mounts.md) - per-recipient target paths (inplace.nc_share_targets); requests below a mount run against the owner's folder; DELETE of the mount root never reaches the owner's data.
@@ -47,7 +50,7 @@
 * [Files can be sent to Paperless-ngx](nc-paperless.md) - Nextcloud's integration_paperless: its two OCS calls as measured, a settings card and a file menu entry; local addresses only when the operator allows them.
 * ["Import contacts" from a vCard file](nc-contacts-import.md) - the Contacts app's import call as measured, advertised through client_integration for the desktop client's file menu.
 * [The server reports Nextcloud 35.0.4 and its default colour](nc-version.md) - what the apps enable features by, and the colour they tint themselves with.
-* [Nextcloud's web addresses of files lead into the web client](nc-web-links.md) - internal links, Files page addresses and avatar variants after the move.
+* [Avatars answer at Nextcloud's other addresses](nc-avatar-addresses.md) - /avatar/<user>/<size> and the dark variants.
 * [App passwords may create shares and public links, as on Nextcloud](nc-app-password-sharing.md) - Nextcloud pairings carry sharing:rw; hand-made app passwords keep sharing:ro.
 * [Activity app, recorded from the file tables](nc-activity.md) - the activity API, filled from triggers on the file tables and fanned out per user.
 * [Dashboard API with the widgets the layer can fill](nc-dashboard.md) - activity, favourite files and recent statuses widgets; layout and statuses.

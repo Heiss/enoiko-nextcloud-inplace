@@ -97,6 +97,18 @@
     "calendars": "カレンダー",
     "profile_sections": "プロフィールのセクション"
   },
+  "reminders": {
+    "set": "リマインダーを設定",
+    "later_today": "今日の後ほど",
+    "tomorrow": "明日",
+    "weekend": "今週末",
+    "next_week": "来週",
+    "custom": "日時を指定",
+    "is_set": "{{name}} のリマインダー: {{when}}",
+    "due": "設定済みのリマインダー: {{when}}",
+    "clear": "リマインダーを解除",
+    "cleared": "{{name}} のリマインダーを解除しました。"
+  },
   "photos": {
     "empty_state": "写真はまだありません",
     "empty_hint": "画像や動画をアップロードするとここに表示されます",
@@ -2228,7 +2240,20 @@
     "op_between": "が次の間",
     "op_between_not": "が次の間以外",
     "op_range": "が {{version}} の範囲内",
-    "op_range_not": "が {{version}} の範囲外"
+    "op_range_not": "が {{version}} の範囲外",
+    "action": "実行すること",
+    "action_tag": "タグを付ける",
+    "action_run": "コマンドを実行する",
+    "events": "次のあと",
+    "event_created": "ファイルの作成",
+    "event_written": "内容の書き込み（新しいファイルも含む）",
+    "event_renamed": "ファイルの名前変更または移動",
+    "event_copied": "ファイルのコピー",
+    "event_deleted": "ファイルまたはフォルダーの削除",
+    "event_tagged": "ファイルへのタグ付け",
+    "command": "コマンド",
+    "command_hint": "サーバー上で実行されます。%f はファイルのコピー、%n はパス、%x は以前のパス、%i は番号、%a は操作した人、%o は所有者、%e はイベントです。引用符で囲まないでください。",
+    "commands_off": "このサーバーではコマンドが許可されていないため機能しません (ENOIKO_NEXTCLOUD_FLOW_SCRIPTS)。"
   },
   "upgrade": {
     "title": "フルアカウントにアップグレード",

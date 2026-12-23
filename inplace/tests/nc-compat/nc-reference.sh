@@ -38,6 +38,7 @@ APPS=(
   "impersonate v6.0.0 03fe448867e07bf4e6e3dd95f3550f8a07b5c89683a2baf1382b1cd5cf0a17bd"
   "integration_paperless v1.0.14 293f57dda0afc91e4222c38adb51b0bc846ec9409730a979ba0751e371872ea4"
   "files_automatedtagging v6.0.1 1e0f3a86b44be79a0dba7a6ab94f219244e14b7135f731f74fdb4b4344d0f489"
+  "workflow_script v6.1.0 aca2e61b7e30a05a6b2998592de17ca39f7b2f9764cfd4ed3b5786dd15719a2e"
 )
 # nextcloud_announcements posts a notification into every new account, which
 # would make the notifications listing depend on the image, not the protocol.

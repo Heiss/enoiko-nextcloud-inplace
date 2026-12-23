@@ -112,6 +112,30 @@ class Client:
         self.request("DELETE", f"{self.files}/{q(path)}", ok=(204,))
         self._dirs = {d for d in self._dirs if d != path and not d.startswith(path + "/")}
 
+    def purge(self, *names: str):
+        """Remove files of these names from the trash."""
+        for t in self.trash():
+            if t["name"] in names:
+                self.request("DELETE", f"/remote.php/dav/trashbin/{q(self.uid)}/trash/{q(t['segment'])}",
+                             ok=(204,))
+
+    def tagged_by_rule(self, wanted: dict[str, list[str]] | list[str]) -> dict[str, list[str]]:
+        """Upload files of these names and see which tags rules give them.
+        Enoiko does so a moment later, so it gets some time for `wanted`."""
+        for name in wanted:
+            self.put_file(name, b"text", 1_700_000_000)
+        tree = {name: f for name, f in self.tree().items() if name in wanted}
+        for _ in range(40):
+            tags = self.tags(tree)
+            got = {name: [t[0] for t in tags.get(name, [])] for name in wanted}
+            if got == wanted or isinstance(wanted, list):
+                break
+            time.sleep(0.5)
+        for name in wanted:
+            self.delete_file(name)
+        self.purge(*wanted)
+        return got
+
     def favorite(self, path: str):
         self.request("PROPPATCH", f"{self.files}/{q(path)}", ok=(207,), body=(
             '<?xml version="1.0"?><d:propertyupdate xmlns:d="DAV:" '
@@ -346,6 +370,16 @@ class Client:
                          headers={"Content-Type": "application/json"})
             return due
         return json.loads(self.request("GET", url, ok=(200,))[1])["ocs"]["data"]["dueDate"]
+
+    def dashboard(self, *new: list[str]) -> list[list[str]]:
+        """Set which widgets and statuses the dashboard shows, or read them."""
+        url, out = "/ocs/v2.php/apps/dashboard/api/v3/{}?format=json", []
+        for key, value in zip(("layout", "statuses"), new or (None, None)):
+            body = None if value is None else json.dumps({key: value}).encode()
+            _, answer = self.request("GET" if body is None else "POST", url.format(key), body=body,
+                                     ok=(200,), headers={"Content-Type": "application/json"})
+            out.append(json.loads(answer)["ocs"]["data"][key])
+        return out
 
     def album(self, name: str, *paths: str, location: str | None = None):
         """Create an album if it is not there, and add photos to it."""

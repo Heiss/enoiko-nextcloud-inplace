@@ -105,7 +105,7 @@ async fn fetch(
     }
 }
 
-async fn due_date(
+pub(super) async fn due_date(
     pool: &PgPool,
     user: Uuid,
     nc_id: i64,
@@ -181,16 +181,21 @@ async fn remove(
     let Some(pool) = state.db_pool.as_deref() else {
         return ocs_error(&uri, StatusCode::NOT_IMPLEMENTED, "");
     };
-    let done = sqlx::query("DELETE FROM inplace.nc_reminders WHERE user_id = $1 AND nc_id = $2")
-        .bind(user.id)
-        .bind(id)
-        .execute(pool)
-        .await;
-    match done {
-        Ok(r) if r.rows_affected() > 0 => ocs(&uri, StatusCode::OK, "", json!([])),
+    match delete(pool, user.id, id).await {
+        Ok(true) => ocs(&uri, StatusCode::OK, "", json!([])),
         Ok(_) => ocs_error(&uri, StatusCode::NOT_FOUND, ""),
         Err(e) => failed(&uri, &e),
     }
+}
+
+/// `true` when there was one.
+pub(super) async fn delete(pool: &PgPool, user: Uuid, nc_id: i64) -> Result<bool, sqlx::Error> {
+    sqlx::query("DELETE FROM inplace.nc_reminders WHERE user_id = $1 AND nc_id = $2")
+        .bind(user)
+        .bind(nc_id)
+        .execute(pool)
+        .await
+        .map(|r| r.rows_affected() > 0)
 }
 
 // ───────────────────────────── when they are due ───────────────────

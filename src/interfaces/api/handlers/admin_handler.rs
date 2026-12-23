@@ -1924,10 +1924,14 @@ pub async fn delete_user(
     // both refused by `require_can_modify` inside the service — AGENTS.md
     // keeps authorization out of handlers. `map_err` preserves the
     // service's status instead of flattening every refusal to a 500.
-    auth.auth_application_service
-        .delete_user_admin(admin_id, id)
-        .await
-        .map_err(AppError::from)?;
+    // inplace seam: goes on when the admin's browser has given up waiting.
+    crate::inplace::account_removal::to_the_end(
+        auth.auth_application_service.clone(),
+        admin_id,
+        id,
+    )
+    .await
+    .map_err(AppError::from)?;
 
     Ok((
         StatusCode::OK,

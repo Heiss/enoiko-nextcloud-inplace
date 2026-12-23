@@ -97,6 +97,18 @@
     "calendars": "تقویم‌ها",
     "profile_sections": "بخش‌های پروفایل"
   },
+  "reminders": {
+    "set": "تنظیم یادآور",
+    "later_today": "امروز، دیرتر",
+    "tomorrow": "فردا",
+    "weekend": "این آخر هفته",
+    "next_week": "هفتهٔ آینده",
+    "custom": "تاریخ و زمان دلخواه",
+    "is_set": "یادآوری {{name}}: {{when}}.",
+    "due": "یادآور تنظیم شد: {{when}}",
+    "clear": "حذف یادآور",
+    "cleared": "دیگر یادآوری برای {{name}} نیست."
+  },
   "photos": {
     "empty_state": "هنوز عکسی نیست",
     "empty_hint": "تصاویر یا ویدیوها را آپلود کنید تا اینجا نمایش داده شوند",
@@ -2228,7 +2240,20 @@
     "op_between": "بین",
     "op_between_not": "نه بین",
     "op_range": "در بازهٔ {{version}}",
-    "op_range_not": "بیرون از بازهٔ {{version}}"
+    "op_range_not": "بیرون از بازهٔ {{version}}",
+    "action": "آنگاه",
+    "action_tag": "برچسب بگذار",
+    "action_run": "فرمانی اجرا کن",
+    "events": "پس از",
+    "event_created": "ساخته‌شدن فایل",
+    "event_written": "نوشته‌شدن محتوا، حتی برای فایل جدید",
+    "event_renamed": "تغییر نام یا جابه‌جایی فایل",
+    "event_copied": "کپی‌شدن فایل",
+    "event_deleted": "حذف فایل یا پوشه",
+    "event_tagged": "برچسب‌خوردن فایل",
+    "command": "فرمان",
+    "command_hint": "روی سرور اجرا می‌شود. %f کپی فایل، %n مسیر آن، %x مسیر پیشین، %i شمارهٔ آن، %a انجام‌دهنده، %o مالک و %e رویداد است. آن‌ها را در نقل‌قول نگذارید.",
+    "commands_off": "کاری نمی‌کند، چون این سرور اجازهٔ فرمان نمی‌دهد (ENOIKO_NEXTCLOUD_FLOW_SCRIPTS)."
   },
   "upgrade": {
     "title": "ارتقا به حساب کامل",

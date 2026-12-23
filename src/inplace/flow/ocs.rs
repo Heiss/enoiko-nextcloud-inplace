@@ -20,7 +20,7 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 
 use super::rule::Check;
-use super::store::{self, Draft, Rule, Scope as Whose};
+use super::store::{self, Action, Draft, Rule, Scope as Whose};
 use crate::application::ports::scope_ports::{Access, Condition, MinRole, Op, Scope};
 use crate::application::services::scope_table::{PolicyRegistry, Site};
 use crate::common::di::AppState;
@@ -33,6 +33,7 @@ use crate::interfaces::middleware::auth::AuthUser;
 use crate::interfaces::middleware::policy::policy_gate_layer;
 
 const OPERATION: &str = "OCA\\FilesAutomatedTagging\\Operation";
+const SCRIPT: &str = "OCA\\WorkflowScript\\Operation";
 const ENTITY: &str = "OCA\\WorkflowEngine\\Entity\\File";
 
 const GLOBAL_V1: &str = "/ocs/v1.php/apps/workflowengine/api/v1/workflows/global";
@@ -158,13 +159,19 @@ fn answer(uri: &Uri, result: Result<Value, AppError>) -> Response {
 
 /// A rule as Nextcloud shows it.
 fn shown(r: &Rule) -> Value {
-    let tags: Vec<String> = r.tags.iter().map(i64::to_string).collect();
+    let (class, operation) = match &r.command {
+        Some(command) => (SCRIPT, command.clone()),
+        None => {
+            let tags: Vec<String> = r.tags.iter().map(i64::to_string).collect();
+            (OPERATION, tags.join(","))
+        }
+    };
     json!({
         "id": r.id,
-        "class": OPERATION,
+        "class": class,
         "name": r.name,
         "checks": r.checks.0,
-        "operation": tags.join(","),
+        "operation": operation,
         "entity": ENTITY,
         "events": r.events,
     })
@@ -191,26 +198,35 @@ async fn listed(state: &AppState, uri: &Uri, caller: &AuthUser) -> Result<Vec<Va
 async fn list(State(state): State<Arc<AppState>>, caller: AuthUser, uri: Uri) -> Response {
     let all = listed(&state, &uri, &caller).await.map(|rules| {
         if rules.is_empty() {
-            json!([])
-        } else {
-            json!({ OPERATION: rules })
+            return json!([]);
         }
+        let mut by_class = serde_json::Map::new();
+        for r in rules {
+            let class = r["class"].as_str().unwrap_or_default().to_owned();
+            let of_class = by_class.entry(class).or_insert_with(|| json!([]));
+            of_class
+                .as_array_mut()
+                .into_iter()
+                .for_each(|a| a.push(r.clone()));
+        }
+        Value::Object(by_class)
     });
     answer(&uri, all)
 }
 
-/// `GET …/global/{class}`: the rules of one kind of action. There is one.
+/// `GET …/global/{class}`: the rules of one kind of action. Of an
+/// unknown one there are none.
 async fn list_type(
     State(state): State<Arc<AppState>>,
     caller: AuthUser,
     Path(class): Path<String>,
     uri: Uri,
 ) -> Response {
-    let rules = if class.trim_start_matches('\\') == OPERATION {
-        listed(&state, &uri, &caller).await
-    } else {
-        Ok(Vec::new())
-    };
+    let class = class.trim_start_matches('\\');
+    let rules = listed(&state, &uri, &caller).await.map(|mut rules| {
+        rules.retain(|r| r["class"] == class);
+        rules
+    });
     answer(&uri, rules.map(Value::from))
 }
 
@@ -229,6 +245,14 @@ fn draft(body: &[u8]) -> Result<Draft, AppError> {
     let b: Body = serde_json::from_slice(body)
         .map_err(|e| AppError::bad_request(format!("invalid rule: {e}")))?;
     let class = |given: &str, known: &str| given.trim_start_matches('\\') == known;
+    if class(&b.class, SCRIPT) {
+        return Ok(Draft {
+            name: b.name,
+            checks: b.checks,
+            action: Action::Run(b.operation),
+            events: b.events,
+        });
+    }
     if !class(&b.class, OPERATION) {
         return Err(AppError::bad_request("The given operation does not exist"));
     }
@@ -242,9 +266,10 @@ fn draft(body: &[u8]) -> Result<Draft, AppError> {
     Ok(Draft {
         name: b.name,
         checks: b.checks,
-        tags: tags
-            .map_err(|_| AppError::bad_request("At least one of the given tags is invalid"))?,
-        events: json!(b.events),
+        action: Action::Tag(
+            tags.map_err(|_| AppError::bad_request("At least one of the given tags is invalid"))?,
+        ),
+        events: b.events,
     })
 }
 
@@ -277,7 +302,7 @@ async fn put_rule(
     body: &[u8],
 ) -> Result<Value, AppError> {
     let whose = whose(uri, caller);
-    let rule = store::save(pool(state)?, whose, id, draft(body)?).await?;
+    let rule = store::save(pool(state)?, caller.id, whose, id, draft(body)?).await?;
     Ok(shown(&rule))
 }
 
@@ -288,7 +313,15 @@ async fn remove(
     uri: Uri,
 ) -> Response {
     let gone = match pool(&state) {
-        Ok(pool) => store::delete(pool, whose(&uri, &caller), id.parse().unwrap_or(0)).await,
+        Ok(pool) => {
+            store::delete(
+                pool,
+                caller.id,
+                whose(&uri, &caller),
+                id.parse().unwrap_or(0),
+            )
+            .await
+        }
         Err(e) => Err(e),
     };
     answer(&uri, gone.map(|()| json!(true)))

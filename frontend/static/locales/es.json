@@ -97,6 +97,18 @@
     "calendars": "Calendarios",
     "profile_sections": "Secciones del perfil"
   },
+  "reminders": {
+    "set": "Establecer recordatorio",
+    "later_today": "Hoy, más tarde",
+    "tomorrow": "Mañana",
+    "weekend": "Este fin de semana",
+    "next_week": "La próxima semana",
+    "custom": "Fecha y hora personalizadas",
+    "is_set": "Recordatorio de {{name}}: {{when}}.",
+    "due": "Recordatorio establecido: {{when}}",
+    "clear": "Borrar recordatorio",
+    "cleared": "Ya no hay recordatorio para {{name}}."
+  },
   "photos": {
     "empty_state": "Aún no hay fotos",
     "empty_hint": "Sube imágenes o videos para verlos aquí",
@@ -2228,7 +2240,20 @@
     "op_between": "entre",
     "op_between_not": "no entre",
     "op_range": "en el rango {{version}}",
-    "op_range_not": "fuera del rango {{version}}"
+    "op_range_not": "fuera del rango {{version}}",
+    "action": "Entonces",
+    "action_tag": "poner etiquetas",
+    "action_run": "ejecutar un comando",
+    "events": "Después de",
+    "event_created": "Archivo creado",
+    "event_written": "Contenido escrito, también de un archivo nuevo",
+    "event_renamed": "Archivo renombrado o movido",
+    "event_copied": "Archivo copiado",
+    "event_deleted": "Archivo o carpeta eliminados",
+    "event_tagged": "Archivo etiquetado",
+    "command": "Comando",
+    "command_hint": "Se ejecuta en el servidor. %f es una copia del archivo, %n su ruta, %x su ruta anterior, %i su número, %a quién lo hizo, %o el propietario, %e el evento. No los ponga entre comillas.",
+    "commands_off": "No hace nada porque este servidor no permite comandos (ENOIKO_NEXTCLOUD_FLOW_SCRIPTS)."
   },
   "upgrade": {
     "title": "Pasar a una cuenta completa",

@@ -7094,70 +7094,6 @@
         }
       }
     },
-    "/api/auth/nextcloud/locate": {
-      "get": {
-        "tags": [
-          "auth"
-        ],
-        "summary": "Find a Nextcloud file or folder address in the caller's files.",
-        "operationId": "locate",
-        "parameters": [
-          {
-            "name": "fileid",
-            "in": "query",
-            "description": "The item's Nextcloud number.",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "format": "int64"
-            }
-          },
-          {
-            "name": "dir",
-            "in": "query",
-            "description": "The folder's path in the caller's Nextcloud tree, used when there\nis no number or the number is not found.",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Where the item is",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/LocationDto"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "No such item the caller may see",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiErrorBody"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "x-enoiko-policy": {
-          "principal": "user",
-          "role": null,
-          "scope": [
-            "files:ro"
-          ]
-        }
-      }
-    },
     "/api/auth/nextcloud/paperless": {
       "get": {
         "tags": [
@@ -15341,6 +15277,366 @@
           "principal": "public",
           "role": null,
           "scope": "none"
+        }
+      }
+    },
+    "/api/nextcloud/files": {
+      "get": {
+        "tags": [
+          "files"
+        ],
+        "summary": "GET /api/nextcloud/files — the folder at a path of the caller's Nextcloud\ntree, folders shared with them included.",
+        "operationId": "find_nextcloud_folder",
+        "parameters": [
+          {
+            "name": "dir",
+            "in": "query",
+            "description": "A folder's path in Nextcloud, `/Documents/2026`.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Where it is",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NextcloudFileDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No folder the caller may see",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-enoiko-policy": {
+          "principal": "user",
+          "role": null,
+          "scope": [
+            "files:ro"
+          ]
+        }
+      }
+    },
+    "/api/nextcloud/files/{nc_id}": {
+      "get": {
+        "tags": [
+          "files"
+        ],
+        "summary": "GET /api/nextcloud/files/{nc_id} — the file or folder Nextcloud's number names.",
+        "operationId": "find_nextcloud_file",
+        "parameters": [
+          {
+            "name": "nc_id",
+            "in": "path",
+            "description": "Nextcloud's file id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Where it is",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NextcloudFileDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nothing the caller may see",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-enoiko-policy": {
+          "principal": "user",
+          "role": null,
+          "scope": [
+            "files:ro"
+          ]
+        }
+      }
+    },
+    "/api/nextcloud/reminders/{kind}/{id}": {
+      "get": {
+        "tags": [
+          "files"
+        ],
+        "summary": "GET /api/nextcloud/reminders/{kind}/{id} — when the caller is reminded of it.",
+        "operationId": "get_file_reminder",
+        "parameters": [
+          {
+            "name": "kind",
+            "in": "path",
+            "description": "`file` or `folder`",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/ReminderTarget"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Its id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The caller's reminder, if any",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileReminderDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nothing the caller may see",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-enoiko-policy": {
+          "principal": "user",
+          "role": null,
+          "scope": [
+            "files:ro"
+          ]
+        }
+      },
+      "put": {
+        "tags": [
+          "files"
+        ],
+        "summary": "PUT /api/nextcloud/reminders/{kind}/{id} — be reminded of it then.",
+        "operationId": "set_file_reminder",
+        "parameters": [
+          {
+            "name": "kind",
+            "in": "path",
+            "description": "`file` or `folder`",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/ReminderTarget"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Its id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetFileReminderDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Set, in place of an earlier one",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileReminderDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The date is not in the future",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nothing the caller may see",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-enoiko-policy": {
+          "principal": "user",
+          "role": null,
+          "scope": [
+            "files:ro"
+          ]
+        }
+      },
+      "delete": {
+        "tags": [
+          "files"
+        ],
+        "summary": "DELETE /api/nextcloud/reminders/{kind}/{id} — no reminder after all.",
+        "operationId": "delete_file_reminder",
+        "parameters": [
+          {
+            "name": "kind",
+            "in": "path",
+            "description": "`file` or `folder`",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/ReminderTarget"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Its id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "There is none now"
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nothing the caller may see",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-enoiko-policy": {
+          "principal": "user",
+          "role": null,
+          "scope": [
+            "files:ro"
+          ]
         }
       }
     },
@@ -24271,6 +24567,19 @@
           }
         }
       },
+      "FileReminderDto": {
+        "type": "object",
+        "properties": {
+          "due_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Absent when there is none."
+          }
+        }
+      },
       "FolderAncestorDto": {
         "type": "object",
         "description": "Single crumb in the walk from the drive root (or share-boundary) down\nto the leaf. Present only for ancestors the caller has Read on; the\nwalk stops at the first inaccessible parent.",
@@ -25423,23 +25732,6 @@
           }
         }
       },
-      "LocationDto": {
-        "type": "object",
-        "description": "Where a Nextcloud address leads in Enoiko.",
-        "required": [
-          "folder_id"
-        ],
-        "properties": {
-          "file_id": {
-            "type": "string",
-            "description": "The file to show in it, when the address named a file."
-          },
-          "folder_id": {
-            "type": "string",
-            "description": "The folder to open."
-          }
-        }
-      },
       "LoginDto": {
         "type": "object",
         "required": [
@@ -25633,6 +25925,27 @@
           "always",
           "on_repair_only"
         ]
+      },
+      "NextcloudFileDto": {
+        "type": "object",
+        "properties": {
+          "file_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Absent for a folder."
+          },
+          "folder_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The folder to show: the one itself, or the one the file is in. Absent\nwhen the caller may see the file but not its folder."
+          }
+        }
       },
       "NotificationDto": {
         "type": "object",
@@ -27451,6 +27764,13 @@
           }
         }
       },
+      "ReminderTarget": {
+        "type": "string",
+        "enum": [
+          "file",
+          "folder"
+        ]
+      },
       "RenameFileDto": {
         "type": "object",
         "description": "DTO for file rename requests.\n\nSpec-only, deliberately: `rename_file_impl` still takes\n`Json<serde_json::Value>`, so the error shape for a malformed body is\nunchanged. The declaration exists because the endpoint previously\npublished `request_body(content_type = \"application/json\")` with NO\nschema — an empty schema, which tells an SDK consumer nothing, where the\nbody has always been exactly `{ \"name\": … }`.\n\nSibling of `RenameFolderDto`, not a reuse of it: the same shape for a\ndifferent resource, and a folder DTO on a file endpoint would misname\nwhat a client is sending.",
@@ -27764,14 +28084,26 @@
       "SaveTagRuleDto": {
         "type": "object",
         "required": [
-          "checks",
-          "tags"
+          "checks"
         ],
         "properties": {
           "checks": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/TagRuleCheckDto"
+            }
+          },
+          "command": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Run this instead of setting tags."
+          },
+          "events": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TagRuleEvent"
             }
           },
           "name": {
@@ -28603,6 +28935,19 @@
           }
         }
       },
+      "SetFileReminderDto": {
+        "type": "object",
+        "required": [
+          "due_at"
+        ],
+        "properties": {
+          "due_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "In the future."
+          }
+        }
+      },
       "SetPaperlessConfigDto": {
         "type": "object",
         "required": [
@@ -29246,12 +29591,13 @@
           "name",
           "checks",
           "tags",
+          "events",
           "active"
         ],
         "properties": {
           "active": {
             "type": "boolean",
-            "description": "False when one of its tags was deleted: the rule then does nothing\nuntil it is saved again."
+            "description": "False when one of its tags was deleted, or the server's operator does\nnot allow commands: the rule then does nothing\nuntil it is saved again."
           },
           "checks": {
             "type": "array",
@@ -29259,6 +29605,20 @@
               "$ref": "#/components/schemas/TagRuleCheckDto"
             },
             "description": "All of them have to hold."
+          },
+          "command": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What it runs instead of setting tags; null for a rule that tags."
+          },
+          "events": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TagRuleEvent"
+            },
+            "description": "What a command waits for."
           },
           "id": {
             "type": "integer",
@@ -29276,14 +29636,31 @@
           }
         }
       },
+      "TagRuleEvent": {
+        "type": "string",
+        "description": "What happens to a file. `Deleted` also happens to folders.",
+        "enum": [
+          "Created",
+          "Written",
+          "Renamed",
+          "Copied",
+          "Deleted",
+          "Tagged"
+        ]
+      },
       "TagRulesDto": {
         "type": "object",
         "required": [
           "rules",
           "tags",
-          "groups"
+          "groups",
+          "commands"
         ],
         "properties": {
+          "commands": {
+            "type": "boolean",
+            "description": "Whether rules can run commands: only those for everyone, and only if\nthe server's operator allows it."
+          },
           "groups": {
             "type": "array",
             "items": {
