@@ -8,7 +8,8 @@
 
 use std::collections::HashMap;
 
-use serde_json::Value;
+use chrono::{DateTime, Utc};
+use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::application::ports::email_sender::EmailMessage;
@@ -18,19 +19,67 @@ use crate::interfaces::errors::AppError;
 /// `shareType` of a share by mail.
 pub(super) const SHARE_TYPE_MAIL: i64 = 4;
 
-/// The address of each of `ids` that is a share by mail.
-pub(super) async fn load(state: &AppState, ids: &[Uuid]) -> HashMap<Uuid, String> {
+/// Most addresses one share goes to.
+pub(super) const MOST: usize = 50;
+
+/// Whom a share by mail was sent to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Sent {
+    /// The recipient a client shows.
+    pub email: String,
+    /// The others of a share sent to several at once; they do not see each
+    /// other.
+    pub others: Vec<String>,
+}
+
+impl Sent {
+    fn addresses(&self) -> impl Iterator<Item = &str> {
+        std::iter::once(&self.email)
+            .chain(&self.others)
+            .map(String::as_str)
+    }
+
+    /// From `shareWith` and the attribute `shareWith`/`emails`, which has
+    /// all of them. `None` when one is not an address.
+    pub(super) fn read(share_with: &str, attributes: Option<&String>) -> Option<Self> {
+        let listed: Vec<String> = attributes
+            .and_then(|a| serde_json::from_str::<Vec<Value>>(a).ok())
+            .into_iter()
+            .flatten()
+            .find(|a| a["scope"] == "shareWith" && a["key"] == "emails")
+            .and_then(|a| serde_json::from_value(a["value"].clone()).ok())
+            .unwrap_or_default();
+        let mut others: Vec<String> = Vec::new();
+        for email in listed {
+            let known = |o: &str| o.eq_ignore_ascii_case(&email);
+            if !known(share_with) && !others.iter().any(|o| known(o)) {
+                others.push(email);
+            }
+        }
+        let sent = Self {
+            email: share_with.to_owned(),
+            others,
+        };
+        (sent.others.len() < MOST && sent.addresses().all(valid)).then_some(sent)
+    }
+}
+
+/// Whom each of `ids` that is a share by mail was sent to.
+pub(super) async fn load(state: &AppState, ids: &[Uuid]) -> HashMap<Uuid, Sent> {
     let Some(pool) = state.db_pool.as_deref() else {
         return HashMap::new();
     };
-    let rows: Result<Vec<(Uuid, String)>, sqlx::Error> = sqlx::query_as(
-        "SELECT share_id, email FROM inplace.nc_mail_shares WHERE share_id = ANY($1)",
+    let rows: Result<Vec<(Uuid, String, Vec<String>)>, sqlx::Error> = sqlx::query_as(
+        "SELECT share_id, email, others FROM inplace.nc_mail_shares WHERE share_id = ANY($1)",
     )
     .bind(ids)
     .fetch_all(pool)
     .await;
     match rows {
-        Ok(rows) => rows.into_iter().collect(),
+        Ok(rows) => rows
+            .into_iter()
+            .map(|(id, email, others)| (id, Sent { email, others }))
+            .collect(),
         Err(e) => {
             tracing::warn!(target: "oxicloud::inplace", error = %e, "mail share lookup failed");
             HashMap::new()
@@ -40,23 +89,37 @@ pub(super) async fn load(state: &AppState, ids: &[Uuid]) -> HashMap<Uuid, String
 
 /// Remember that link `id` was sent to `email`. Also the importer's.
 pub(crate) async fn write(pool: &sqlx::PgPool, id: Uuid, email: &str) -> Result<(), sqlx::Error> {
+    let sent = Sent {
+        email: email.to_owned(),
+        others: Vec::new(),
+    };
+    write_all(pool, id, &sent).await
+}
+
+/// Remember everyone link `id` was sent to.
+pub(crate) async fn write_all(
+    pool: &sqlx::PgPool,
+    id: Uuid,
+    sent: &Sent,
+) -> Result<(), sqlx::Error> {
     sqlx::query(
-        "INSERT INTO inplace.nc_mail_shares (share_id, email) VALUES ($1, $2)
-         ON CONFLICT (share_id) DO UPDATE SET email = EXCLUDED.email",
+        "INSERT INTO inplace.nc_mail_shares (share_id, email, others) VALUES ($1, $2, $3)
+         ON CONFLICT (share_id) DO UPDATE SET email = EXCLUDED.email, others = EXCLUDED.others",
     )
     .bind(id)
-    .bind(email)
+    .bind(&sent.email)
+    .bind(&sent.others)
     .execute(pool)
     .await?;
     Ok(())
 }
 
-pub(super) async fn save(state: &AppState, id: Uuid, email: &str) -> Result<(), AppError> {
+pub(super) async fn save(state: &AppState, id: Uuid, sent: &Sent) -> Result<(), AppError> {
     let pool = state
         .db_pool
         .as_deref()
         .ok_or_else(|| AppError::internal_error("no database"))?;
-    write(pool, id, email)
+    write_all(pool, id, sent)
         .await
         .map_err(|e| AppError::internal_error(format!("mail share: {e}")))
 }
@@ -105,7 +168,8 @@ pub(super) fn valid(email: &str) -> bool {
 
 /// Turn a rendered link into the share by mail Nextcloud lists: type 4,
 /// the address as recipient, no `url`.
-pub(super) fn mark(v: &mut Value, email: &str) {
+pub(super) fn mark(v: &mut Value, sent: &Sent) {
+    let email = sent.email.as_str();
     if let Value::Object(m) = v {
         m.insert("share_type".into(), SHARE_TYPE_MAIL.into());
         m.insert("share_with".into(), email.into());
@@ -113,56 +177,111 @@ pub(super) fn mark(v: &mut Value, email: &str) {
         m.insert("mail_send".into(), 1.into());
         m.insert("send_password_by_talk".into(), false.into());
         m.insert("password_expiration_time".into(), Value::Null);
+        if !sent.others.is_empty() {
+            let all: Vec<&str> = sent.addresses().collect();
+            let list = json!([{ "scope": "shareWith", "key": "emails", "value": all }]);
+            m.insert("attributes".into(), list.to_string().into());
+        }
         m.remove("url");
     }
 }
 
-/// The mails Nextcloud sends: the link, and the password on its own.
-fn messages(
-    owner: &str,
-    item: &str,
-    url: &str,
-    email: &str,
-    password: Option<&str>,
-) -> Vec<EmailMessage> {
-    let mut out = vec![EmailMessage {
-        to: email.to_string(),
-        subject: format!("{owner} shared »{item}« with you"),
-        text_body: format!("{owner} shared »{item}« with you.\n\nOpen »{item}«: {url}\n"),
-        html_body: None,
-    }];
-    if let Some(pw) = password {
-        out.push(EmailMessage {
-            to: email.to_string(),
-            subject: format!("Password to access »{item}« shared to you by {owner}"),
-            text_body: format!(
-                "{owner} shared »{item}« with you.\n\
-                 It is protected with the following password: {pw}\n"
-            ),
-            html_body: None,
-        });
-    }
-    out
+/// Which of Nextcloud's mails about a share by mail.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Mail<'a> {
+    /// The link, with note and last day.
+    Link,
+    /// The password, on its own so that a forwarded link stays locked.
+    Password(&'a str),
+    /// A note written after the link was sent.
+    Note,
 }
 
-/// Send the share's mails. `Ok` without a mail server: the share stands,
-/// as it does on a Nextcloud whose mail is not set up.
+/// What the mails about a share say.
+pub(super) struct About<'a> {
+    pub owner: &'a str,
+    /// Where an answer goes; the mail itself comes from the server.
+    pub owner_email: &'a str,
+    pub item: &'a str,
+    pub url: &'a str,
+    pub note: &'a str,
+    pub expires: Option<DateTime<Utc>>,
+}
+
+impl About<'_> {
+    fn message(&self, mail: Mail<'_>, to: &str) -> EmailMessage {
+        let Self {
+            owner, item, url, ..
+        } = self;
+        let open = format!("Open shared item: {url}");
+        let (subject, mut body) = match mail {
+            Mail::Link => {
+                let mut body = vec![format!("{owner} shared {item} with you.")];
+                if !self.note.trim().is_empty() {
+                    body.push(format!("Note: {}", self.note));
+                }
+                if let Some(end) = self.expires {
+                    body.push(format!(
+                        "This share is valid until {} at midnight.",
+                        end.format("%b %-d, %Y")
+                    ));
+                }
+                body.push(open);
+                (format!("{owner} shared {item} with you"), body)
+            }
+            Mail::Password(password) => (
+                format!("Password to access {item} shared to you by {owner}"),
+                vec![
+                    format!(
+                        "{owner} shared {item} with you. You should have already received a \
+                         separate mail with a link to access it."
+                    ),
+                    "It is protected with the following password:".into(),
+                    password.to_owned(),
+                ],
+            ),
+            Mail::Note => (
+                format!("{owner} added a note to a file shared with you"),
+                vec![
+                    format!("{owner} shared {item} with you and wants to add:"),
+                    self.note.to_owned(),
+                    open,
+                ],
+            ),
+        };
+        if self.owner_email.contains('@') {
+            body.push(format!("To answer, write to {}.", self.owner_email));
+        }
+        // A name with a line break must not start a header of its own.
+        let subject = subject.replace(char::is_control, " ");
+        EmailMessage {
+            to: to.to_string(),
+            subject,
+            text_body: format!("{}\n", body.join("\n\n")),
+            html_body: None,
+        }
+    }
+}
+
+/// Send `mails` to everyone the share went to, each in a mail of their own.
+/// `Ok` without a mail server: the share stands, as it does on a Nextcloud
+/// whose mail is not set up.
 pub(super) async fn notify(
     state: &AppState,
-    owner: &str,
-    item: &str,
-    url: &str,
-    email: &str,
-    password: Option<&str>,
+    about: &About<'_>,
+    to: &Sent,
+    mails: &[Mail<'_>],
 ) -> Result<(), ()> {
     let Some(sender) = state.email_sender.as_ref() else {
         tracing::debug!(target: "oxicloud::inplace", "no mail server; share by mail not mailed");
         return Ok(());
     };
-    for m in messages(owner, item, url, email, password) {
-        if let Err(e) = sender.send(m).await {
-            tracing::warn!(target: "oxicloud::inplace", error = %e, "share by mail could not be sent");
-            return Err(());
+    for mail in mails {
+        for address in to.addresses() {
+            if let Err(e) = sender.send(about.message(*mail, address)).await {
+                tracing::warn!(target: "oxicloud::inplace", error = %e, "share by mail could not be sent");
+                return Err(());
+            }
         }
     }
     Ok(())
@@ -171,7 +290,6 @@ pub(super) async fn notify(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
 
     #[test]
     fn addresses() {
@@ -195,7 +313,8 @@ mod tests {
     #[test]
     fn marked_like_nextcloud() {
         let mut v = json!({"share_type": 3, "share_with": null, "url": "x", "mail_send": 0});
-        mark(&mut v, "carol@example.com");
+        let carol = Sent::read("carol@example.com", None).unwrap();
+        mark(&mut v, &carol);
         assert_eq!(v["share_type"], 4);
         assert_eq!(v["share_with"], "carol@example.com");
         assert_eq!(v["share_with_displayname"], "carol@example.com");
@@ -204,13 +323,47 @@ mod tests {
     }
 
     #[test]
+    fn several_addresses_are_one_share() {
+        let list = |emails: &[&str]| {
+            json!([{ "scope": "shareWith", "key": "emails", "value": emails }]).to_string()
+        };
+        let two = list(&["e@example.com", "f@example.com", "F@example.com"]);
+        let sent = Sent::read("e@example.com", Some(&two)).unwrap();
+        assert_eq!(sent.others, ["f@example.com"]);
+        let mut v = json!({"attributes": null});
+        mark(&mut v, &sent);
+        assert_eq!(
+            v["attributes"],
+            list(&["e@example.com", "f@example.com"]).as_str()
+        );
+        let bad = list(&["e@example.com", "nobody"]);
+        assert_eq!(Sent::read("e@example.com", Some(&bad)), None);
+        let many: Vec<String> = (0..MOST + 1).map(|i| format!("a{i}@example.com")).collect();
+        let many = list(&many.iter().map(String::as_str).collect::<Vec<_>>());
+        assert_eq!(Sent::read("a0@example.com", Some(&many)), None);
+    }
+
+    #[test]
     fn password_goes_in_its_own_mail() {
-        let m = messages("bob", "a.txt", "https://x/s/t", "c@d.de", None);
-        assert_eq!(m.len(), 1);
-        assert!(m[0].text_body.contains("https://x/s/t"));
-        let m = messages("bob", "a.txt", "https://x/s/t", "c@d.de", Some("pw1"));
-        assert_eq!(m.len(), 2);
-        assert!(!m[0].text_body.contains("pw1"));
-        assert!(m[1].text_body.contains("pw1") && !m[1].text_body.contains("/s/t"));
+        let about = About {
+            owner: "bob",
+            owner_email: "bob@example.com",
+            item: "a\nb.txt",
+            url: "https://x/s/t",
+            note: "Please read",
+            expires: "2027-02-03T23:59:59Z".parse().ok(),
+        };
+        let link = about.message(Mail::Link, "c@d.de");
+        assert_eq!(link.subject, "bob shared a b.txt with you");
+        for part in ["https://x/s/t", "Please read", "until Feb 3, 2027"] {
+            assert!(link.text_body.contains(part), "{part}");
+        }
+        let password = about.message(Mail::Password("pw1"), "c@d.de");
+        assert!(password.text_body.contains("pw1"));
+        assert!(!password.text_body.contains("/s/t"));
+        assert!(!link.text_body.contains("pw1"));
+        let note = about.message(Mail::Note, "c@d.de");
+        assert!(note.text_body.contains("Please read") && note.text_body.contains("/s/t"));
+        assert!(note.text_body.contains("bob@example.com"));
     }
 }

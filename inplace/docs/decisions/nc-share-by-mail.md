@@ -26,6 +26,12 @@ Measured on the reference (35.0.4):
   the recipient in a mail of its own (`send_password_by_mail`).
 * If the mail cannot be sent, the share is withdrawn and the call fails
   with "Failed to send share by email."
+* The mail with the link has the note and the last day. A password or a note
+  set later is mailed then, a new last day is not. `sendMail=false` sends
+  nothing, and `POST shares/{id}/send-email` sends the mail with the link
+  again (for a link without a recipient it answers 200 and does nothing).
+* Several addresses are one share: the attribute `shareWith`/`emails` lists
+  them all, and they do not see each other.
 
 # Decision
 
@@ -35,6 +41,11 @@ Measured on the reference (35.0.4):
 * Mail goes through the instance's mail sender (SMTP settings). Without
   one the share stands unmailed, as on a Nextcloud without mail set up;
   with one that fails, the share is withdrawn as on Nextcloud.
+* The mails are Nextcloud's: the link, the password on its own, a note added
+  later. Several addresses are kept with the share (layer schema step 207),
+  50 at most, and each gets a mail of their own.
+* The mail comes from the server and names the sender's address in its text.
+  Nextcloud sets `Reply-To`, which upstream's mail port has no field for.
 * The importer writes the same row for Nextcloud's type-4 shares, so they
   stay shares by mail after the move.
 * The capability says so, except `upload_files_drop`: Enoiko's links take

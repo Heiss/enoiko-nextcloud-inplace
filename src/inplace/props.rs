@@ -62,6 +62,12 @@ pub fn write_dead_props<W: std::io::Write>(
     xml: &mut Writer<W>,
     dead_props: &[(QualifiedName, Option<String>)],
 ) -> Result<(), String> {
+    // Answered with the other photo properties (`dav::photo_props`): the
+    // clients look for it in the first propstat, by its usual prefix.
+    let dead_props: Vec<_> = dead_props
+        .iter()
+        .filter(|(name, _)| name.name != super::dav::live_photos::PROPERTY)
+        .collect();
     if dead_props.is_empty() {
         return Ok(());
     }

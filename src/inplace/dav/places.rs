@@ -24,6 +24,7 @@ use super::xml::{self, DAV, NC, Value};
 use crate::application::adapters::webdav_adapter::PropFindType;
 use crate::common::di::AppState;
 use crate::inplace::photos::cities;
+use crate::inplace::photos::facts::{COLUMNS, JOINS};
 use crate::interfaces::errors::AppError;
 use crate::interfaces::nextcloud::session::SharedNcSession;
 
@@ -45,16 +46,16 @@ struct Spot {
 pub(super) async fn list(albums: &Albums<'_>) -> Result<Vec<Place>, AppError> {
     let failed = |e: &dyn std::fmt::Display| AppError::internal_error(format!("places: {e}"));
     // The scope is the photo timeline's (`list_geo_clusters`).
-    let spots: Vec<Spot> = sqlx::query_as(
-        "SELECT f.id AS file_id, m.created_at, m.width, m.height, m.latitude, m.longitude
-           FROM storage.content_metadata m
-           JOIN storage.files f ON f.blob_hash = m.source_hash
+    let spots: Vec<Spot> = sqlx::query_as(&format!(
+        "SELECT f.id AS file_id, m.latitude, m.longitude, {COLUMNS}
+           FROM storage.files f
+           {JOINS}
           WHERE f.drive_id IN (SELECT drive_id
                   FROM storage.caller_accessible_drives($1, 'include_in_photo_index'))
             AND NOT f.is_trashed
             AND m.latitude IS NOT NULL AND m.longitude IS NOT NULL
-          ORDER BY f.created_at, f.id",
-    )
+          ORDER BY f.created_at, f.id"
+    ))
     .bind(albums.caller)
     .fetch_all(albums.pool)
     .await

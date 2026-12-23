@@ -17,6 +17,7 @@ use crate::application::ports::scope_ports::{Access, Condition, Scope};
 use crate::common::di::AppState;
 use crate::inplace::dav::albums::{Album, Albums, Collaborator, GROUP, LINK, Photo, USER, Wanted};
 use crate::inplace::dav::photos::{photo_file, photo_preview};
+use crate::inplace::previews;
 use crate::interfaces::api::policy_router::{GatedRouter, delete, get, patch, post, put};
 use crate::interfaces::errors::{ApiErrorBody, AppError};
 use crate::interfaces::middleware::auth::AuthUser;
@@ -517,11 +518,18 @@ pub async fn get_album_photo(
         let album = albums.by_id(id).await?;
         albums.photo_of_file(&album, file).await?
     };
-    match params.size {
-        AlbumPhotoSize::Preview => photo_preview(state, &photo, 400, req).await,
-        AlbumPhotoSize::Large => photo_preview(state, &photo, 1024, req).await,
-        AlbumPhotoSize::Original => photo_file(&state, &photo, req).await,
-    }
+    let (side, cover) = match params.size {
+        AlbumPhotoSize::Preview => (256, true),
+        AlbumPhotoSize::Large => (1024, false),
+        AlbumPhotoSize::Original => return photo_file(&state, &photo, req).await,
+    };
+    let wanted = previews::Wanted {
+        x: side,
+        y: side,
+        whole: true,
+        cover,
+    };
+    Ok(photo_preview(&state, &photo, wanted, req.headers()).await)
 }
 
 #[cfg(test)]

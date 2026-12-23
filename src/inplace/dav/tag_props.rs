@@ -53,7 +53,7 @@ pub struct TagProps {
 
 /// Seam: read the body of a PROPFIND or REPORT on the files tree and put it
 /// back, noting whether it asks for `nc:system-tags` or for what a photo
-/// says about itself ([`photo_props`]).
+/// says about itself, or whether a video has a still ([`photo_props`]).
 pub async fn requested(
     req: Request<Body>,
     caller: &CurrentCaller,

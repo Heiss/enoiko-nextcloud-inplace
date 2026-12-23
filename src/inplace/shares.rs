@@ -30,7 +30,7 @@ use axum::{
     http::{HeaderMap, StatusCode, Uri, header},
     middleware,
     response::{IntoResponse, Response},
-    routing::get,
+    routing::{get, post},
 };
 use chrono::{DateTime, NaiveDate, Utc};
 use serde_json::{Value, json};
@@ -59,8 +59,10 @@ use super::share_mail;
 
 const V1_SHARES: &str = "/ocs/v1.php/apps/files_sharing/api/v1/shares";
 const V1_SHARE: &str = "/ocs/v1.php/apps/files_sharing/api/v1/shares/{id}";
+const V1_SEND: &str = "/ocs/v1.php/apps/files_sharing/api/v1/shares/{id}/send-email";
 const V2_SHARES: &str = "/ocs/v2.php/apps/files_sharing/api/v1/shares";
 const V2_SHARE: &str = "/ocs/v2.php/apps/files_sharing/api/v1/shares/{id}";
+const V2_SEND: &str = "/ocs/v2.php/apps/files_sharing/api/v1/shares/{id}/send-email";
 
 /// `shareType` of a public link.
 const SHARE_TYPE_LINK: i64 = 3;
@@ -84,6 +86,8 @@ pub fn routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
         .route(V2_SHARES, get(list).post(create))
         .route(V1_SHARE, get(fetch).put(update).delete(remove))
         .route(V2_SHARE, get(fetch).put(update).delete(remove))
+        .route(V1_SEND, post(send_email))
+        .route(V2_SEND, post(send_email))
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
             crate::interfaces::middleware::policy::policy_gate_layer,
@@ -93,7 +97,7 @@ pub fn routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
 
 /// The `sharing` area, as upstream's `/api/shares` declares it: read to
 /// list, write to change.
-const POLICIES: [(&str, &str, Access); 10] = [
+const POLICIES: [(&str, &str, Access); 12] = [
     ("GET", V1_SHARES, Access::ReadOnly),
     ("POST", V1_SHARES, Access::ReadWrite),
     ("GET", V1_SHARE, Access::ReadOnly),
@@ -104,6 +108,8 @@ const POLICIES: [(&str, &str, Access); 10] = [
     ("GET", V2_SHARE, Access::ReadOnly),
     ("PUT", V2_SHARE, Access::ReadWrite),
     ("DELETE", V2_SHARE, Access::ReadWrite),
+    ("POST", V1_SEND, Access::ReadWrite),
+    ("POST", V2_SEND, Access::ReadWrite),
 ];
 
 pub fn declare_policies(reg: &mut PolicyRegistry) {
@@ -351,6 +357,31 @@ impl Ctx {
         }
     }
 
+    /// Send `mails` about a share by mail.
+    async fn mail(
+        &self,
+        share: &ShareDto,
+        item: &Item,
+        meta: &Meta,
+        to: &share_mail::Sent,
+        mails: &[share_mail::Mail<'_>],
+    ) -> Result<(), ()> {
+        let email = &*self.session.user.email;
+        let about = share_mail::About {
+            owner: &self.display_name,
+            owner_email: if email.ends_with("@no-email.invalid") {
+                ""
+            } else {
+                email
+            },
+            item: &item.name,
+            url: &share.url,
+            note: &meta.note,
+            expires: share.expires_at,
+        };
+        share_mail::notify(&self.state, &about, to, mails).await
+    }
+
     fn shares(
         &self,
     ) -> Result<&Arc<crate::application::services::share_service::ShareService>, AppError> {
@@ -586,8 +617,7 @@ impl Ctx {
             "is-mount-root": false,
             "mount-type": "",
             "mimetype": item.mime,
-            "has_preview": item.is_file && super::text_preview::handles(&item.mime)
-                || item.mime.starts_with("image/"),
+            "has_preview": item.is_file && super::previews::has(&item.mime, &item.name, item.size),
             "storage_id": format!("home::{}", self.uid),
             "storage": 1,
             "item_source": item.nc_id,
@@ -1361,17 +1391,17 @@ async fn create(
                 "Share recipient should not be empty",
             );
         }
-        if !share_mail::valid(to) {
+        let Some(sent) = share_mail::Sent::read(to, p.get("attributes")) else {
             return ocs_error(
                 &uri,
                 StatusCode::NOT_FOUND,
                 "Please specify a valid email address",
             );
-        }
+        };
         if share_mail::already_sent(&ctx.state, ctx.session.user.id, &item_id, to).await {
             return ocs_error(&uri, StatusCode::FORBIDDEN, "Failed to create share.");
         }
-        Some(to.to_string())
+        Some(sent)
     } else {
         None
     };
@@ -1413,7 +1443,7 @@ async fn create(
     }
     let mut out = ctx.render(&share, &item, &meta);
     if let Some(to) = &mail {
-        if let Err(r) = send_by_mail(&ctx, &uri, &share, &item, to, p.get("password")).await {
+        if let Err(r) = send_by_mail(&ctx, &uri, &share, &item, &meta, to, &p).await {
             return r;
         }
         share_mail::mark(&mut out, to);
@@ -1428,8 +1458,9 @@ async fn send_by_mail(
     uri: &Uri,
     share: &ShareDto,
     item: &Item,
-    to: &str,
-    password: Option<&String>,
+    meta: &Meta,
+    to: &share_mail::Sent,
+    p: &HashMap<String, String>,
 ) -> Result<(), Response> {
     let id = Uuid::parse_str(&share.id).map_err(|_| {
         ocs_error(
@@ -1438,18 +1469,16 @@ async fn send_by_mail(
             "Failed to create share.",
         )
     })?;
-    let password = password.map(String::as_str).filter(|s| !s.is_empty());
+    let mut mails = Vec::new();
+    // Clients that send later say so.
+    if p.get("sendMail").is_none_or(|v| v != "false" && v != "0") {
+        mails.push(share_mail::Mail::Link);
+        if let Some(password) = p.get("password").filter(|s| !s.is_empty()) {
+            mails.push(share_mail::Mail::Password(password));
+        }
+    }
     let sent = match share_mail::save(&ctx.state, id, to).await {
-        Ok(()) => share_mail::notify(
-            &ctx.state,
-            &ctx.display_name,
-            &item.name,
-            &share.url,
-            to,
-            password,
-        )
-        .await
-        .is_ok(),
+        Ok(()) => ctx.mail(share, item, meta, to, &mails).await.is_ok(),
         Err(_) => false,
     };
     if sent {
@@ -1566,6 +1595,7 @@ async fn update(
         .await
         .remove(&id)
         .unwrap_or_default();
+    let note_before = meta.note.clone();
     if apply_meta(&mut meta, &p)
         && let Err(e) = save_meta(&ctx.state, id, &meta).await
     {
@@ -1575,6 +1605,15 @@ async fn update(
         Some(item) => {
             let mut v = ctx.render(&share, &item, &meta);
             if let Some(to) = share_mail::load(&ctx.state, &[id]).await.get(&id) {
+                let mut mails = Vec::new();
+                if let Some(password) = p.get("password").filter(|s| !s.is_empty()) {
+                    mails.push(share_mail::Mail::Password(password));
+                }
+                if !meta.note.is_empty() && meta.note != note_before {
+                    mails.push(share_mail::Mail::Note);
+                }
+                // The change stands without its mail; `send-email` repeats it.
+                let _ = ctx.mail(&share, &item, &meta, to, &mails).await;
                 share_mail::mark(&mut v, to);
             }
             ocs(&uri, StatusCode::OK, "", v)
@@ -1583,6 +1622,62 @@ async fn update(
             &uri,
             StatusCode::NOT_FOUND,
             "Wrong share ID, share does not exist",
+        ),
+    }
+}
+
+/// `POST shares/{id}/send-email`: the mail with the link once more, and the
+/// password when the client still has it.
+async fn send_email(
+    State(state): State<Arc<AppState>>,
+    session: SharedNcSession,
+    uri: Uri,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    body: Bytes,
+) -> Response {
+    let id = match share_id(&uri, &id) {
+        Ok(id) => id,
+        Err(r) => return r,
+    };
+    let p = params(&uri, &headers, &body);
+    let ctx = Ctx::new(state, session).await;
+    let unknown = || {
+        ocs_error(
+            &uri,
+            StatusCode::NOT_FOUND,
+            "Wrong share ID, share does not exist",
+        )
+    };
+    let share = match ctx.shares() {
+        Ok(svc) => svc.get_shared_link(id, ctx.session.user.id).await,
+        Err(e) => return ocs_from(&uri, e),
+    };
+    let Ok(share) = share else {
+        return unknown();
+    };
+    let Some(item) = ctx.item_of(&share).await else {
+        return unknown();
+    };
+    let sent = share_mail::load(&ctx.state, &[id]).await.remove(&id);
+    // A link has nobody to write to; Nextcloud answers OK all the same.
+    let Some(to) = sent else {
+        return ocs(&uri, StatusCode::OK, "", json!([]));
+    };
+    let meta = load_meta(&ctx.state, &[id])
+        .await
+        .remove(&id)
+        .unwrap_or_default();
+    let mut mails = vec![share_mail::Mail::Link];
+    if let Some(password) = p.get("password").filter(|s| !s.is_empty()) {
+        mails.push(share_mail::Mail::Password(password));
+    }
+    match ctx.mail(&share, &item, &meta, &to, &mails).await {
+        Ok(()) => ocs(&uri, StatusCode::OK, "", json!([])),
+        Err(()) => ocs_error(
+            &uri,
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to send share by email.",
         ),
     }
 }
