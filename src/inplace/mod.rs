@@ -8,6 +8,7 @@
 pub mod account_removal;
 pub mod activity;
 mod admin_password;
+pub mod app_config;
 mod apps;
 pub mod avatars;
 mod bulk_upload;
