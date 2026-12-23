@@ -21,6 +21,7 @@ use uuid::Uuid;
 use crate::application::dtos::calendar_dto::CalendarEventDto;
 use crate::application::ports::calendar_ports::CalendarUseCase;
 use crate::common::di::AppState;
+use crate::inplace::dav::calendar_settings;
 
 /// Nextcloud searches `P14D` ahead.
 const WINDOW_DAYS: i64 = 14;
@@ -80,15 +81,15 @@ async fn upcoming(state: &AppState, user: Uuid, now: i64) -> Vec<Upcoming> {
         return Vec::new();
     };
     let to = from + Duration::days(WINDOW_DAYS);
+    let settings = match state.db_pool.as_deref() {
+        Some(pool) => calendar_settings::of(pool, user).await.unwrap_or_default(),
+        None => HashMap::new(),
+    };
     let mut out = Vec::new();
     for cal in calendars {
         let cal = cal.calendar;
-        // Nextcloud's `{http://owncloud.org/ns}calendar-enabled`.
-        if cal
-            .custom_properties
-            .get("calendar-enabled")
-            .is_some_and(|v| v.trim() == "0")
-        {
+        let id = cal.id.parse::<Uuid>().ok();
+        if id.is_some_and(|id| settings.get(&id).is_some_and(|s| !s.enabled)) {
             continue;
         }
         let events = match service.get_events_in_range(&cal.id, from, to, user).await {

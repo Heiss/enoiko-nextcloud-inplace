@@ -985,6 +985,28 @@ const STEPS: &[(i32, &str)] = &[
             user_id UUID REFERENCES auth.users (id) ON DELETE CASCADE
          );",
     ),
+    (
+        112,
+        // nc_calendar_settings: what an account set for itself on a calendar
+        // it sees, its own or one shared with it, where that is not the
+        // default (src/inplace/dav/calendar_settings.rs).
+        // 'lock': a file lock the shares step brought.
+        "CREATE TABLE inplace.nc_calendar_settings (
+            calendar_id UUID NOT NULL REFERENCES caldav.calendars (id) ON DELETE CASCADE,
+            user_id     UUID NOT NULL REFERENCES auth.users (id) ON DELETE CASCADE,
+            enabled     BOOLEAN NOT NULL DEFAULT TRUE,
+            position    INT NOT NULL DEFAULT 0,
+            transparent BOOLEAN NOT NULL DEFAULT FALSE,
+            timezone    TEXT,
+            PRIMARY KEY (calendar_id, user_id)
+         );
+         CREATE INDEX nc_calendar_settings_user ON inplace.nc_calendar_settings (user_id);
+         ALTER TABLE inplace.nc_import_shared
+            DROP CONSTRAINT nc_import_shared_kind_check,
+            ADD CONSTRAINT nc_import_shared_kind_check
+                CHECK (kind IN ('member', 'share', 'dav', 'reminder', 'photo', 'album',
+                                'own_name', 'lock'));",
+    ),
     // 200-299: the photo catalogue (src/inplace/photos/).
     (
         200,

@@ -65,7 +65,8 @@ both servers has to send them to the right one
     enoiko nextcloud import --config /nc/config/config.php --data-dir /nc/data --user Alice
 
 `check` lists every account and whether it can come over. `import` prints
-what arrived, *notes* (things Enoiko has no place for yet) and *problems*.
+what arrived, *notes* (things Enoiko has no place for yet; the whole list is in a
+[decision](../decisions/importer-leaves-behind.md)) and *problems*.
 
 While it copies files it says every 30 seconds how far it is. On a test
 machine with four cores a generated account of 100,000 files and 20,000 old

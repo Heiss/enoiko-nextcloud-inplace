@@ -18,6 +18,7 @@ use axum::{
 };
 use uuid::Uuid;
 
+use super::calendar_settings::{self, Settings};
 use super::collection::{
     self, CALENDAR_RO, CALENDAR_RW, CALENDAR_SHARED_RW, HOME, HOME_ALL, Privileges,
 };
@@ -32,6 +33,7 @@ use crate::application::ports::calendar_ports::{
     AccessibleCalendar, CalendarAccess, CalendarUseCase,
 };
 use crate::common::di::AppState;
+use crate::inplace::language::{self, Name};
 use crate::inplace::subscriptions::{self, Subscription};
 
 const PREFIX: &str = "/remote.php/dav/calendars/";
@@ -39,7 +41,7 @@ const PREFIX: &str = "/remote.php/dav/calendars/";
 /// Nextcloud's default calendar, created on first use like Nextcloud does
 /// at first login. Colour is Nextcloud's default theming colour.
 const DEFAULT_URI: &str = "personal";
-const DEFAULT_NAME: &str = "Personal";
+const DEFAULT_NAME: &str = Name::Personal.english();
 const DEFAULT_COLOR: &str = "#00679e";
 
 /// Collections Nextcloud always lists and Enoiko does not have.
@@ -91,9 +93,10 @@ pub async fn handle(State(state): State<Arc<AppState>>, req: Request) -> Respons
         .iter()
         .filter_map(|c| c.calendar.id.parse().ok())
         .collect();
-    let (subscribed, components) = match tokio::try_join!(
+    let (subscribed, components, settings) = match tokio::try_join!(
         subscriptions::of(pool, caller),
-        uris::components(pool, &ids)
+        uris::components(pool, &ids),
+        calendar_settings::of(pool, caller)
     ) {
         Ok(found) => found,
         Err(e) => {
@@ -102,6 +105,7 @@ pub async fn handle(State(state): State<Arc<AppState>>, req: Request) -> Respons
         }
     };
     let cached = webcal::wants_cached(&req);
+    let language = language::of(Some(pool), caller, req.headers()).await;
     let view = View {
         state: &state,
         caller,
@@ -111,6 +115,8 @@ pub async fn handle(State(state): State<Arc<AppState>>, req: Request) -> Respons
         shared: &calendars.shared,
         subscribed: &subscribed,
         components: &components,
+        settings: &settings,
+        language,
         cached,
     };
 
@@ -131,7 +137,7 @@ pub async fn handle(State(state): State<Arc<AppState>>, req: Request) -> Respons
                 out.push(view.collection(c, &names).await);
             }
             for name in [BIRTHDAYS, INBOX, OUTBOX, TRASHBIN] {
-                out.push(synthetic_response(&uid, &home, name, &names));
+                out.push(synthetic_response(&uid, &home, name, language, &names));
             }
         }
         return super::multistatus_response(xml::multistatus(&out));
@@ -150,7 +156,7 @@ pub async fn handle(State(state): State<Arc<AppState>>, req: Request) -> Respons
                 };
                 let names = requested(props);
                 super::multistatus_response(xml::multistatus(&[synthetic_response(
-                    &uid, &home, cal_uri, &names,
+                    &uid, &home, cal_uri, language, &names,
                 )]))
             }
             "REPORT" => super::multistatus_response(xml::multistatus(&[])),
@@ -177,6 +183,14 @@ pub async fn handle(State(state): State<Arc<AppState>>, req: Request) -> Respons
         });
     }
     let href = format!("{home}{}/", super::seg(cal_uri));
+    let req = if object.is_empty() && req.method().as_str() == "PROPPATCH" {
+        match keep_settings(pool, caller, id, settings.get(&id), req).await {
+            Ok(req) => req,
+            Err(r) => return r,
+        }
+    } else {
+        req
+    };
     if calendars.shared.contains_key(&id) && object.is_empty() {
         // The owner's calendar stays as it is.
         match req.method().as_str() {
@@ -221,6 +235,28 @@ pub async fn handle(State(state): State<Arc<AppState>>, req: Request) -> Respons
     forward_keeping_headers(&state, pool, req, id, rest, &href).await
 }
 
+/// Keep the settings in a `PROPPATCH`; its other properties are for whoever
+/// gets the request next.
+async fn keep_settings(
+    pool: &sqlx::PgPool,
+    caller: Uuid,
+    id: Uuid,
+    now: Option<&Settings>,
+    req: Request,
+) -> Result<Request, Response> {
+    let (parts, body) = req.into_parts();
+    let body = webcal::read(Request::from_parts(parts.clone(), body)).await?;
+    if let Some(updates) = xml::proppatch(&body) {
+        let mut s = now.cloned().unwrap_or_default();
+        if s.apply(&updates, &body) {
+            calendar_settings::save(pool, id, caller, &s)
+                .await
+                .map_err(|e| webcal::failed("saving calendar settings", &e))?;
+        }
+    }
+    Ok(Request::from_parts(parts, body.into()))
+}
+
 /// Nextcloud finds nothing in a subscription, and does not sync it at all.
 async fn empty_report(req: Request) -> Response {
     let Ok(body) = axum::body::to_bytes(req.into_body(), 1024 * 1024).await else {
@@ -242,6 +278,8 @@ struct View<'a> {
     shared: &'a HashMap<Uuid, Shared>,
     subscribed: &'a HashMap<Uuid, Subscription>,
     components: &'a HashMap<Uuid, String>,
+    settings: &'a HashMap<Uuid, Settings>,
+    language: &'static str,
     /// The client wants the events of subscriptions, not their source.
     cached: bool,
 }
@@ -261,7 +299,16 @@ impl View<'_> {
                 );
                 let principal = self.home.replace("/calendars/", "/principals/users/");
                 let token = sync_token(self.state, id, self.caller).await;
-                webcal::response(href, &principal, &c.calendar, s, token.as_deref(), names)
+                let own = self.settings.get(&id).cloned().unwrap_or_default();
+                webcal::response(
+                    href,
+                    &principal,
+                    &c.calendar,
+                    s,
+                    &own,
+                    token.as_deref(),
+                    names,
+                )
             }
         }
     }
@@ -293,6 +340,7 @@ impl View<'_> {
         let color = shared
             .and_then(|s| s.own_color.as_ref())
             .or(c.calendar.color.as_ref());
+        let settings = self.settings.get(&id).cloned().unwrap_or_default();
         let mut token: Option<Option<String>> = None;
         for n in names {
             match (n.namespace.as_str(), n.name.as_str()) {
@@ -303,6 +351,9 @@ impl View<'_> {
                     n,
                     Value::Text(match shared {
                         Some(s) => s.name(&c.calendar.name),
+                        None if uri == DEFAULT_URI => {
+                            language::shown(self.language, &c.calendar.name, Name::Personal)
+                        }
                         None => c.calendar.name.clone(),
                     }),
                 ),
@@ -349,7 +400,9 @@ impl View<'_> {
                 }
                 _ => {
                     let writable = c.access != CalendarAccess::Read;
-                    if !shared::sharing_prop(&mut r, n, uid, shared.map(|s| (s, writable))) {
+                    if !settings.answer(&mut r, n)
+                        && !shared::sharing_prop(&mut r, n, uid, shared.map(|s| (s, writable)))
+                    {
                         r.missing(n);
                     }
                 }
@@ -595,7 +648,13 @@ async fn sync_token(state: &Arc<AppState>, id: Uuid, caller: Uuid) -> Option<Str
         .map(|t| t.to_string())
 }
 
-fn synthetic_response(uid: &str, home: &str, name: &str, names: &[QualifiedName]) -> xml::Response {
+fn synthetic_response(
+    uid: &str,
+    home: &str,
+    name: &str,
+    language: &str,
+    names: &[QualifiedName],
+) -> xml::Response {
     let mut r = xml::Response::new(format!("{home}{name}/"));
     let (rtype, privileges): (&str, Privileges) = match name {
         INBOX => ("<d:collection/><cal:schedule-inbox/>", INBOX_PRIVS),
@@ -613,9 +672,10 @@ fn synthetic_response(uid: &str, home: &str, name: &str, names: &[QualifiedName]
             (DAV, "current-user-privilege-set") => {
                 r.found(n, collection::privilege_set(privileges))
             }
-            (DAV, "displayname") if birthdays => {
-                r.found(n, Value::Text("Contact birthdays".into()))
-            }
+            (DAV, "displayname") if birthdays => r.found(
+                n,
+                Value::Text(language::name(language, Name::Birthdays).into()),
+            ),
             (ICAL, "calendar-color") if birthdays => r.found(n, Value::Text("#E9D859".into())),
             (CALDAV, "supported-calendar-component-set") if birthdays => {
                 r.found(n, Value::Xml("<cal:comp name=\"VEVENT\"/>".into()))
@@ -627,6 +687,7 @@ fn synthetic_response(uid: &str, home: &str, name: &str, names: &[QualifiedName]
             (OC, "owner-principal") if birthdays => {
                 r.found(n, Value::Text(shared::owner_principal(uid)))
             }
+            _ if birthdays && Settings::default().answer(&mut r, n) => {}
             _ if birthdays && shared::sharing_prop(&mut r, n, uid, None) => {}
             _ => r.missing(n),
         }

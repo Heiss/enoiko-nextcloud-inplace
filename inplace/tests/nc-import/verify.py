@@ -248,6 +248,8 @@ def compare(base: str, uid: str, want: dict):
     if "dashboard" in want:
         same(c.dashboard(), want["dashboard"], f"{uid}: dashboard")
     same(c.subscriptions(), want.get("subscriptions", {}), f"{uid}: calendar subscriptions")
+    if "notes_settings" in want:
+        own_settings(c, data, want)
     if "status" in want:
         same(c.status(), want["status"], f"{uid}: online status")
     same(c.albums(), want.get("albums", {}), f"{uid}: photo albums")
@@ -269,6 +271,33 @@ def compare(base: str, uid: str, want: dict):
         same(sorted(got), sorted(wanted), f"{uid}: objects in {home}")
         for key in got.keys() & wanted.keys():
             same(lines(got[key]), lines(wanted[key]), f"{uid}: {key}")
+
+
+def own_settings(c: Client, user: dict, want: dict):
+    uid = c.uid
+    row = f"FROM auth.users WHERE username = '{uid.lower()}'"
+    same(c.notes_settings(), want["notes_settings"], f"{uid}: settings of the Notes app")
+    if want["notes_settings"]["notesPath"] == "Zettel":
+        _, notes = c.request("GET", "/index.php/apps/notes/api/v1/notes")
+        same([n["title"] for n in json.loads(notes)], ["Einkauf"], f"{uid}: notes in a folder of another name")
+    same(user["language"], want["language"], f"{uid}: language")
+    same(sql(f"SELECT ui_preferences ->> 'hide_dotfiles' {row}"), "false" if want["shows_hidden"] else "true",
+         f"{uid}: hidden files")
+    # Nextcloud draws one from the name for whoever has none.
+    same(c.picture().startswith(b"\x89PNG"), want["own_picture"], f"{uid}: has a picture of their own")
+    if "lock" in want:
+        path, lock = want["lock"]
+        same(c.lock_on(path), lock, f"{uid}: lock on {path}")
+    phone = want.get("phone")
+    # Pushes are signed with the key the phone and its proxy know: the public
+    # half is made from the private one, so that was read right.
+    same(sql("SELECT d.device_identifier, d.push_token_hash, d.proxy_server, a.label"
+             " FROM inplace.nc_push_devices d JOIN auth.app_passwords a ON a.id = d.app_password_id"
+             f" WHERE d.user_id = (SELECT id {row})"),
+         f"{phone['deviceIdentifier']}|{hashlib.sha512(uid.encode()).hexdigest()}|https://push.example.com"
+         "|Pixel 9 (Nextcloud Android)" if phone else "", f"{uid}: phone with push notifications")
+    same(sql(f"SELECT public_key FROM inplace.nc_push_keys WHERE user_id = (SELECT id {row})").strip(),
+         phone["publicKey"].strip() if phone else "", f"{uid}: key for push notifications")
 
 
 def fetch(url: str, method="GET", body=None, headers=None) -> tuple[int, bytes, str]:
@@ -333,6 +362,10 @@ def shares(base: str, want: dict):
     fileid, due = want["shared_reminder"]
     bob = Client(base, "bob", users["bob"]["app_passwords"][0])
     same(bob.reminder(fileid), due, "bob's reminder on a folder of Alice's")
+    film, lock = want["shared_lock"]
+    same(Client(base, "Alice", users["Alice"]["app_passwords"][0]).lock_on(film), lock, "bob's lock on a file of Alice's")
+    same(bob.collections("/remote.php/dav/calendars/bob", "calendar").get("work_shared_by_Alice"),
+         want["shared_calendar"], "what bob set on Alice's calendar")
     # The running server remembers an account's groups for up to 30 s, and the
     # import is another process.
     def shared_albums():

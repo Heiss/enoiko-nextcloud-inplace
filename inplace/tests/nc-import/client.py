@@ -239,6 +239,53 @@ class Client:
             f"<d:prop><d:displayname>{name}</d:displayname><a:calendar-color>{color}</a:calendar-color></d:prop>"
             "</d:set></d:propertyupdate>").encode())
 
+    def arrange(self, calendar: str, **settings: str):
+        """Hide a calendar, give it a place, or say it does not count as busy."""
+        names = {"hidden": "<o:calendar-enabled>0</o:calendar-enabled>",
+                 "order": f"<a:calendar-order>{settings.get('order')}</a:calendar-order>",
+                 "free": "<c:schedule-calendar-transp><c:transparent/></c:schedule-calendar-transp>"}
+        self.request("PROPPATCH", f"/remote.php/dav/calendars/{q(self.uid)}/{calendar}/", ok=(207,), body=(
+            '<?xml version="1.0"?><d:propertyupdate xmlns:d="DAV:" xmlns:a="http://apple.com/ns/ical/" '
+            'xmlns:c="urn:ietf:params:xml:ns:caldav" xmlns:o="http://owncloud.org/ns"><d:set>'
+            f"<d:prop>{''.join(names[s] for s in settings)}</d:prop></d:set></d:propertyupdate>").encode())
+
+    def notes_settings(self, **change) -> dict:
+        body = json.dumps(change).encode() if change else None
+        _, data = self.request("PUT" if change else "GET", "/index.php/apps/notes/api/v1/settings", body=body,
+                               headers={"Content-Type": "application/json"}, ok=(200,))
+        return json.loads(data)
+
+    def picture(self) -> bytes:
+        return self.request("GET", f"/index.php/avatar/{q(self.uid)}/512", ok=(200,))[1]
+
+    def set_picture(self, png: bytes):
+        """A square one: others Nextcloud wants cropped."""
+        self.request("POST", "/index.php/avatar", ok=(200,), body=(
+            b'--X\r\nContent-Disposition: form-data; name="files[]"; filename="me.png"\r\n'
+            b"Content-Type: image/png\r\n\r\n" + png + b"\r\n--X--\r\n"),
+            headers={"Content-Type": "multipart/form-data; boundary=X"})
+
+    def register_phone(self, key: str) -> dict:
+        """What the apps do when an account is added: ask for pushes."""
+        _, data = self.request("POST", "/ocs/v2.php/apps/notifications/api/v2/push?format=json", ok=(201,),
+                               headers={"Content-Type": "application/json"}, body=json.dumps({
+                                   "pushTokenHash": hashlib.sha512(self.uid.encode()).hexdigest(),
+                                   "devicePublicKey": key,
+                                   "proxyServer": "https://push.example.com/"}).encode())
+        return json.loads(data)["ocs"]["data"]
+
+    def lock(self, path: str, fileid: str) -> list[str | None]:
+        self.request("PUT", f"/ocs/v2.php/apps/files_lock/lock/{fileid}?format=json", ok=(200,))
+        return self.lock_on(path)
+
+    def lock_on(self, path: str) -> list[str | None]:
+        """Who locked a file by hand, when, and as what."""
+        names = ("nc:lock", "nc:lock-owner", "nc:lock-owner-type", "nc:lock-time", "nc:lock-token")
+        _, data = self.request("PROPFIND", f"{self.files}/{q(path)}", ok=(207,), headers={"Depth": "0"},
+                               body=propfind_body(*names))
+        (props,) = multistatus(data).values()
+        return [prop(props, n) for n in names]
+
     def account(self) -> dict:
         """Everything of the account's own that `verify.compare` looks at."""
         cals = f"/remote.php/dav/calendars/{q(self.uid)}"
@@ -317,7 +364,9 @@ class Client:
         _, data = self.request("PROPFIND", home + "/", ok=(207,), headers={"Depth": "1"},
                                body=propfind_body("d:resourcetype", "d:displayname", "a:calendar-color",
                                                   "c:supported-calendar-component-set", "d:current-user-privilege-set",
-                                                  "d:owner", "oc:owner-principal", "oc:read-only"))
+                                                  "d:owner", "oc:owner-principal", "oc:read-only",
+                                                  "oc:calendar-enabled", "a:calendar-order",
+                                                  "c:schedule-calendar-transp"))
         out = {}
         for href, props in multistatus(data).items():
             rt = props.get("{DAV:}resourcetype")
@@ -328,7 +377,10 @@ class Client:
                     "may": sorted({p.tag.split("}")[1] for p in props["{DAV:}current-user-privilege-set"].iter()
                                    if not p.tag.endswith("}privilege")} - {"current-user-privilege-set"}),
                     "owner": self._href(props, "{DAV:}owner"), "shared by": prop(props, "oc:owner-principal"),
-                    "read only": prop(props, "oc:read-only")}
+                    "read only": prop(props, "oc:read-only"),
+                    "shown": prop(props, "oc:calendar-enabled"), "order": prop(props, "a:calendar-order"),
+                    "counts": [e.tag.split("}")[1] for e in
+                               props.get("{%s}schedule-calendar-transp" % NS["c"], ())]}
         return out
 
     @staticmethod

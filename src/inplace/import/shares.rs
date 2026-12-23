@@ -17,6 +17,8 @@ use super::activity;
 use super::albums::{self, Collaborator, Photo};
 use super::comments;
 use super::flow;
+use super::locks;
+use super::pim;
 use super::reminders;
 use super::report::{SHOWN, list};
 use super::source::{Arg, Rec, Source, timestamp};
@@ -27,6 +29,7 @@ use crate::domain::entities::share::{Share, ShareItemType};
 use crate::domain::entities::subject_group::{GroupMember, SubjectGroup};
 use crate::domain::repositories::subject_group_repository::SubjectGroupRepository;
 use crate::domain::services::authorization::{Resource, Role, Subject};
+use crate::inplace::dav::calendar_settings;
 use crate::inplace::dav::shared as collections;
 use crate::inplace::dav::systemtags::Object;
 use crate::inplace::shares::{Meta, role_for, write_meta};
@@ -61,6 +64,7 @@ struct Shared {
     calendars: u64,
     address_books: u64,
     reminders: u64,
+    locks: u64,
     tag_rules: u64,
     photos: u64,
     albums: u64,
@@ -82,7 +86,7 @@ impl Shared {
     fn print(&self) {
         println!(
             "{} groups with {} members, {} shares, {} public links, {} shared calendars, \
-             {} shared address books, {} file reminders, {} rules for tags, \
+             {} shared address books, {} file reminders, {} file locks, {} rules for tags, \
              {} photos in albums, {} album shares, {} activities ({} imported earlier)",
             self.groups,
             self.members,
@@ -91,6 +95,7 @@ impl Shared {
             self.calendars,
             self.address_books,
             self.reminders,
+            self.locks,
             self.tag_rules,
             self.photos,
             self.albums,
@@ -205,6 +210,7 @@ pub async fn import(src: &Source, dst: &Target) -> Result<u8, String> {
     run.dav().await?;
     run.own_names().await?;
     run.reminders().await?;
+    run.locks().await?;
     run.tag_rules().await?;
     run.albums().await?;
     run.activities().await?;
@@ -788,7 +794,8 @@ impl Run<'_> {
         Ok(())
     }
 
-    /// The names and colours recipients gave to calendars shared with them.
+    /// The names, colours and settings recipients gave to calendars shared
+    /// with them.
     async fn own_names(&mut self) -> Result<(), String> {
         for (uid, user) in self.people.sorted() {
             let home = format!("calendars/{uid}/");
@@ -832,6 +839,23 @@ impl Run<'_> {
                 self.record("own_name", &key, user, None, Some(calendar))
                     .await?;
             }
+            for (uri, settings) in pim::calendar_properties(self.src, &uid).await? {
+                let key = format!("{home}{uri}\nsettings");
+                if self.done.contains(&("own_name".to_owned(), key.clone())) {
+                    continue;
+                }
+                let pool = self.dst.pool.as_ref();
+                // Those of the account's own calendars came with them.
+                if let Some(calendar) =
+                    collections::shared_as(pool, user, &uri).await.map_err(db)?
+                {
+                    calendar_settings::save(pool, calendar, user, &settings)
+                        .await
+                        .map_err(db)?;
+                    self.record("own_name", &key, user, None, Some(calendar))
+                        .await?;
+                }
+            }
         }
         Ok(())
     }
@@ -873,6 +897,38 @@ impl Run<'_> {
             .await
             .map_err(db)?;
         self.record("reminder", key, user, None, Some(item)).await?;
+        Ok(())
+    }
+
+    /// Files accounts locked for others.
+    async fn locks(&mut self) -> Result<(), String> {
+        for (uid, user) in self.people.sorted() {
+            for l in locks::list(self.src, &uid, false).await? {
+                if self.is_done("lock", &l.token) {
+                    continue;
+                }
+                let saved = self.lock(user, &l).await;
+                self.settle(
+                    &format!("lock of '{uid}' on file {}", l.fileid),
+                    saved,
+                    |o| &mut o.locks,
+                );
+            }
+        }
+        Ok(())
+    }
+
+    async fn lock(&self, user: Uuid, l: &locks::Lock) -> Result<(), Skip> {
+        let Some(Object::File(file)) = self.object(l.fileid).await? else {
+            return Err(Skip::Never(
+                "locks are on files that are not here (yet); a later run looks again",
+            ));
+        };
+        crate::inplace::file_locks::adopt(&self.dst.pool, file, user, &l.token, l.created)
+            .await
+            .map_err(db)?;
+        self.record("lock", &l.token, user, None, Some(file))
+            .await?;
         Ok(())
     }
 

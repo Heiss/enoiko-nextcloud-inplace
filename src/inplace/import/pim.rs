@@ -1,6 +1,8 @@
 //! Calendars, tasks and contacts of one account, object by object through
 //! the services a CalDAV/CardDAV client's `PUT` reaches.
 
+use std::collections::HashMap;
+
 use uuid::Uuid;
 
 use super::report::Report;
@@ -11,6 +13,7 @@ use crate::application::dtos::calendar_dto::{CreateCalendarDto, CreateEventICalD
 use crate::application::dtos::contact_dto::CreateContactVCardDto;
 use crate::application::ports::calendar_ports::CalendarUseCase;
 use crate::application::ports::carddav_ports::{AddressBookUseCase, ContactUseCase};
+use crate::inplace::dav::calendar_settings::{self, Settings};
 use crate::inplace::dav::{uris, vcal_header};
 use crate::inplace::subscriptions::{self, Subscription};
 
@@ -25,9 +28,54 @@ pub async fn import(
     rep: &mut Report,
 ) -> Result<(), String> {
     let principal = format!("principals/users/{uid}");
-    calendars(src, dst, &principal, user, rep).await?;
-    subscriptions(src, dst, &principal, user, rep).await?;
+    let own = calendar_properties(src, uid).await?;
+    calendars(src, dst, &principal, user, &own, rep).await?;
+    subscriptions(src, dst, &principal, user, &own, rep).await?;
     address_books(src, dst, &principal, user, rep).await
+}
+
+/// What the account set on calendars in its home, by their URI. Order,
+/// transparency and time zone of its own ones are columns of the calendar
+/// instead (see [`calendars`]).
+pub async fn calendar_properties(
+    src: &Source,
+    uid: &str,
+) -> Result<HashMap<String, Settings>, String> {
+    const ENABLED: &str = "{http://owncloud.org/ns}calendar-enabled";
+    const ORDER: &str = "{http://apple.com/ns/ical/}calendar-order";
+    const TRANSPARENCY: &str = "{urn:ietf:params:xml:ns:caldav}schedule-calendar-transp";
+    const TIMEZONE: &str = "{urn:ietf:params:xml:ns:caldav}calendar-timezone";
+    let home = format!("calendars/{uid}/");
+    let rows = src
+        .rows(
+            "SELECT propertypath, propertyname, propertyvalue FROM {properties} \
+             WHERE userid = ? AND propertyname IN (?, ?, ?, ?)",
+            &[
+                Arg::S(uid),
+                Arg::S(ENABLED),
+                Arg::S(ORDER),
+                Arg::S(TRANSPARENCY),
+                Arg::S(TIMEZONE),
+            ],
+        )
+        .await?;
+    let mut out: HashMap<String, Settings> = HashMap::new();
+    for r in rows {
+        let path = r.text("propertypath");
+        let Some(uri) = path.strip_prefix(&home) else {
+            continue;
+        };
+        let s = out.entry(uri.to_owned()).or_default();
+        let value = r.text("propertyvalue");
+        match r.text("propertyname").as_str() {
+            ENABLED => s.enabled = value != "0",
+            ORDER => s.position = value.parse().unwrap_or(0),
+            // A serialised PHP object with the one or the other word in it.
+            TRANSPARENCY => s.transparent = value.contains("\"transparent\""),
+            _ => s.timezone = Some(value).filter(|v| !v.is_empty()),
+        }
+    }
+    Ok(out)
 }
 
 async fn calendars(
@@ -35,11 +83,13 @@ async fn calendars(
     dst: &Target,
     principal: &str,
     user: Uuid,
+    own: &HashMap<String, Settings>,
     rep: &mut Report,
 ) -> Result<(), String> {
     let rows = src
         .rows(
             "SELECT int(id) AS id, uri, displayname, description, calendarcolor, components, \
+                    int(calendarorder) AS position, int(transparent) AS transparent, timezone, \
                     int(deleted_at) AS deleted_at \
              FROM {calendars} WHERE principaluri = ? ORDER BY calendarorder, id",
             &[Arg::S(principal)],
@@ -63,6 +113,14 @@ async fn calendars(
                 .await
                 .map_err(|e| format!("calendar '{uri}': {e}"))?;
         }
+        let settings = Settings {
+            enabled: own.get(&uri).is_none_or(|s| s.enabled),
+            // SQLite keeps whatever a client sent.
+            position: c.int("position").try_into().unwrap_or(0),
+            transparent: c.int("transparent") != 0,
+            timezone: c.opt("timezone"),
+        };
+        keep(dst, id, user, &settings).await?;
         rep.calendars += 1;
 
         let objects = src
@@ -116,6 +174,16 @@ async fn calendars(
     Ok(())
 }
 
+/// Defaults need no row.
+async fn keep(dst: &Target, id: Uuid, user: Uuid, s: &Settings) -> Result<(), String> {
+    if *s == Settings::default() {
+        return Ok(());
+    }
+    calendar_settings::save(&dst.pool, id, user, s)
+        .await
+        .map_err(|e| format!("calendar settings: {e}"))
+}
+
 /// Make the calendar of a row of `oc_calendars` or `oc_calendarsubscriptions`.
 async fn calendar(dst: &Target, user: Uuid, row: &Rec, uri: &str) -> Result<Uuid, String> {
     let problem = |e: &dyn std::fmt::Display| format!("calendar '{uri}': {e}");
@@ -153,6 +221,7 @@ async fn subscriptions(
     dst: &Target,
     principal: &str,
     user: Uuid,
+    own: &HashMap<String, Settings>,
     rep: &mut Report,
 ) -> Result<(), String> {
     if !src.has_table("calendarsubscriptions").await? {
@@ -187,6 +256,9 @@ async fn subscriptions(
         subscriptions::save(&dst.pool, id, &subscription)
             .await
             .map_err(|e| format!("calendar subscription '{uri}': {e}"))?;
+        if let Some(settings) = own.get(&uri) {
+            keep(dst, id, user, settings).await?;
+        }
         rep.subscriptions += 1;
     }
     Ok(())

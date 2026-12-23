@@ -28,11 +28,12 @@ use crate::application::ports::authorization_ports::AuthorizationEngine;
 use crate::application::ports::carddav_ports::AddressBookUseCase;
 use crate::common::di::AppState;
 use crate::domain::services::authorization::{Permission, Resource, Subject};
+use crate::inplace::language::{self, Name};
 
 const PREFIX: &str = "/remote.php/dav/addressbooks/users/";
 
 const DEFAULT_URI: &str = "contacts";
-const DEFAULT_NAME: &str = "Contacts";
+const DEFAULT_NAME: &str = Name::Contacts.english();
 
 const RECENT: &str = "z-app-generated--contactsinteraction--recent";
 const SYSTEM: &str = "z-server-generated--system";
@@ -84,6 +85,7 @@ pub async fn handle(State(state): State<Arc<AppState>>, req: Request) -> Respons
         Ok(s) => s,
         Err(e) => return super::webcal::failed("reading shared address books", &e),
     };
+    let language = language::of(Some(pool), caller, req.headers()).await;
     let view = View {
         state: &state,
         caller,
@@ -91,6 +93,7 @@ pub async fn handle(State(state): State<Arc<AppState>>, req: Request) -> Respons
         home: &home,
         mapped: &books.mapped,
         shared: &shared,
+        language,
     };
 
     let Some((book_uri, object)) = rest.split_first() else {
@@ -109,7 +112,7 @@ pub async fn handle(State(state): State<Arc<AppState>>, req: Request) -> Respons
                 out.push(view.book(b, &names).await);
             }
             for name in [RECENT, SYSTEM] {
-                out.push(synthetic_response(&uid, &home, name, &names));
+                out.push(synthetic_response(&uid, &home, name, language, &names));
             }
         }
         return super::multistatus_response(xml::multistatus(&out));
@@ -127,7 +130,7 @@ pub async fn handle(State(state): State<Arc<AppState>>, req: Request) -> Respons
                 };
                 let names = requested(props);
                 super::multistatus_response(xml::multistatus(&[synthetic_response(
-                    &uid, &home, book_uri, &names,
+                    &uid, &home, book_uri, language, &names,
                 )]))
             }
             "REPORT" => super::multistatus_response(xml::multistatus(&[])),
@@ -322,6 +325,7 @@ struct View<'a> {
     home: &'a str,
     mapped: &'a HashMap<Uuid, String>,
     shared: &'a HashMap<Uuid, Shared>,
+    language: &'static str,
 }
 
 impl View<'_> {
@@ -357,6 +361,9 @@ impl View<'_> {
                     n,
                     Value::Text(match shared {
                         Some((s, _)) => s.name(&b.name),
+                        None if uri == DEFAULT_URI => {
+                            language::shown(self.language, &b.name, Name::Contacts)
+                        }
                         None => b.name.clone(),
                     }),
                 ),
@@ -409,7 +416,13 @@ async fn sync_token(state: &Arc<AppState>, id: Uuid, caller: Uuid) -> Option<Str
         .map(|t| t.to_string())
 }
 
-fn synthetic_response(uid: &str, home: &str, name: &str, names: &[QualifiedName]) -> xml::Response {
+fn synthetic_response(
+    uid: &str,
+    home: &str,
+    name: &str,
+    language: &str,
+    names: &[QualifiedName],
+) -> xml::Response {
     let mut r = xml::Response::new(format!("{home}{name}/"));
     let system = name == SYSTEM;
     let privileges = if system { ADDRESSBOOK_RO } else { RECENT_PRIVS };
@@ -424,12 +437,8 @@ fn synthetic_response(uid: &str, home: &str, name: &str, names: &[QualifiedName]
             (DAV, "displayname") => r.found(
                 n,
                 Value::Text(
-                    if system {
-                        "Accounts"
-                    } else {
-                        "Recently contacted"
-                    }
-                    .into(),
+                    language::name(language, if system { Name::Accounts } else { Name::Recent })
+                        .into(),
                 ),
             ),
             (CARDDAV, "addressbook-description") if system => r.found(
