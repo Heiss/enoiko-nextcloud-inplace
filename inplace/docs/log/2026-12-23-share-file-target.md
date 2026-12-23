@@ -10,3 +10,8 @@ generated: { by: claude-code/claude-opus-5-5, at: "2026-12-23T19:40:00Z" }
   (`share_mounts::target_of`). The answer to the creation keeps the
   sharer's name, as on the reference. Pinned in `test_share_visibility.py`.
   Found with Nextcloud's Behat sharing suite.
+* **Fix**: `/s/<token>/download` (and `/index.php/s/…`) answers as
+  Nextcloud 35: 303 to `/public.php/dav/files/<token>` (a folder as a zip,
+  `files`/`path` for one file or a list), the link's page for a link with
+  a password, 404 for no such link. It led to the link's page before.
+  Pinned in `test_link_download.py` and a unit test in `links.rs`.
