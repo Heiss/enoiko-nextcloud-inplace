@@ -15,11 +15,12 @@
 
 use std::sync::Arc;
 
-use axum::extract::State;
+use axum::extract::{Path, State};
 use axum::response::{IntoResponse, Response};
 use serde_json::{Map, Value, json};
 
 use crate::common::di::AppState;
+use crate::interfaces::middleware::auth::AuthUser;
 use crate::interfaces::nextcloud::ocs_handler;
 use crate::interfaces::nextcloud::session::SharedNcSession;
 
@@ -133,6 +134,75 @@ pub async fn user_info(State(state): State<Arc<AppState>>, session: SharedNcSess
         complete(data, first, last);
     }
     let mut parts = parts;
+    parts.headers.remove(axum::http::header::CONTENT_LENGTH);
+    let body = serde_json::to_vec(&doc).unwrap_or_default();
+    Response::from_parts(parts, axum::body::Body::from(body))
+}
+
+/// The account named `uid`, by its login or its Nextcloud spelling.
+async fn account_of(state: &AppState, uid: &str) -> Option<uuid::Uuid> {
+    let pool = state.db_pool.as_deref()?;
+    sqlx::query_scalar("SELECT id FROM auth.users WHERE lower(username) = lower($1)")
+        .bind(uid)
+        .fetch_optional(pool)
+        .await
+        .ok()
+        .flatten()
+}
+
+/// `GET /ocs/v{1,2}.php/cloud/users/{userid}` (seam in
+/// `interfaces/nextcloud/routes.rs`): upstream's answer, which decides
+/// who may see whom, completed like `cloud/user`. The Android app's
+/// account screen reads it.
+pub async fn user_details_v1(
+    state: State<Arc<AppState>>,
+    path: Path<String>,
+    user: AuthUser,
+) -> Response {
+    let up = ocs_handler::handle_user_provisioning_v1(State(state.0.clone()), path, user).await;
+    finish_details(&state, up).await
+}
+
+pub async fn user_details_v2(
+    state: State<Arc<AppState>>,
+    path: Path<String>,
+    user: AuthUser,
+) -> Response {
+    let up = ocs_handler::handle_user_provisioning_v2(State(state.0.clone()), path, user).await;
+    finish_details(&state, up).await
+}
+
+async fn finish_details(state: &AppState, upstream: Response) -> Response {
+    let (mut parts, body) = upstream.into_response().into_parts();
+    let Ok(bytes) = axum::body::to_bytes(body, 1024 * 1024).await else {
+        return axum::http::StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    };
+    let Ok(mut doc) = serde_json::from_slice::<Value>(&bytes) else {
+        return Response::from_parts(parts, axum::body::Body::from(bytes));
+    };
+    let uid = doc
+        .pointer("/ocs/data/id")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    // Only an answer that names an account is completed; refusals pass.
+    if let Some(uid) = uid
+        && let Some(id) = account_of(state, &uid).await
+    {
+        let (first, last) = login_times(state, id).await;
+        let nc_uid = super::nc_uid::resolve(
+            state.db_pool.as_deref(),
+            id,
+            &Arc::<str>::from(uid.as_str()),
+        )
+        .await;
+        let name = super::nc_profile::display_name(state.db_pool.as_deref(), id, &nc_uid).await;
+        if let Some(Value::Object(data)) = doc.pointer_mut("/ocs/data") {
+            data.insert("id".into(), json!(&*nc_uid));
+            data.insert("display-name".into(), json!(&*name));
+            data.insert("displayname".into(), json!(&*name));
+            complete(data, first, last);
+        }
+    }
     parts.headers.remove(axum::http::header::CONTENT_LENGTH);
     let body = serde_json::to_vec(&doc).unwrap_or_default();
     Response::from_parts(parts, axum::body::Body::from(body))

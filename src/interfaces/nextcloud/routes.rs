@@ -125,11 +125,12 @@ pub fn nextcloud_routes_with_state(state: Arc<AppState>) -> Router<Arc<AppState>
         )
         .route(
             "/ocs/v1.php/cloud/users/{userid}",
-            get(ocs_handler::handle_user_provisioning_v1),
+            // inplace seam: completed like `cloud/user` (src/inplace/ocs_user.rs).
+            get(crate::inplace::ocs_user::user_details_v1),
         )
         .route(
             "/ocs/v2.php/cloud/users/{userid}",
-            get(ocs_handler::handle_user_provisioning_v2),
+            get(crate::inplace::ocs_user::user_details_v2),
         )
         // Both OCS versions, as upstream serves them and as
         // `cloud/user` and `cloud/users/{userid}` already do here. The

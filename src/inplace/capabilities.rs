@@ -42,6 +42,17 @@ pub fn extend(payload: &mut Value, base_url: &str, min_password_length: u8) {
     caps.insert("notifications".into(), notifications());
     // System tags are served (`super::dav::systemtags`).
     caps.insert("systemtags".into(), json!({ "enabled": true }));
+    // The account fields' visibility scopes `cloud/users/{userid}` answers
+    // (`super::ocs_user`), as the reference advertises them.
+    caps.insert(
+        "provisioning_api".into(),
+        json!({
+            "version": "2.0.0",
+            "AccountPropertyScopesVersion": 2,
+            "AccountPropertyScopesFederatedEnabled": true,
+            "AccountPropertyScopesPublishedEnabled": false,
+        }),
+    );
     // The desktop client's file menu offers these actions
     // (`super::dav::contacts_import`).
     caps.insert(
