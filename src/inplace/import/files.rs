@@ -15,6 +15,7 @@ use tokio::io::AsyncReadExt;
 use uuid::Uuid;
 
 use super::albums;
+use super::locks;
 use super::reminders;
 use super::report::{Progress, Report};
 use super::source::{Arg, Rec, Source};
@@ -270,6 +271,7 @@ pub async fn import(
         .collect();
     tags::import(src, dst, uid, &items, rep).await?;
     reminders::import(src, dst, uid, user, &items, rep).await?;
+    locks::import(src, dst, uid, user, &items, rep).await?;
     albums::import(src, dst, uid, user, &items, rep).await?;
 
     rep.bytes = run.bytes.load(Ordering::Relaxed);

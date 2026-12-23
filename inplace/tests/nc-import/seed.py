@@ -60,7 +60,19 @@ OIDC = [
      "remembered": False},
 ]
 IDP_PORT = 1099
+# Of a phone that does not exist.
+DEVICE_KEY = """-----BEGIN PUBLIC KEY-----
+MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAvSCKwVP/3zydUd02FdFv
+Q0oWN/WqR4VaDVcizmODTUt0b84rDQb7a/cMr7wduB/IQniVqVMF81sNLd5h+t9m
+AxuUcM9XW84duZSDVX/alRh9cPjmbVPXTyzXXTp6BrhR29RBaf4a/a8mtfeakhKX
+k6vu83t5JRSePX5GlQDxLd5g6O39SpyhEvyAwP9noE+mXCAOUKHqZfBwylw+nyyk
+pa7fsb+CRFxj0M+ZAy2hPUjAaNlWpYf+mgy5t8oIT9Az3wk8AzlyOFnRka98IpK7
+//PO8CxeSeqqd9jndnxMDBE2H9yNs8Ueu643nlAecee+PMWXgJHjHrsVzKzMmzKq
+VwIDAQAB
+-----END PUBLIC KEY-----"""
 
+# An address on the own network, which the report has to point out.
+PAPERLESS = {"url": "http://192.168.7.7:8000", "token": "0123456789abcdef0123456789abcdef01234567"}
 T0 = 1_600_000_000  # 2020-09-13; every mtime below is relative to it
 
 
@@ -300,6 +312,42 @@ class Seeder:
         reminders = {p: c.reminder(tree[p]["fileid"], due) for p, due in
                      ((plan, "2099-06-01T08:30:00+00:00"), ("Photos", "2098-01-01T00:00:00+00:00"))}
 
+        extras = {}
+        if uid == "bob":
+            # In another folder, which the Notes app would not find otherwise.
+            c.mkdirs("Zettel")
+            c.put_file("Zettel/Einkauf.txt", b"Milch\n", T0 + 110)
+            c.notes_settings(notesPath="Zettel", fileSuffix=".txt")
+            c.request("PUT", "/index.php/apps/files/api/v1/config/show_hidden", ok=(200,), body=b'{"value": true}',
+                      headers={"Content-Type": "application/json"})
+            c.request("PUT", "/ocs/v2.php/apps/integration_paperless/config", ok=(200,), headers={
+                "Content-Type": "application/json"}, body=json.dumps(PAPERLESS).encode())
+            c.arrange("personal", order="7", free="")
+            c.arrange("work", hidden="", order="2")
+            c.arrange("bare", hidden="")
+        if uid == "Alice":
+            c.set_picture((FIXTURES / "green-image.png").read_bytes())
+            extras["lock"] = ["Documents/letter.odt", c.lock("Documents/letter.odt",
+                                                             tree["Documents/letter.odt"]["fileid"])]
+        if uid in ("Alice", "bob"):
+            extras["phone"] = c.register_phone(DEVICE_KEY)
+        if uid == "bob":
+            for key, value in {"phone": "+4915112345678", "website": "https://bob.example.org", "role": "Baumeister",
+                               "biography": "Kann ich das schaffen?\nJa!", "birthdate": "1980-05-17",
+                               "pronouns": "er/ihm"}.items():
+                self.occ("user:profile", uid, key, value)
+            self.occ("user:setting", uid, "core", "timezone", "Europe/Berlin")
+            own = Client(self.base, uid, u["password"])
+            for path, data in ((f"cloud/users/{uid}", {"key": "phoneScope", "value": "v2-private"}),
+                               (f"cloud/users/{uid}", {"key": "roleScope", "value": "v2-published"}),
+                               (f"profile/{uid}", {"paramId": "biography", "visibility": "hide"}),
+                               (f"profile/{uid}", {"paramId": "phone", "visibility": "show"})):
+                own.request("PUT", f"/ocs/v2.php/{path}", ok=(200,), body=json.dumps(data).encode(),
+                            headers={"Content-Type": "application/json"})
+        extras |= {"paperless": PAPERLESS if uid == "bob" else None, "notes_settings": c.notes_settings(), "shows_hidden": uid == "bob",
+                   "language": json.loads(c.request("GET", "/ocs/v2.php/cloud/user?format=json")[1])
+                   ["ocs"]["data"]["language"], "own_picture": uid == "Alice"}
+
         dashboard = c.dashboard(["calendar", "files-favorites", "notes"], ["status"]
                                 if uid == "bob" else [])
 
@@ -308,6 +356,7 @@ class Seeder:
         c.album("Family")
 
         return {
+            **extras,
             "reminders": reminders,
             "dashboard": dashboard,
             "password": u["password"],
@@ -535,6 +584,10 @@ class Seeder:
         share("/archive.zip", shareType=3)
         share("/Music", shareType=3, password="LinkSecret1!", label="For the band",
               expireDate="2099-12-31")
+        # One mail to two people. The database has the second in the attributes.
+        both = [{"scope": "shareWith", "key": "emails", "value": ["erin@example.com", "frank@example.com"]}]
+        mailed = share("/Documents/letter.odt", shareType=4, shareWith="erin@example.com", attributes=json.dumps(both))
+        self.expected["mailed"] = [mailed["share_with"], json.loads(mailed["attributes"])[0]["value"]]
         # Editable for bob, who passes it on to Carol.
         share("/Empty folder", shareType=0, shareWith="bob", permissions=31)
         # He has a folder of that name; Nextcloud renames the shared one.
@@ -572,11 +625,20 @@ class Seeder:
         alice.request("PUT", f"/ocs/v2.php/apps/files_downloadlimit/api/v1/{limited}/limit",
                       body=b'{"limit": 3}', headers={"Content-Type": "application/json"}, ok=(200,))
         urllib.request.urlopen(f"{self.base}/index.php/s/{limited}/download").read()
+        # Bob locks a film of hers. That gives it another ETag.
+        film = "Photos/clip.mp4"
+        path = next(p for p in bob.tree() if p.startswith("Photos (") and p.endswith("clip.mp4"))
+        self.expected["shared_lock"] = [film, bob.lock(path, users["Alice"]["tree"][film]["fileid"])]
+        users["Alice"]["tree"][film]["etag"] = alice.tree()[film]["etag"]
         # Alice's work calendar for bob, read-write.
         alice.request("POST", "/remote.php/dav/calendars/Alice/work/", ok=(200, 204), body=(
             '<?xml version="1.0"?><o:share xmlns:d="DAV:" xmlns:o="http://owncloud.org/ns">'
             "<o:set><d:href>principal:principals/users/bob</d:href><o:read-write/></o:set></o:share>"
         ).encode(), headers={"Content-Type": "application/xml"})
+        # What he sets on it is for him alone.
+        bob.arrange("work_shared_by_Alice", hidden="", order="5", free="")
+        self.expected["shared_calendar"] = bob.collections(
+            "/remote.php/dav/calendars/bob", "calendar")["work_shared_by_Alice"]
         # Her address book for a group, read-only.
         alice.request("POST", "/remote.php/dav/addressbooks/users/Alice/contacts/", ok=(200, 204), body=(
             '<?xml version="1.0"?><o:share xmlns:d="DAV:" xmlns:o="http://owncloud.org/ns">'
@@ -595,15 +657,16 @@ class Seeder:
         important, hidden = tags["Wichtig 📌", "true"], next(i for (n, _), i in tags.items() if n == "Hidden")
         short, alices, bobs = (tags[n, "true"] for n in ("Short-lived", "von Alice", "von bob"))
 
-        def rule(name, *checks, by=admin, tags=(important,)):
+        def rule(name, *checks, by=admin, tags=(important,), command=None, events=()):
             checks = (("FileName", "matches", f"/^{name}/i"), *checks)
             by.request("POST", "/ocs/v2.php/apps/workflowengine/api/v1/workflows/"
                        f"{'global' if by is admin else 'user'}?format=json", ok=(200,),
                        headers={"Content-Type": "application/json"}, body=json.dumps({
-                           "class": "OCA\\FilesAutomatedTagging\\Operation", "name": f"about {name}",
+                           "class": "OCA\\WorkflowScript\\Operation" if command else
+                                    "OCA\\FilesAutomatedTagging\\Operation", "name": f"about {name}",
                            "checks": [{"class": f"OCA\\WorkflowEngine\\Check\\{c}", "operator": o, "value": v}
                                       for c, o, v in checks],
-                           "operation": ",".join(tags), "events": [],
+                           "operation": command or ",".join(tags), "events": list(events),
                            "entity": "OCA\\WorkflowEngine\\Entity\\File"}).encode())
 
         rule("r-name", tags=(important, hidden))
@@ -624,6 +687,11 @@ class Seeder:
         alice, bob = (Client(self.base, u, users[u]["password"]) for u in ("Alice", "bob"))
         rule("r-alice", by=alice, tags=(alices,))
         rule("r-bob", ("UserGroupMembership", "is", "family"), by=bob, tags=(bobs,))
+        # Its command writes where verify.py looks. Nextcloud runs it only from
+        # its background jobs, which nothing starts here.
+        self.expected["script"] = {"command": "cp %f /tmp/nc-import-script.txt && echo %a:%n >> /tmp/nc-import-script.txt",
+                                   "events": ["\\OCP\\Files::postCreate"]}
+        rule("r-script", **self.expected["script"])
         self.occ("tag:delete", short)
 
         names = [f"r-{n}.txt" for n in ("name", "mime", "size", "tag", "has-tag", "time", "url", "agent",
@@ -632,6 +700,19 @@ class Seeder:
         self.expected["tag_rules"] = {
             u: Client(self.base, u, users[u]["app_passwords"][0]).tagged_by_rule(names)
             for u in ("Alice", "bob")}
+
+
+    def speak_german(self, uid: str):
+        """Formal German: `de_DE` says "Sie" where `de` says "du"."""
+        want = self.expected["users"][uid]
+        Client(self.base, uid, want["password"]).request(
+            "PUT", f"/ocs/v2.php/cloud/users/{uid}", ok=(200,), headers={"Content-Type": "application/json"},
+            body=json.dumps({"key": "language", "value": "de_DE"}).encode())
+        want["language"] = "de_DE"
+        now = Client(self.base, uid, want["app_passwords"][0]).account()
+        for kind in ("calendars", "addressbooks"):
+            for uri, c in want[kind].items():
+                c["name"] = now[kind][uri]["name"]
 
 
 def main():
@@ -651,6 +732,7 @@ def main():
         for u, got in zip(active, pool.map(s.fill, active)):
             s.expected["users"][u["uid"]] = got
     s.oidc_accounts()
+    s.speak_german("bob")
     s.statuses()
     s.events()
     s.shares()
@@ -663,7 +745,10 @@ def main():
             s.expected["users"][u["uid"]]["disabled"] = True
     for uid, u in s.expected["users"].items():
         if u.get("app_passwords") and not u.get("disabled"):
-            u["activities"] = Client(a.base_url, uid, u["app_passwords"][0]).activities()
+            c = Client(a.base_url, uid, u["app_passwords"][0])
+            u["activities"] = c.activities()
+            # Signing in to the web page sets the time zone.
+            u["profile"] = c.profile()
     Path(a.out).write_text(json.dumps(s.expected, indent=1, ensure_ascii=False))
     print(f"[nc-import seed] {len(s.expected['users'])} accounts → {a.out}")
 

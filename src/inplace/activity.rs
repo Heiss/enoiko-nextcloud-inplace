@@ -28,6 +28,7 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
 
+use super::language::{self, Language};
 use super::shares::{ocs, ocs_error};
 use crate::application::ports::scope_ports::{Access, Condition, Op, Scope};
 use crate::application::services::scope_table::{PolicyRegistry, Site};
@@ -343,11 +344,16 @@ fn filter_of(name: &str) -> Option<Filter> {
     })
 }
 
-async fn filters(State(state): State<Arc<AppState>>, uri: Uri) -> Response {
+async fn filters(
+    State(state): State<Arc<AppState>>,
+    Language(language): Language,
+    uri: Uri,
+) -> Response {
     let base = state.core.config.base_url();
     let list: Vec<Value> = FILTER_LIST
         .iter()
         .map(|(id, name, priority, icon)| {
+            let name = language::phrase(language, name);
             json!({ "id": id, "name": name, "icon": format!("{base}/{icon}"), "priority": priority })
         })
         .collect();
@@ -357,21 +363,23 @@ async fn filters(State(state): State<Arc<AppState>>, uri: Uri) -> Response {
 async fn stream(
     state: State<Arc<AppState>>,
     user: AuthUser,
+    language: Language,
     uri: Uri,
     q: Query<StreamQuery>,
 ) -> Response {
-    page(state, user, uri, Filter::All, q).await
+    page(state, user, language, uri, Filter::All, q).await
 }
 
 async fn filtered(
     state: State<Arc<AppState>>,
     user: AuthUser,
+    language: Language,
     uri: Uri,
     Path(name): Path<String>,
     q: Query<StreamQuery>,
 ) -> Response {
     match filter_of(&name) {
-        Some(f) => page(state, user, uri, f, q).await,
+        Some(f) => page(state, user, language, uri, f, q).await,
         None => ocs_error(&uri, StatusCode::NOT_FOUND, "Invalid filter"),
     }
 }
@@ -418,6 +426,7 @@ impl Window {
 async fn page(
     State(state): State<Arc<AppState>>,
     user: AuthUser,
+    language: Language,
     uri: Uri,
     filter: Filter,
     Query(q): Query<StreamQuery>,
@@ -451,7 +460,7 @@ async fn page(
     }
     let last = rows.last().map_or(first, |r| r.activity_id);
     let base = state.core.config.base_url();
-    let data = rendered(&state, pool, user.id, &user.username, &rows).await;
+    let data = rendered(&state, pool, user.id, &user.username, language, &rows).await;
 
     let mut resp = ocs(&uri, StatusCode::OK, "", Value::Array(data));
     let h: &mut HeaderMap = resp.headers_mut();
@@ -476,6 +485,7 @@ async fn rendered(
     pool: &PgPool,
     user_id: Uuid,
     username: &Arc<str>,
+    language: Language,
     rows: &[Row],
 ) -> Vec<Value> {
     let base = state.core.config.base_url();
@@ -498,7 +508,7 @@ async fn rendered(
         super::nc_profile::warm(Some(pool), id, uid).await;
     }
     rows.iter()
-        .map(|r| render(&base, &me, user_id, r, &ids))
+        .map(|r| render(&base, &me, user_id, language, r, &ids))
         .collect()
 }
 
@@ -509,6 +519,7 @@ pub(super) async fn recent(
     state: &AppState,
     user_id: Uuid,
     username: &Arc<str>,
+    language: Language,
     since: i64,
     limit: i64,
 ) -> Vec<Value> {
@@ -521,7 +532,7 @@ pub(super) async fn recent(
         asc: false,
     };
     match fetch(pool, user_id, Filter::ByOthers, None, &window).await {
-        Ok(rows) => rendered(state, pool, user_id, username, &rows).await,
+        Ok(rows) => rendered(state, pool, user_id, username, language, &rows).await,
         Err(e) => {
             tracing::error!(target: "oxicloud::inplace", error = %e, "activity widget failed");
             Vec::new()
@@ -671,12 +682,19 @@ fn folder_link(base: &str, dir: &str) -> String {
 }
 
 /// One entry, as Nextcloud renders it for the user reading the stream.
-fn render(base: &str, me: &str, my_id: Uuid, r: &Row, ids: &HashMap<Uuid, i64>) -> Value {
+fn render(
+    base: &str,
+    me: &str,
+    my_id: Uuid,
+    language: Language,
+    r: &Row,
+    ids: &HashMap<Uuid, i64>,
+) -> Value {
     if matches!(r.kind.as_str(), kind::SHARED | kind::UNSHARED | kind::LEFT) {
-        return render_share(base, me, my_id, r, ids);
+        return render_share(base, me, my_id, language, r, ids);
     }
     if r.kind == kind::COMMENTED {
-        return render_comment(base, me, my_id, r, ids);
+        return render_comment(base, me, my_id, language, r, ids);
     }
     let mine = r.actor == Some(my_id);
     let object = ids.get(&r.object_id).copied();
@@ -730,7 +748,8 @@ fn render(base: &str, me: &str, my_id: Uuid, r: &Row, ids: &HashMap<Uuid, i64>) 
         kind::UNFAVORITED => "You removed {file} from your favorites".to_owned(),
         _ => format!("{who} {verb} {tail}"),
     };
-    let plain = plain_subject(&rich, &params);
+    let rich = language::phrase(language.0, &rich);
+    let plain = plain_subject(rich, &params);
     let actor_uid = if mine {
         me.to_owned()
     } else {
@@ -770,7 +789,14 @@ fn user_param(uid: &str) -> Value {
 }
 
 /// A share made or taken back, for the sharer or for the user it was for.
-fn render_share(base: &str, me: &str, my_id: Uuid, r: &Row, ids: &HashMap<Uuid, i64>) -> Value {
+fn render_share(
+    base: &str,
+    me: &str,
+    my_id: Uuid,
+    language: Language,
+    r: &Row,
+    ids: &HashMap<Uuid, i64>,
+) -> Value {
     let object = ids.get(&r.object_id).copied();
     let mut params = serde_json::Map::new();
     params.insert("file".into(), file_param(base, object, &r.path));
@@ -827,6 +853,7 @@ fn render_share(base: &str, me: &str, my_id: Uuid, r: &Row, ids: &HashMap<Uuid, 
         };
         format!("{who} {what}")
     };
+    let rich = language::phrase(language.0, &rich);
     if !mine || r.kind == kind::LEFT {
         params.insert("actor".into(), user_param(&actor));
     }
@@ -841,7 +868,7 @@ fn render_share(base: &str, me: &str, my_id: Uuid, r: &Row, ids: &HashMap<Uuid, 
         "app": if mail { "sharebymail" } else { "files_sharing" },
         "type": "shared",
         "user": if mine { me.to_owned() } else { actor },
-        "subject": plain_subject(&rich, &params),
+        "subject": plain_subject(rich, &params),
         "subject_rich": [rich, Value::Object(params)],
         "message": "",
         "message_rich": ["", []],
@@ -858,21 +885,30 @@ fn render_share(base: &str, me: &str, my_id: Uuid, r: &Row, ids: &HashMap<Uuid, 
 /// A comment, as the comments app renders it (measured on 35.0.4): no
 /// `@` before the author in the plain subject, the text as the message,
 /// and no object name or link.
-fn render_comment(base: &str, me: &str, my_id: Uuid, r: &Row, ids: &HashMap<Uuid, i64>) -> Value {
+fn render_comment(
+    base: &str,
+    me: &str,
+    my_id: Uuid,
+    language: Language,
+    r: &Row,
+    ids: &HashMap<Uuid, i64>,
+) -> Value {
     let object = ids.get(&r.object_id).copied();
     let mut params = serde_json::Map::new();
     params.insert("file".into(), file_param(base, object, &r.path));
+    // The plain subject has a translation of its own, not always the same.
+    let say = |english| language::phrase(language.0, english);
     let (rich, plain, uid) = if r.actor == Some(my_id) {
-        let rich = "You commented on {file}".to_owned();
-        let plain = format!("You commented on {}", r.path);
-        (rich, plain, me.to_owned())
+        let plain = say("You commented on {path}").to_owned();
+        (say("You commented on {file}"), plain, me.to_owned())
     } else {
         let uid = r.actor_name.clone().unwrap_or_default();
         let shown = super::nc_profile::display_name_for(&uid).to_string();
         params.insert("author".into(), user_param(&uid));
-        let plain = format!("{shown} commented on {}", r.path);
-        ("{author} commented on {file}".to_owned(), plain, uid)
+        let plain = say("{name} commented on {path}").replace("{name}", &shown);
+        (say("{author} commented on {file}"), plain, uid)
     };
+    let plain = plain.replace("{path}", &r.path);
     let object_id = object.unwrap_or_default();
     let message = r.comment.clone().unwrap_or_default();
     json!({
@@ -921,6 +957,8 @@ fn plain_subject(rich: &str, params: &serde_json::Map<String, Value>) -> String 
 mod tests {
     use super::*;
 
+    const EN: Language = Language("en");
+
     fn row(kind: &str, actor: Option<Uuid>) -> Row {
         Row {
             activity_id: 7,
@@ -941,6 +979,27 @@ mod tests {
         }
     }
 
+    // The stream was English whatever the account's language; the plain
+    // subject follows the translated one.
+    #[test]
+    fn speaks_the_accounts_language() {
+        let me = Uuid::from_u128(1);
+        let ids = HashMap::from([(Uuid::nil(), 98), (Uuid::max(), 106)]);
+        let show = |r: &Row| render("https://x", "bob", me, Language("de"), r, &ids);
+        let v = show(&row("moved", Some(me)));
+        assert_eq!(v["subject"], "Du hast a.txt nach docs verschoben");
+        assert_eq!(
+            v["subject_rich"][0],
+            "Du hast {oldfile} nach {newfile} verschoben"
+        );
+        let v = show(&Row {
+            comment: Some("created".into()),
+            ..row(kind::COMMENTED, Some(me))
+        });
+        assert_eq!(v["subject"], "Du hast docs/b.txt kommentiert");
+        assert_eq!(v["message"], "created");
+    }
+
     // Shapes measured on Nextcloud 35.0.4: a move names the destination
     // folder as {newfile}, and someone else's change carries {user} and
     // reads "@<display name>" in the plain subject.
@@ -948,7 +1007,7 @@ mod tests {
     fn renders_like_nextcloud() {
         let me = Uuid::from_u128(1);
         let ids = HashMap::from([(Uuid::nil(), 98), (Uuid::max(), 106)]);
-        let v = render("https://x", "bob", me, &row("moved", Some(me)), &ids);
+        let v = render("https://x", "bob", me, EN, &row("moved", Some(me)), &ids);
         assert_eq!(v["type"], "file_changed");
         assert_eq!(v["subject"], "You moved a.txt to docs");
         assert_eq!(v["subject_rich"][0], "You moved {oldfile} to {newfile}");
@@ -961,6 +1020,7 @@ mod tests {
             "https://x",
             "bob",
             me,
+            EN,
             &row("created", Some(Uuid::from_u128(2))),
             &ids,
         );
@@ -987,14 +1047,14 @@ mod tests {
         r.subject_name = Some("Alice".into());
         let ids = HashMap::from([(Uuid::nil(), 98)]);
 
-        let v = render("https://x", "bob", bob, &r, &ids);
+        let v = render("https://x", "bob", bob, EN, &r, &ids);
         assert_eq!(v["app"], "files_sharing");
         assert_eq!(v["type"], "shared");
         assert_eq!(v["subject_rich"][0], "You shared {file} with {user}");
         assert_eq!(v["subject"], "You shared shm with @Alice");
         assert_eq!(v["link"], "https://x/apps/files/?dir=/shm");
 
-        let v = render("https://x", "Alice", alice, &r, &ids);
+        let v = render("https://x", "Alice", alice, EN, &r, &ids);
         assert_eq!(v["subject_rich"][0], "{actor} shared {file} with you");
         assert_eq!(v["subject"], "@bob shared shm with you");
         assert_eq!(v["user"], "bob");
@@ -1002,10 +1062,10 @@ mod tests {
         r.kind = "unshared".into();
         r.subject_type = Some("group".into());
         r.subject_name = Some("compatg".into());
-        let v = render("https://x", "bob", bob, &r, &ids);
+        let v = render("https://x", "bob", bob, EN, &r, &ids);
         assert_eq!(v["subject"], "You removed group compatg from shm");
         r.subject_type = Some("token".into());
-        let v = render("https://x", "bob", bob, &r, &ids);
+        let v = render("https://x", "bob", bob, EN, &r, &ids);
         assert_eq!(v["subject"], "You removed public link for shm");
     }
 
@@ -1015,7 +1075,7 @@ mod tests {
     fn renders_carried_entries_like_nextcloud() {
         let (alice, bob) = (Uuid::from_u128(1), Uuid::from_u128(2));
         let ids = HashMap::from([(Uuid::nil(), 98)]);
-        let show = |r: &Row| render("https://x", "Alice", alice, r, &ids);
+        let show = |r: &Row| render("https://x", "Alice", alice, EN, r, &ids);
 
         let mut r = row("moved", Some(alice));
         (r.dest_folder, r.dest_path) = (None, None);
@@ -1071,7 +1131,7 @@ mod tests {
         let ids = HashMap::from([(Uuid::nil(), 98)]);
         let mut r = row("commented", Some(Uuid::from_u128(2)));
         r.comment = Some("hi".into());
-        let v = render("https://x", "bob", me, &r, &ids);
+        let v = render("https://x", "bob", me, EN, &r, &ids);
         assert_eq!(v["app"], "comments");
         assert_eq!(v["subject_rich"][0], "{author} commented on {file}");
         assert_eq!(v["subject"], "Alice commented on docs/b.txt");
@@ -1080,7 +1140,7 @@ mod tests {
         assert_eq!(v["link"], "");
         r.actor = Some(me);
         r.comment = None;
-        let v = render("https://x", "bob", me, &r, &ids);
+        let v = render("https://x", "bob", me, EN, &r, &ids);
         assert_eq!(v["subject"], "You commented on docs/b.txt");
         assert_eq!(v["user"], "bob");
         assert_eq!(v["message"], "");

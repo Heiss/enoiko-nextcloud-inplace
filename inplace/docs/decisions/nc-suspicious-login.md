@@ -47,9 +47,9 @@ address itself is not shown the notification.
   `inplace.nc_suspicious_logins`. Each detection is an audit line
   `suspicious_login.detected` with the state as `reason`.
 * The notification and the mail ("New login location detected") use
-  Nextcloud's words, except "by an AI model", which would be untrue here;
-  "as the AI model did not take any automated actions" becomes "as no
-  automated action was taken". The OCS listing hides it from a request
+  Nextcloud's words in the account's language. Its app has the message in
+  two versions; the layer takes the one without the "AI model", which
+  would be untrue here. The OCS listing hides it from a request
   from the reported address, as Nextcloud does. The notification icon is
   empty, as for the layer's other notifications.
 * History older than sixty days is deleted daily.

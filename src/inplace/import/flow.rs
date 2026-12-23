@@ -1,6 +1,7 @@
-//! Nextcloud's rules that tag files (`files_automatedtagging`): an account's
-//! own with the account, everyone's with the first import, like the tags.
-//! Decision: `inplace/docs/decisions/nc-flow.md`.
+//! Nextcloud's rules that tag files (`files_automatedtagging`) or run a
+//! command (`workflow_script`): an account's own with the account, everyone's
+//! with the first import, like the tags. Decisions:
+//! `inplace/docs/decisions/nc-flow.md` and `nc-flow-scripts.md`.
 //!
 //! A rule that asks for a group waits for the last step, which brings the
 //! groups. Until then nobody would be in one, and "not in group X" would tag
@@ -20,8 +21,11 @@ use super::tags;
 use super::target::Target;
 use crate::inplace::flow::ADMIN_GROUP;
 use crate::inplace::flow::rule::{CHECK_PREFIX, Check};
+use crate::inplace::flow::script;
 
 const TAGGING: &str = "OCA\\FilesAutomatedTagging\\Operation";
+/// Only administrators have these, so they are always everyone's.
+const SCRIPT: &str = "OCA\\WorkflowScript\\Operation";
 
 /// No tag has this number. A rule about a deleted tag keeps it in that
 /// tag's place: Nextcloud's number may be another tag's here, and without
@@ -60,7 +64,7 @@ pub async fn import(
     let rows = src
         .rows(
             "SELECT int(o.id) AS id, o.class, o.name, text(o.checks) AS checks, \
-                    text(o.operation) AS operation \
+                    text(o.operation) AS operation, text(o.events) AS events \
              FROM {flow_operations} o JOIN {flow_operations_scope} s ON s.operation_id = o.id \
              WHERE s.type = ? AND (s.type = 0 OR s.value = ?) ORDER BY o.id",
             &[Arg::I(scope), Arg::S(uid)],
@@ -70,10 +74,8 @@ pub async fn import(
         return Ok(out);
     }
     // Rules of an app that is switched off do nothing in Nextcloud either.
-    let on = src
-        .app_config("files_automatedtagging", "enabled")
-        .await?
-        .is_some_and(|v| v != "no");
+    let tagging = enabled(src, "files_automatedtagging").await?;
+    let scripts = enabled(src, "workflow_script").await?;
     let known: Vec<i64> = sqlx::query_scalar("SELECT nc_id FROM inplace.nc_import_flow_rules")
         .fetch_all(dst.pool.as_ref())
         .await
@@ -81,46 +83,68 @@ pub async fn import(
     let checks = checks(src).await?;
     let tags = tags::tags(src, dst).await?;
     let mut others: BTreeMap<String, i64> = BTreeMap::new();
+    let mut commands = 0;
     for r in rows {
         let class = r.text("class");
-        if class.trim_start_matches('\\') != TAGGING {
-            *others.entry(class).or_default() += 1;
-            continue;
-        }
+        let (on, runs) = match class.trim_start_matches('\\') {
+            TAGGING => (tagging, false),
+            SCRIPT if user.is_none() => (scripts, true),
+            _ => {
+                *others.entry(class).or_default() += 1;
+                continue;
+            }
+        };
         let id = r.int("id");
         if !on || known.contains(&id) {
             continue;
         }
         let name = r.text("name");
-        let rule = match rule(
-            &r.text("checks"),
-            &r.text("operation"),
-            &checks,
-            &tags,
-            groups,
-        ) {
+        let what = if runs {
+            "that runs a command"
+        } else {
+            "for tags"
+        };
+        let operation = r.text("operation");
+        let rule = match rule(&r.text("checks"), &checks, &tags, groups) {
             Ok(Some(rule)) => rule,
             Ok(None) => continue,
             Err(e) => {
                 out.notes
-                    .push(format!("rule {id} '{name}' for tags left out: {e}"));
+                    .push(format!("rule {id} '{name}' {what} left out: {e}"));
                 continue;
             }
         };
-        if let Some(e) = rule.checks.iter().find_map(|c| c.compile().err()) {
+        if let Some(e) = rule.iter().find_map(|c| c.compile().err()) {
             out.notes.push(format!(
-                "rule {id} '{name}' for tags is here but does nothing: {e}"
+                "rule {id} '{name}' {what} is here but does nothing: {e}"
             ));
+        }
+        let events: Vec<String> = serde_json::from_str(&r.text("events")).unwrap_or_default();
+        let (tags, command) = if runs {
+            (Vec::new(), Some(operation))
+        } else {
+            (
+                operation.split(',').map(|id| tag(&tags, id)).collect(),
+                None,
+            )
+        };
+        if let Some(e) = command
+            .as_deref()
+            .and_then(|c| script::check(c, &events).err())
+        {
+            out.notes.push(format!("rule {id} '{name}' {what}: {e}"));
         }
         let mut tx = dst.pool.begin().await.map_err(db)?;
         sqlx::query(
-            "INSERT INTO inplace.nc_flow_rules (user_id, name, checks, tags)
-             VALUES ($1, $2, $3, $4)",
+            "INSERT INTO inplace.nc_flow_rules (user_id, name, checks, tags, events, command)
+             VALUES ($1, $2, $3, $4, $5, $6)",
         )
         .bind(user)
         .bind(name)
-        .bind(Json(&rule.checks))
-        .bind(&rule.tags)
+        .bind(Json(&rule))
+        .bind(&tags)
+        .bind(Json(&events))
+        .bind(&command)
         .execute(&mut *tx)
         .await
         .map_err(db)?;
@@ -132,12 +156,26 @@ pub async fn import(
             .map_err(db)?;
         tx.commit().await.map_err(db)?;
         out.rules += 1;
+        commands += i64::from(runs);
+    }
+    if commands > 0 {
+        out.notes.push(format!(
+            "rules that run a command: {commands}; they only do so if the server is started with \
+             ENOIKO_NEXTCLOUD_FLOW_SCRIPTS=true and has the programs"
+        ));
     }
     for (class, n) in others {
         out.notes
             .push(format!("{n} workflow rules of {class}: no place for them"));
     }
     Ok(out)
+}
+
+async fn enabled(src: &Source, app: &str) -> Result<bool, String> {
+    Ok(src
+        .app_config(app, "enabled")
+        .await?
+        .is_some_and(|v| v != "no"))
 }
 
 /// Nextcloud's conditions; rules share them.
@@ -160,25 +198,21 @@ async fn checks(src: &Source) -> Result<HashMap<i64, Check>, String> {
         .collect())
 }
 
-#[derive(Debug, PartialEq)]
-struct Rule {
-    checks: Vec<Check>,
-    tags: Vec<i64>,
+/// Enoiko's number for one of Nextcloud's tags.
+fn tag(tags: &HashMap<i64, Option<i64>>, id: &str) -> i64 {
+    let id = id.trim().parse().ok();
+    id.and_then(|id: i64| tags.get(&id).copied().flatten())
+        .unwrap_or(NO_TAG)
 }
 
-/// The rule in Enoiko's numbers and names. `None`: it waits for the groups.
+/// A rule's conditions in Enoiko's numbers and names. `None`: it waits for
+/// the groups.
 fn rule(
     ids: &str,
-    operation: &str,
     checks: &HashMap<i64, Check>,
     tags: &HashMap<i64, Option<i64>>,
     groups: Option<&HashMap<String, String>>,
-) -> Result<Option<Rule>, String> {
-    let tag = |id: &str| {
-        let id = id.trim().parse().ok();
-        id.and_then(|id: i64| tags.get(&id).copied().flatten())
-            .unwrap_or(NO_TAG)
-    };
+) -> Result<Option<Vec<Check>>, String> {
     let ids: Vec<i64> = serde_json::from_str(ids).map_err(|_| "its conditions are unreadable")?;
     let mut out = Vec::new();
     for id in ids {
@@ -189,7 +223,7 @@ fn rule(
             .ok_or("one of its conditions is missing")?;
         c.class = format!("{CHECK_PREFIX}{}", c.kind());
         match c.kind() {
-            "FileSystemTags" => c.value = tag(&c.value).to_string(),
+            "FileSystemTags" => c.value = tag(tags, &c.value).to_string(),
             "UserGroupMembership" if c.value != ADMIN_GROUP => match groups {
                 None => return Ok(None),
                 // No group can have such a name.
@@ -202,14 +236,11 @@ fn rule(
     if out.is_empty() {
         return Err("it has no conditions".into());
     }
-    Ok(Some(Rule {
-        checks: out,
-        tags: operation.split(',').map(tag).collect(),
-    }))
+    Ok(Some(out))
 }
 
 fn db(e: sqlx::Error) -> String {
-    format!("rules for tags: {e}")
+    format!("rules for files: {e}")
 }
 
 #[cfg(test)]
@@ -235,27 +266,27 @@ mod tests {
         // 13 was deleted in Enoiko, 14 in Nextcloud.
         let tags = HashMap::from([(12, Some(7)), (13, None)]);
         let groups = HashMap::from([("Büro".to_owned(), "Buero".to_owned())]);
-        let go = |ids, op, g| rule(ids, op, &checks, &tags, g);
+        let go = |ids, g| rule(ids, &checks, &tags, g);
 
         assert_eq!(
-            go("[1,2]", "12", Some(&groups)),
-            Ok(Some(Rule {
-                checks: vec![
-                    check("FileSystemTags", "is", "7"),
-                    check("UserGroupMembership", "!is", "Buero"),
-                ],
-                tags: vec![7],
-            }))
+            go("[1,2]", Some(&groups)),
+            Ok(Some(vec![
+                check("FileSystemTags", "is", "7"),
+                check("UserGroupMembership", "!is", "Buero"),
+            ]))
         );
         // A deleted tag must neither vanish nor become some other tag.
-        let dead = go("[3,4]", "12,13,14", Some(&groups)).unwrap().unwrap();
-        assert_eq!(dead.tags, [7, NO_TAG, NO_TAG]);
-        assert_eq!(dead.checks[0].value, "0");
-        assert_eq!(dead.checks[1].value, "(gone)");
+        assert_eq!(
+            ["12", " 13", "14"].map(|id| tag(&tags, id)),
+            [7, NO_TAG, NO_TAG]
+        );
+        let dead = go("[3,4]", Some(&groups)).unwrap().unwrap();
+        assert_eq!(dead[0].value, "0");
+        assert_eq!(dead[1].value, "(gone)");
         // Before the groups are here "not in group X" would be true for all.
-        assert_eq!(go("[2]", "12", None), Ok(None));
+        assert_eq!(go("[2]", None), Ok(None));
         // Fewer conditions would match more files.
-        assert!(go("[1,99]", "12", None).is_err());
-        assert!(go("[]", "12", None).is_err());
+        assert!(go("[1,99]", None).is_err());
+        assert!(go("[]", None).is_err());
     }
 }

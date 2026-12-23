@@ -31,6 +31,7 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
 
+use super::language::{self, Language};
 use super::shares::{ocs, ocs_error, params};
 use crate::application::dtos::favorites_dto::ItemKind;
 use crate::application::ports::favorites_ports::FavoritesUseCase;
@@ -123,18 +124,19 @@ pub fn non_spec_ops() -> Vec<Op> {
     leaked().iter().map(|(m, p)| Op::Rest(m, p)).collect()
 }
 
-fn widget_list(base: &str, notes: usize) -> Value {
-    let mut note_buttons = vec![json!({ "type": "new", "text": "Create new note",
+fn widget_list(base: &str, notes: usize, language: &str) -> Value {
+    let say = |english: &'static str| language::phrase(language, english);
+    let mut note_buttons = vec![json!({ "type": "new", "text": say("Create new note"),
                                         "link": format!("{base}/apps/notes/new") })];
     // Nextcloud adds "More notes" when there are more than a widget shows.
     if notes > DEFAULT_LIMIT as usize {
-        note_buttons.push(json!({ "type": "more", "text": "More notes",
+        note_buttons.push(json!({ "type": "more", "text": say("More notes"),
                                   "link": format!("{base}/apps/notes/") }));
     }
     json!({
         ACTIVITY: {
             "id": ACTIVITY,
-            "title": "Recent activity",
+            "title": say("Recent activity"),
             "order": 20,
             "icon_class": "icon-activity",
             "icon_url": format!("{base}/apps/activity/img/activity-dark.svg"),
@@ -142,12 +144,12 @@ fn widget_list(base: &str, notes: usize) -> Value {
             "item_icons_round": true,
             "item_api_versions": [1, 2],
             "reload_interval": 30,
-            "buttons": [{ "type": "more", "text": "More activities",
+            "buttons": [{ "type": "more", "text": say("More activities"),
                           "link": format!("{base}/apps/activity/") }],
         },
         CALENDAR: {
             "id": CALENDAR,
-            "title": "Upcoming events",
+            "title": say("Upcoming events"),
             "order": 2,
             "icon_class": "app-icon-calendar",
             "icon_url": format!("{base}/apps/calendar/img/calendar-dark.svg"),
@@ -155,12 +157,12 @@ fn widget_list(base: &str, notes: usize) -> Value {
             "item_icons_round": true,
             "item_api_versions": [1, 2],
             "reload_interval": 600,
-            "buttons": [{ "type": "more", "text": "More events",
+            "buttons": [{ "type": "more", "text": say("More events"),
                           "link": format!("{base}/apps/calendar/") }],
         },
         FAVORITES: {
             "id": FAVORITES,
-            "title": "Favorite files",
+            "title": say("Favorite files"),
             "order": 0,
             "icon_class": "icon-starred-dark",
             "icon_url": format!("{base}/core/img/actions/star-dark.svg"),
@@ -168,12 +170,12 @@ fn widget_list(base: &str, notes: usize) -> Value {
             "item_icons_round": false,
             "item_api_versions": [2],
             "reload_interval": 0,
-            "buttons": [{ "type": "more", "text": "More favorites",
+            "buttons": [{ "type": "more", "text": say("More favorites"),
                           "link": format!("{base}/apps/files/favorites") }],
         },
         NOTES: {
             "id": NOTES,
-            "title": "Notes",
+            "title": say("Notes"),
             "order": 30,
             "icon_class": "icon-notes",
             "icon_url": format!("{base}/apps/notes/img/notes-dark.svg"),
@@ -185,7 +187,7 @@ fn widget_list(base: &str, notes: usize) -> Value {
         },
         USER_STATUS: {
             "id": USER_STATUS,
-            "title": "Recent statuses",
+            "title": say("Recent statuses"),
             "order": 5,
             "icon_class": "icon-user-status-dark",
             "icon_url": format!("{base}/apps/user_status/img/app-dark.svg"),
@@ -199,13 +201,18 @@ fn widget_list(base: &str, notes: usize) -> Value {
 
 async fn widgets(
     State(state): State<Arc<AppState>>,
-    _user: AuthUser,
+    Language(language): Language,
     session: SharedNcSession,
     uri: Uri,
 ) -> Response {
     let base = base(&state);
     let notes = super::notes::count(state.clone(), session).await;
-    ocs(&uri, StatusCode::OK, "OK", widget_list(&base, notes))
+    ocs(
+        &uri,
+        StatusCode::OK,
+        "OK",
+        widget_list(&base, notes, language),
+    )
 }
 
 fn base(state: &AppState) -> String {
@@ -267,12 +274,22 @@ async fn shown(state: &AppState, user: Uuid, asked: Vec<String>) -> Vec<String> 
     load(state, user).await.0
 }
 
+/// Whom the widgets are filled for.
+struct Reader {
+    user: AuthUser,
+    language: Language,
+    session: SharedNcSession,
+}
+
 /// One widget's items, as `(items, empty message)`, or `None` when the
 /// widget does not answer this version.
 async fn fill(
     state: &Arc<AppState>,
-    user: &AuthUser,
-    session: &SharedNcSession,
+    Reader {
+        user,
+        language,
+        session,
+    }: &Reader,
     id: &str,
     since: Option<&str>,
     limit: i64,
@@ -283,7 +300,9 @@ async fn fill(
     match id {
         ACTIVITY => {
             let since = since.and_then(|s| s.parse().ok()).unwrap_or(0);
-            let rows = super::activity::recent(state, user.id, &user.username, since, limit).await;
+            let rows =
+                super::activity::recent(state, user.id, &user.username, *language, since, limit)
+                    .await;
             let items = rows
                 .iter()
                 .map(|a| {
@@ -295,7 +314,7 @@ async fn fill(
                     let link = a["link"].as_str().unwrap_or("");
                     let icon = a["icon"].as_str().unwrap_or("");
                     let since = a["activity_id"].to_string();
-                    let span = time_span(at, now);
+                    let span = time_span(at, now, language.0);
                     if v2 {
                         let avatar = match a["user"].as_str() {
                             Some(uid) if !uid.is_empty() => avatar(&base, uid, 512),
@@ -310,7 +329,7 @@ async fn fill(
             Some((items, "No activities"))
         }
         CALENDAR => Some((
-            super::upcoming::items(state, user.id, &base, now, limit as usize).await,
+            super::upcoming::items(state, user.id, &base, language.0, now, limit as usize).await,
             "No upcoming events",
         )),
         NOTES if !v2 => {
@@ -345,7 +364,7 @@ async fn fill(
         USER_STATUS => {
             let pool = state.db_pool.as_deref()?;
             let since = since.and_then(|s| s.parse().ok());
-            let recent = super::user_status::recent(pool, user, since, limit)
+            let recent = super::user_status::recent(pool, user, language.0, since, limit)
                 .await
                 .unwrap_or_default();
             let mut items = Vec::with_capacity(recent.len());
@@ -356,7 +375,7 @@ async fn fill(
                 let subtitle = format!(
                     "{icon}{sep}{}, {}",
                     r.message.unwrap_or_default(),
-                    time_span(r.at, now)
+                    time_span(r.at, now, language.0)
                 );
                 let link = format!("{base}/u/{}", urlencoding::encode(&r.uid));
                 items.push(item(
@@ -432,14 +451,20 @@ async fn favorites(state: &AppState, user: Uuid, base: &str, limit: i64) -> Vec<
 async fn items_v1(
     State(state): State<Arc<AppState>>,
     user: AuthUser,
+    language: Language,
     session: SharedNcSession,
     uri: Uri,
 ) -> Response {
     let q = items_query(&uri);
+    let reader = Reader {
+        user,
+        language,
+        session,
+    };
     let mut out = serde_json::Map::new();
-    for id in shown(&state, user.id, q.widgets).await {
+    for id in shown(&state, reader.user.id, q.widgets).await {
         let since = q.since.get(&id).map(String::as_str);
-        if let Some((items, _)) = fill(&state, &user, &session, &id, since, q.limit, false).await {
+        if let Some((items, _)) = fill(&state, &reader, &id, since, q.limit, false).await {
             out.insert(id, Value::Array(items));
         }
     }
@@ -449,15 +474,21 @@ async fn items_v1(
 async fn items_v2(
     State(state): State<Arc<AppState>>,
     user: AuthUser,
+    language: Language,
     session: SharedNcSession,
     uri: Uri,
 ) -> Response {
     let q = items_query(&uri);
+    let reader = Reader {
+        user,
+        language,
+        session,
+    };
     let mut out = serde_json::Map::new();
-    for id in shown(&state, user.id, q.widgets).await {
+    for id in shown(&state, reader.user.id, q.widgets).await {
         let since = q.since.get(&id).map(String::as_str);
-        if let Some((items, empty)) = fill(&state, &user, &session, &id, since, q.limit, true).await
-        {
+        if let Some((items, empty)) = fill(&state, &reader, &id, since, q.limit, true).await {
+            let say = |english| language::phrase(language.0, english);
             let empty = if items.is_empty() { empty } else { "" };
             let half = if id == CALENDAR {
                 half_empty_calendar(&items, Utc::now())
@@ -466,8 +497,8 @@ async fn items_v2(
             };
             out.insert(
                 id,
-                json!({ "items": items, "emptyContentMessage": empty,
-                        "halfEmptyContentMessage": half }),
+                json!({ "items": items, "emptyContentMessage": say(empty),
+                        "halfEmptyContentMessage": say(half) }),
             );
         }
     }
@@ -517,39 +548,43 @@ fn interval(a: chrono::NaiveDateTime, b: chrono::NaiveDateTime) -> (u32, u32, i6
     (months / 12, months % 12, rest / 86_400, rest % 86_400)
 }
 
-/// Nextcloud's `formatDateSpan` in English, on whole days (UTC).
-fn date_span(at: chrono::NaiveDateTime, now: chrono::NaiveDateTime) -> String {
+/// Nextcloud's `formatDateSpan`, on whole days (UTC).
+fn date_span(at: chrono::NaiveDateTime, now: chrono::NaiveDateTime, language: &str) -> String {
     let (a, n) = (
         at.date().and_time(chrono::NaiveTime::MIN),
         now.date().and_time(chrono::NaiveTime::MIN),
     );
     let future = a > n;
     let (y, m, d, _) = interval(a, n);
-    let pick = |f: &str, p: &str| if future { f.to_owned() } else { p.to_owned() };
+    let pick = |f: &str, p: &str| language::phrase(language, if future { f } else { p }).to_owned();
     match (y, m, d) {
-        (0, 0, 0) => "today".to_owned(),
+        (0, 0, 0) => language::phrase(language, "today").to_owned(),
         (0, 0, 1) => pick("tomorrow", "yesterday"),
-        (0, 0, d) => plural(d, "day", future),
+        (0, 0, d) => plural(d, "day", future, language),
         (0, 1, _) => pick("next month", "last month"),
-        (0, m, _) => plural(i64::from(m), "month", future),
+        (0, m, _) => plural(i64::from(m), "month", future, language),
         (1, _, _) => pick("next year", "last year"),
-        (y, _, _) => plural(i64::from(y), "year", future),
+        (y, _, _) => plural(i64::from(y), "year", future, language),
     }
 }
 
-fn plural(n: i64, unit: &str, future: bool) -> String {
-    let s = if n == 1 { "" } else { "s" };
-    if future {
-        format!("in {n} {unit}{s}")
+fn plural(n: i64, unit: &str, future: bool, language: &str) -> String {
+    let many = if future {
+        format!("in {{n}} {unit}s")
     } else {
-        format!("{n} {unit}{s} ago")
-    }
+        format!("{{n}} {unit}s ago")
+    };
+    language::counted(language, &many, n).unwrap_or_else(|| {
+        let s = if n == 1 { "" } else { "s" };
+        many.replace("{n}", &n.to_string())
+            .replace(&format!("{unit}s"), &format!("{unit}{s}"))
+    })
 }
 
-/// Nextcloud's `formatTimeSpan` in English: "seconds ago", "3 hours ago",
+/// Nextcloud's `formatTimeSpan`: "seconds ago", "3 hours ago",
 /// "yesterday", "in 7 days", …. Within a day it counts hours and
 /// minutes; beyond, whole calendar days (`date_span`), as PHP does.
-pub(super) fn time_span(at: i64, now: i64) -> String {
+pub(super) fn time_span(at: i64, now: i64, language: &str) -> String {
     let to = |t: i64| {
         chrono::DateTime::from_timestamp(t, 0)
             .unwrap_or_default()
@@ -559,13 +594,13 @@ pub(super) fn time_span(at: i64, now: i64) -> String {
     let future = a > n;
     let (y, m, d, rest) = interval(a, n);
     if y > 0 || m > 0 || d > 0 {
-        return date_span(a, n);
+        return date_span(a, n, language);
     }
     match (rest / 3600, rest / 60) {
-        (h, _) if h > 0 => plural(h, "hour", future),
-        (_, min) if min > 0 => plural(min, "minute", future),
-        _ if future => "in a few seconds".to_owned(),
-        _ => "seconds ago".to_owned(),
+        (h, _) if h > 0 => plural(h, "hour", future, language),
+        (_, min) if min > 0 => plural(min, "minute", future, language),
+        _ if future => language::phrase(language, "in a few seconds").to_owned(),
+        _ => language::phrase(language, "seconds ago").to_owned(),
     }
 }
 
@@ -721,12 +756,12 @@ mod tests {
     #[test]
     fn time_spans_read_like_nextcloud() {
         let now = 1_000_000_000;
-        assert_eq!(time_span(now - 5, now), "seconds ago");
-        assert_eq!(time_span(now - 3 * 3600, now), "3 hours ago");
-        assert_eq!(time_span(now - 3600, now), "1 hour ago");
-        assert_eq!(time_span(now - 86_400, now), "yesterday");
-        assert_eq!(time_span(now + 7 * 86_400, now), "in 7 days");
-        assert_eq!(time_span(now - 400 * 86_400, now), "last year");
+        assert_eq!(time_span(now - 5, now, "en"), "seconds ago");
+        assert_eq!(time_span(now - 3 * 3600, now, "en"), "3 hours ago");
+        assert_eq!(time_span(now - 3600, now, "en"), "1 hour ago");
+        assert_eq!(time_span(now - 86_400, now, "en"), "yesterday");
+        assert_eq!(time_span(now + 7 * 86_400, now, "en"), "in 7 days");
+        assert_eq!(time_span(now - 400 * 86_400, now, "en"), "last year");
     }
 
     /// Regression: spans beyond a day counted 24-hour blocks, so an
@@ -736,12 +771,12 @@ mod tests {
     fn day_spans_count_calendar_days() {
         // 2026-12-22T21:44:46Z, as measured on the reference.
         let now = 1_797_975_886;
-        assert_eq!(time_span(1_798_070_400, now), "in 2 days");
-        assert_eq!(time_span(now + 2 * 3600 + 59 * 60, now), "in 2 hours");
-        assert_eq!(time_span(now + 3600, now), "in 1 hour");
-        assert_eq!(time_span(now + 4 * 3600, now), "in 4 hours");
-        assert_eq!(time_span(now + 25 * 3600, now), "tomorrow");
-        assert_eq!(time_span(now + 40 * 86_400, now), "next month");
+        assert_eq!(time_span(1_798_070_400, now, "en"), "in 2 days");
+        assert_eq!(time_span(now + 2 * 3600 + 59 * 60, now, "en"), "in 2 hours");
+        assert_eq!(time_span(now + 3600, now, "en"), "in 1 hour");
+        assert_eq!(time_span(now + 4 * 3600, now, "en"), "in 4 hours");
+        assert_eq!(time_span(now + 25 * 3600, now, "en"), "tomorrow");
+        assert_eq!(time_span(now + 40 * 86_400, now, "en"), "next month");
     }
 
     #[test]
@@ -784,12 +819,12 @@ mod tests {
 
     #[test]
     fn widget_list_names_nextclouds_widgets() {
-        let w = widget_list("https://cloud.example", 0);
+        let w = widget_list("https://cloud.example", 0, "en");
         assert_eq!(w[FAVORITES]["item_api_versions"], json!([2]));
         assert_eq!(w[ACTIVITY]["reload_interval"], 30);
         assert_eq!(w[USER_STATUS]["title"], "Recent statuses");
         assert_eq!(w[NOTES]["buttons"].as_array().map(Vec::len), Some(1));
-        let many = widget_list("https://cloud.example", 8);
+        let many = widget_list("https://cloud.example", 8, "en");
         assert_eq!(many[NOTES]["buttons"][1]["type"], "more");
     }
 }

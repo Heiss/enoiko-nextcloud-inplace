@@ -333,7 +333,7 @@ fn shown(seen: ocs::Seen, viewer: Viewer) -> PublicProfileDto {
         headline: said("headline"),
         biography: said("biography"),
         address: said("address"),
-        links: links(p, seen.email.as_deref(), viewer)
+        links: links(p, seen.email.as_deref(), viewer, "en")
             .into_iter()
             .map(|l| ProfileLinkDto {
                 text: text(l.id),

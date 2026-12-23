@@ -16,7 +16,7 @@ pub mod context;
 mod engine;
 pub mod ocs;
 pub mod rule;
-mod script;
+pub mod script;
 mod store;
 pub mod web;
 

@@ -38,6 +38,7 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
 
+use super::language::{self, Language};
 use super::shares::{ocs, ocs_error};
 use crate::application::ports::scope_ports::{Condition, Op};
 use crate::application::services::scope_table::{PolicyRegistry, Site};
@@ -220,16 +221,19 @@ impl Row {
     }
 
     /// The message and its icon, those of a predefined one too.
-    fn spelled_out(&self) -> (Option<String>, Option<String>) {
+    fn spelled_out(&self, language: &str) -> (Option<String>, Option<String>) {
         match self.message_id.as_deref().and_then(find_predefined) {
-            Some(p) => (Some(p.message.to_string()), Some(p.icon.to_string())),
+            Some(p) => (
+                Some(language::phrase(language, p.message).to_owned()),
+                Some(p.icon.to_string()),
+            ),
             None => (self.message.clone(), self.icon.clone()),
         }
     }
 
     /// What others see: a predefined message spelled out, invisible and
     /// a stale automatic status as offline.
-    fn public(&self, uid: &str, now: i64) -> Value {
+    fn public(&self, uid: &str, now: i64, language: &str) -> Value {
         let status = if self.status == "invisible"
             || (!self.is_user_defined && now - self.status_at > STALE_SECS)
         {
@@ -237,7 +241,7 @@ impl Row {
         } else {
             self.status.as_str()
         };
-        let (message, icon) = self.spelled_out();
+        let (message, icon) = self.spelled_out(language);
         json!({
             "userId": uid,
             "message": message,
@@ -349,7 +353,12 @@ async fn heartbeat(
     )
 }
 
-async fn own(State(state): State<Arc<AppState>>, user: AuthUser, uri: Uri) -> Response {
+async fn own(
+    State(state): State<Arc<AppState>>,
+    user: AuthUser,
+    Language(language): Language,
+    uri: Uri,
+) -> Response {
     let Some(pool) = pool(&state) else {
         return failed(&uri, &"no database");
     };
@@ -357,7 +366,7 @@ async fn own(State(state): State<Arc<AppState>>, user: AuthUser, uri: Uri) -> Re
         // Measured: reading spells a predefined message out, the answers to
         // changes do not.
         Ok(Some(mut r)) => {
-            (r.message, r.icon) = r.spelled_out();
+            (r.message, r.icon) = r.spelled_out(language);
             ocs(&uri, StatusCode::OK, "", r.own(&uid_of(pool, &user).await))
         }
         Ok(None) => ocs_error(
@@ -531,14 +540,14 @@ async fn clear_message(State(state): State<Arc<AppState>>, user: AuthUser, uri: 
     }
 }
 
-async fn predefined(uri: Uri) -> Response {
+async fn predefined(Language(language): Language, uri: Uri) -> Response {
     let list: Vec<Value> = predefined_list()
         .iter()
         .map(|p| {
             json!({
                 "id": p.id,
                 "icon": p.icon,
-                "message": p.message,
+                "message": language::phrase(language, p.message),
                 "clearAt": p.clear_at.as_ref().map(|(t, v)| json!({ "type": t, "time": v })),
             })
         })
@@ -590,6 +599,7 @@ struct RecentRow {
 pub(super) async fn recent(
     pool: &PgPool,
     user: &AuthUser,
+    language: &str,
     since: Option<i64>,
     limit: i64,
 ) -> Result<Vec<Recent>, sqlx::Error> {
@@ -613,7 +623,7 @@ pub(super) async fn recent(
         .into_iter()
         .map(|mut r| {
             r.row.expire_message(now);
-            let (message, icon) = r.row.spelled_out();
+            let (message, icon) = r.row.spelled_out(language);
             Recent {
                 user_id: r.row.user_id,
                 uid: r.uid,
@@ -628,6 +638,7 @@ pub(super) async fn recent(
 async fn statuses(
     State(state): State<Arc<AppState>>,
     user: AuthUser,
+    Language(language): Language,
     uri: Uri,
     axum::extract::Query(q): axum::extract::Query<std::collections::HashMap<String, String>>,
 ) -> Response {
@@ -663,7 +674,7 @@ async fn statuses(
                 rows.into_iter()
                     .map(|mut l| {
                         l.row.expire_message(now);
-                        l.row.public(&l.uid, now)
+                        l.row.public(&l.uid, now, language)
                     })
                     .collect(),
             ),
@@ -675,6 +686,7 @@ async fn statuses(
 async fn status_of(
     State(state): State<Arc<AppState>>,
     user: AuthUser,
+    Language(language): Language,
     uri: Uri,
     Path(uid): Path<String>,
 ) -> Response {
@@ -701,7 +713,12 @@ async fn status_of(
     match row {
         Ok(Some(mut l)) => {
             l.row.expire_message(now);
-            ocs(&uri, StatusCode::OK, "", l.row.public(&l.uid, now))
+            ocs(
+                &uri,
+                StatusCode::OK,
+                "",
+                l.row.public(&l.uid, now, language),
+            )
         }
         Ok(None) => none(),
         Err(e) => failed(&uri, &e),
@@ -723,13 +740,19 @@ mod tests {
     fn others_see_invisible_and_stale_as_offline() {
         let mut r = row();
         r.status = "online".into();
-        assert_eq!(r.public("bob", 1000 + 60)["status"], "online");
-        assert_eq!(r.public("bob", 1000 + STALE_SECS + 1)["status"], "offline");
+        assert_eq!(r.public("bob", 1000 + 60, "en")["status"], "online");
+        assert_eq!(
+            r.public("bob", 1000 + STALE_SECS + 1, "en")["status"],
+            "offline"
+        );
         r.is_user_defined = true;
         r.status = "dnd".into();
-        assert_eq!(r.public("bob", 1000 + STALE_SECS + 1)["status"], "dnd");
+        assert_eq!(
+            r.public("bob", 1000 + STALE_SECS + 1, "en")["status"],
+            "dnd"
+        );
         r.status = "invisible".into();
-        assert_eq!(r.public("bob", 1001)["status"], "offline");
+        assert_eq!(r.public("bob", 1001, "en")["status"], "offline");
         assert_eq!(r.own("bob")["status"], "invisible");
     }
 
@@ -743,7 +766,7 @@ mod tests {
             (own["message"].clone(), own["messageIsPredefined"].clone()),
             (Value::Null, json!(true))
         );
-        let public = r.public("bob", 1001);
+        let public = r.public("bob", 1001, "en");
         assert_eq!(public["message"], "In a meeting");
         assert_eq!(public["icon"], "📅");
         r.expire_message(5000);

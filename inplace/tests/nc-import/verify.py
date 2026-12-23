@@ -248,6 +248,8 @@ def compare(base: str, uid: str, want: dict):
     if "dashboard" in want:
         same(c.dashboard(), want["dashboard"], f"{uid}: dashboard")
     same(c.subscriptions(), want.get("subscriptions", {}), f"{uid}: calendar subscriptions")
+    if "notes_settings" in want:
+        own_settings(c, data, want)
     if "status" in want:
         same(c.status(), want["status"], f"{uid}: online status")
     same(c.albums(), want.get("albums", {}), f"{uid}: photo albums")
@@ -269,6 +271,37 @@ def compare(base: str, uid: str, want: dict):
         same(sorted(got), sorted(wanted), f"{uid}: objects in {home}")
         for key in got.keys() & wanted.keys():
             same(lines(got[key]), lines(wanted[key]), f"{uid}: {key}")
+
+
+def own_settings(c: Client, user: dict, want: dict):
+    uid = c.uid
+    row = f"FROM auth.users WHERE username = '{uid.lower()}'"
+    same(c.notes_settings(), want["notes_settings"], f"{uid}: settings of the Notes app")
+    if want["notes_settings"]["notesPath"] == "Zettel":
+        _, notes = c.request("GET", "/index.php/apps/notes/api/v1/notes")
+        same([n["title"] for n in json.loads(notes)], ["Einkauf"], f"{uid}: notes in a folder of another name")
+    same(c.profile(), want["profile"], f"{uid}: profile")
+    same(user["language"], want["language"], f"{uid}: language")
+    same(sql(f"SELECT ui_preferences ->> 'hide_dotfiles' {row}"), "false" if want["shows_hidden"] else "true",
+         f"{uid}: hidden files")
+    paper = want["paperless"]
+    same(sql(f"SELECT url, token FROM inplace.nc_paperless WHERE user_id = (SELECT id {row})"),
+         f"{paper['url']}|{paper['token']}" if paper else "", f"{uid}: address and token of Paperless")
+    # Nextcloud draws one from the name for whoever has none.
+    same(c.picture().startswith(b"\x89PNG"), want["own_picture"], f"{uid}: has a picture of their own")
+    if "lock" in want:
+        path, lock = want["lock"]
+        same(c.lock_on(path), lock, f"{uid}: lock on {path}")
+    phone = want.get("phone")
+    # Pushes are signed with the key the phone and its proxy know: the public
+    # half is made from the private one, so that was read right.
+    same(sql("SELECT d.device_identifier, d.push_token_hash, d.proxy_server, a.label"
+             " FROM inplace.nc_push_devices d JOIN auth.app_passwords a ON a.id = d.app_password_id"
+             f" WHERE d.user_id = (SELECT id {row})"),
+         f"{phone['deviceIdentifier']}|{hashlib.sha512(uid.encode()).hexdigest()}|https://push.example.com"
+         "|Pixel 9 (Nextcloud Android)" if phone else "", f"{uid}: phone with push notifications")
+    same(sql(f"SELECT public_key FROM inplace.nc_push_keys WHERE user_id = (SELECT id {row})").strip(),
+         phone["publicKey"].strip() if phone else "", f"{uid}: key for push notifications")
 
 
 def fetch(url: str, method="GET", body=None, headers=None) -> tuple[int, bytes, str]:
@@ -333,6 +366,10 @@ def shares(base: str, want: dict):
     fileid, due = want["shared_reminder"]
     bob = Client(base, "bob", users["bob"]["app_passwords"][0])
     same(bob.reminder(fileid), due, "bob's reminder on a folder of Alice's")
+    film, lock = want["shared_lock"]
+    same(Client(base, "Alice", users["Alice"]["app_passwords"][0]).lock_on(film), lock, "bob's lock on a file of Alice's")
+    same(bob.collections("/remote.php/dav/calendars/bob", "calendar").get("work_shared_by_Alice"),
+         want["shared_calendar"], "what bob set on Alice's calendar")
     # The running server remembers an account's groups for up to 30 s, and the
     # import is another process.
     def shared_albums():
@@ -378,9 +415,14 @@ def shares(base: str, want: dict):
              " JOIN inplace.nc_share_meta m ON m.share_id = s.id"
              " JOIN storage.role_grants r ON r.subject_id = s.id ORDER BY 1"),
          "Music|||For the band||2099-12-31 23:59:59".replace("|||", "||0|")
-         + "\narchive.zip||0|||\nplan.md|3|1||Please read|", "links in detail")
+         + "\narchive.zip||0|||\nletter.odt||0|||\nplan.md|3|1||Please read|", "links in detail")
 
     comments(base, want)
+
+    s, body = Client(base, "Alice", users["Alice"]["app_passwords"][0]).request(
+        "GET", "/ocs/v2.php/apps/files_sharing/api/v1/shares?format=json&path=/Documents/letter.odt")
+    same([[d["share_with"], json.loads(d["attributes"])[0]["value"]] for d in json.loads(body)["ocs"]["data"]],
+         [want["mailed"]], "a share by mail to two people")
 
     # As in Nextcloud: a client's share dialog uses its app password.
     alice = Client(base, "Alice", users["Alice"]["app_passwords"][0])
@@ -402,13 +444,24 @@ def shares(base: str, want: dict):
 def tag_rules(base: str, want: dict):
     print("  rules tag new files as they did in Nextcloud")
     rules = "SELECT COUNT(*) FROM inplace.nc_flow_rules"
-    same(sql(rules), "17", "every rule came over once")
+    same(sql(rules), "18", "every rule came over once")
     for uid, w in want["tag_rules"].items():
         same(Client(base, uid, want["users"][uid]["app_passwords"][0]).tagged_by_rule(w), w,
              f"{uid}: tags given by rules")
+    written = Path("/tmp/nc-import-script.txt")
+    written.unlink(missing_ok=True)
+    alice = Client(base, "Alice", want["users"]["Alice"]["app_passwords"][0])
+    alice.put_file("r-script.txt", b"scanned ", 1_700_000_000)
+    for _ in range(40):
+        if written.exists() and b":" in written.read_bytes():
+            break
+        time.sleep(0.5)
+    same(written.exists() and written.read_text(), "scanned Alice:Alice/files/r-script.txt\n", "a rule runs its command")
+    alice.delete_file("r-script.txt")
+    alice.purge("r-script.txt")
     sql("DELETE FROM inplace.nc_flow_rules WHERE name = 'about r-mime'")
     cli("shares", *FROM)
-    same(sql(rules), "16", "a rule deleted in Enoiko does not come back")
+    same(sql(rules), "17", "a rule deleted in Enoiko does not come back")
 
 
 def activities(base: str, uid: str, want: dict):
@@ -501,7 +554,7 @@ def scenario(server: Server, want: dict):
          "", "rules about groups wait for the groups")
     code, out = cli("shares", *FROM)
     same(code, 0, "shares with only Alice")
-    check("3 public links" in out and "waiting" in out and "bob" in out, "links come, bob's shares wait", out)
+    check("4 public links" in out and "waiting" in out and "bob" in out, "links come, bob's shares wait", out)
 
     print("a second import is refused; --replace starts over from stored content")
     c = Client(base, "Alice", users["Alice"]["app_passwords"][0])
@@ -557,6 +610,7 @@ def scenario(server: Server, want: dict):
     code, out = imports("--all")
     check("3 people, groups and links" in out, "the report counts album shares", out)
     same(code, 1, "--all reports the account that cannot come over")
+    check("ALLOW_LOCAL_REMOTE_SERVERS" in out, "the report says what Paperless at home needs", out)
     for uid, w in users.items():
         if not w.get("disabled"):
             compare(base, uid, w)

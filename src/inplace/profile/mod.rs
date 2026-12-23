@@ -18,6 +18,8 @@ use chrono_tz::Tz;
 use sqlx::PgPool;
 use uuid::Uuid;
 
+use crate::inplace::language::phrase;
+
 /// A field of the profile and Nextcloud's defaults for it.
 pub struct Field {
     pub name: &'static str,
@@ -415,8 +417,9 @@ pub struct Link {
     pub target: String,
 }
 
-/// The links of the profile page, in Nextcloud's order.
-pub fn links(profile: &Profile, email: Option<&str>, viewer: Viewer) -> Vec<Link> {
+/// The links of the profile page, in Nextcloud's order, titled in `language`.
+pub fn links(profile: &Profile, email: Option<&str>, viewer: Viewer, language: &str) -> Vec<Link> {
+    let say = |english, hole, value: &str| phrase(language, english).replace(hole, value);
     let link = |id, icon, title, target| Link {
         id,
         icon,
@@ -428,8 +431,8 @@ pub fn links(profile: &Profile, email: Option<&str>, viewer: Viewer) -> Vec<Link
         ("phone", profile.value("phone")),
         ("website", profile.value("website")),
         ("twitter", profile.value("twitter")),
-        ("bluesky", profile.value("bluesky")),
         ("fediverse", profile.value("fediverse")),
+        ("bluesky", profile.value("bluesky")),
     ];
     all.into_iter()
         .filter(|(id, v)| !v.is_empty() && profile.shows(id, viewer))
@@ -438,21 +441,26 @@ pub fn links(profile: &Profile, email: Option<&str>, viewer: Viewer) -> Vec<Link
                 "email" => link(
                     id,
                     "mail-outline",
-                    format!("Mail {v}"),
+                    say("Mail {to}", "{to}", v),
                     format!("mailto:{v}"),
                 ),
-                "phone" => link(id, "phone-outline", format!("Call {v}"), format!("tel:{v}")),
-                "website" => link(id, "timezone", format!("Visit {v}"), v.to_owned()),
+                "phone" => link(
+                    id,
+                    "phone-outline",
+                    say("Call {number}", "{number}", v),
+                    format!("tel:{v}"),
+                ),
+                "website" => link(id, "timezone", say("Visit {url}", "{url}", v), v.to_owned()),
                 "twitter" => link(
                     id,
                     "twitter",
-                    format!("View @{v} on Twitter"),
+                    say("View {name} on Twitter", "{name}", &format!("@{v}")),
                     format!("https://twitter.com/{v}"),
                 ),
                 "bluesky" => link(
                     id,
                     "bluesky",
-                    format!("View {v} on Bluesky"),
+                    say("View {name} on Bluesky", "{name}", v),
                     format!("https://bsky.app/profile/{v}"),
                 ),
                 _ => {
@@ -460,7 +468,7 @@ pub fn links(profile: &Profile, email: Option<&str>, viewer: Viewer) -> Vec<Link
                     link(
                         id,
                         "mastodon",
-                        format!("View {v} on the fediverse"),
+                        say("View {name} on the fediverse", "{name}", &format!("@{v}")),
                         format!("https://{host}/@{name}"),
                     )
                 }
@@ -550,7 +558,7 @@ mod tests {
             ("bluesky", "bob", None, None),
         ]);
         let ids = |viewer| -> Vec<&str> {
-            links(&p, Some("b@b.example"), viewer)
+            links(&p, Some("b@b.example"), viewer, "en")
                 .iter()
                 .map(|l| l.id)
                 .collect()
@@ -559,6 +567,23 @@ mod tests {
         assert_eq!(ids(Viewer::Own), ["email", "phone", "bluesky"]);
         // The address starts as "people with an account".
         assert_eq!(ids(Viewer::Visitor), ["bluesky"]);
+        // Regression: the titles were English whatever the reader's language,
+        // and the fediverse came last and without its first "@".
+        let p = profile(&[
+            ("fediverse", "b@m.example", None, None),
+            ("bluesky", "b.bsky.social", None, None),
+        ]);
+        let titles: Vec<_> = links(&p, None, Viewer::Own, "de")
+            .into_iter()
+            .map(|l| l.title)
+            .collect();
+        assert_eq!(
+            titles,
+            [
+                "Zeige @b@m.example auf dem Fediverse",
+                "b.bsky.social auf Bluesky anzeigen"
+            ]
+        );
         assert!(p.is_on() && !profile(&[("profile_enabled", "0", None, None)]).is_on());
     }
 }

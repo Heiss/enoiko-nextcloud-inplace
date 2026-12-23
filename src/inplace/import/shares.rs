@@ -17,6 +17,8 @@ use super::activity;
 use super::albums::{self, Collaborator, Photo};
 use super::comments;
 use super::flow;
+use super::locks;
+use super::pim;
 use super::reminders;
 use super::report::{SHOWN, list};
 use super::source::{Arg, Rec, Source, timestamp};
@@ -27,8 +29,10 @@ use crate::domain::entities::share::{Share, ShareItemType};
 use crate::domain::entities::subject_group::{GroupMember, SubjectGroup};
 use crate::domain::repositories::subject_group_repository::SubjectGroupRepository;
 use crate::domain::services::authorization::{Resource, Role, Subject};
+use crate::inplace::dav::calendar_settings;
 use crate::inplace::dav::shared as collections;
 use crate::inplace::dav::systemtags::Object;
+use crate::inplace::share_mail::{self, Sent};
 use crate::inplace::shares::{Meta, role_for, write_meta};
 
 /// Nextcloud's share types (`OCP\Share\IShare`).
@@ -61,6 +65,7 @@ struct Shared {
     calendars: u64,
     address_books: u64,
     reminders: u64,
+    locks: u64,
     tag_rules: u64,
     photos: u64,
     albums: u64,
@@ -82,7 +87,7 @@ impl Shared {
     fn print(&self) {
         println!(
             "{} groups with {} members, {} shares, {} public links, {} shared calendars, \
-             {} shared address books, {} file reminders, {} rules for tags, \
+             {} shared address books, {} file reminders, {} file locks, {} rules for tags, \
              {} photos in albums, {} album shares, {} activities ({} imported earlier)",
             self.groups,
             self.members,
@@ -91,6 +96,7 @@ impl Shared {
             self.calendars,
             self.address_books,
             self.reminders,
+            self.locks,
             self.tag_rules,
             self.photos,
             self.albums,
@@ -205,6 +211,7 @@ pub async fn import(src: &Source, dst: &Target) -> Result<u8, String> {
     run.dav().await?;
     run.own_names().await?;
     run.reminders().await?;
+    run.locks().await?;
     run.tag_rules().await?;
     run.albums().await?;
     run.activities().await?;
@@ -620,7 +627,19 @@ impl Run<'_> {
                 .fetch_optional(self.dst.pool.as_ref())
                 .await
                 .map_err(db)?;
-        let name = r.text("file_target").trim_start_matches('/').to_owned();
+        // Nextcloud writes no path for a share by mail.
+        let mut name = r.text("file_target").trim_start_matches('/').to_owned();
+        if name.is_empty() {
+            name = sqlx::query_scalar(
+                "SELECT name FROM storage.files WHERE id = $1
+                 UNION ALL SELECT name FROM storage.folders WHERE id = $1",
+            )
+            .bind(item)
+            .fetch_optional(self.dst.pool.as_ref())
+            .await
+            .map_err(db)?
+            .unwrap_or_default();
+        }
         let share = Share::from_raw(
             known.unwrap_or_else(Uuid::new_v4),
             item.to_string(),
@@ -649,13 +668,18 @@ impl Run<'_> {
         write_meta(&self.dst.pool, share.id(), &meta)
             .await
             .map_err(db)?;
-        // A link sent by mail stays a share by mail, to the same address.
+        // A link sent by mail stays a share by mail, to the same addresses.
         if r.int("share_type") == kind::EMAIL
             && let Some(to) = r.opt("share_with")
         {
-            crate::inplace::share_mail::write(&self.dst.pool, share.id(), &to)
-                .await
-                .map_err(db)?;
+            let sent = Sent::read(&to, Some(&as_the_api_says(&r.text("attributes"))));
+            let pool = &self.dst.pool;
+            match sent {
+                Some(sent) => share_mail::write_all(pool, share.id(), &sent).await,
+                // One Enoiko would not send to; it was sent long ago.
+                None => share_mail::write(pool, share.id(), &to).await,
+            }
+            .map_err(db)?;
         }
         self.dst
             .authz
@@ -788,7 +812,8 @@ impl Run<'_> {
         Ok(())
     }
 
-    /// The names and colours recipients gave to calendars shared with them.
+    /// The names, colours and settings recipients gave to calendars shared
+    /// with them.
     async fn own_names(&mut self) -> Result<(), String> {
         for (uid, user) in self.people.sorted() {
             let home = format!("calendars/{uid}/");
@@ -832,6 +857,23 @@ impl Run<'_> {
                 self.record("own_name", &key, user, None, Some(calendar))
                     .await?;
             }
+            for (uri, settings) in pim::calendar_properties(self.src, &uid).await? {
+                let key = format!("{home}{uri}\nsettings");
+                if self.done.contains(&("own_name".to_owned(), key.clone())) {
+                    continue;
+                }
+                let pool = self.dst.pool.as_ref();
+                // Those of the account's own calendars came with them.
+                if let Some(calendar) =
+                    collections::shared_as(pool, user, &uri).await.map_err(db)?
+                {
+                    calendar_settings::save(pool, calendar, user, &settings)
+                        .await
+                        .map_err(db)?;
+                    self.record("own_name", &key, user, None, Some(calendar))
+                        .await?;
+                }
+            }
         }
         Ok(())
     }
@@ -873,6 +915,38 @@ impl Run<'_> {
             .await
             .map_err(db)?;
         self.record("reminder", key, user, None, Some(item)).await?;
+        Ok(())
+    }
+
+    /// Files accounts locked for others.
+    async fn locks(&mut self) -> Result<(), String> {
+        for (uid, user) in self.people.sorted() {
+            for l in locks::list(self.src, &uid, false).await? {
+                if self.is_done("lock", &l.token) {
+                    continue;
+                }
+                let saved = self.lock(user, &l).await;
+                self.settle(
+                    &format!("lock of '{uid}' on file {}", l.fileid),
+                    saved,
+                    |o| &mut o.locks,
+                );
+            }
+        }
+        Ok(())
+    }
+
+    async fn lock(&self, user: Uuid, l: &locks::Lock) -> Result<(), Skip> {
+        let Some(Object::File(file)) = self.object(l.fileid).await? else {
+            return Err(Skip::Never(
+                "locks are on files that are not here (yet); a later run looks again",
+            ));
+        };
+        crate::inplace::file_locks::adopt(&self.dst.pool, file, user, &l.token, l.created)
+            .await
+            .map_err(db)?;
+        self.record("lock", &l.token, user, None, Some(file))
+            .await?;
         Ok(())
     }
 
@@ -1073,6 +1147,16 @@ fn download_forbidden(attributes: &str) -> bool {
         .any(|a| a[0] == "permissions" && a[1] == "download" && a[2] == false)
 }
 
+/// The database's attributes as the objects the API speaks.
+fn as_the_api_says(attributes: &str) -> String {
+    let list: Vec<(String, String, serde_json::Value)> =
+        serde_json::from_str(attributes).unwrap_or_default();
+    let objects = list
+        .into_iter()
+        .map(|(scope, key, value)| serde_json::json!({"scope": scope, "key": key, "value": value}));
+    serde_json::Value::from_iter(objects).to_string()
+}
+
 fn db(e: sqlx::Error) -> String {
     format!("Enoiko database: {e}")
 }
@@ -1100,5 +1184,14 @@ mod tests {
         assert!(download_forbidden(r#"[["permissions","download",false]]"#));
         assert!(!download_forbidden(r#"[["permissions","download",true]]"#));
         assert!(!download_forbidden(""));
+    }
+
+    // Regression: of a mail to two people only the first was kept.
+    #[test]
+    fn everyone_a_share_was_mailed_to_is_found() {
+        let stored = r#"[["shareWith","emails",["a@example.com","b@example.com"]]]"#;
+        let sent = Sent::read("a@example.com", Some(&as_the_api_says(stored))).unwrap();
+        assert_eq!(sent.others, ["b@example.com"]);
+        assert_eq!(as_the_api_says(""), "[]");
     }
 }
