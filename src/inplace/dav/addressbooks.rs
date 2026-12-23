@@ -449,6 +449,9 @@ impl View<'_> {
                         None if uri == DEFAULT_URI => {
                             language::shown(self.language, &b.name, Name::Contacts)
                         }
+                        None if uri == RECENT => {
+                            language::shown(self.language, &b.name, Name::Recent)
+                        }
                         None => b.name.clone(),
                     }),
                 ),
