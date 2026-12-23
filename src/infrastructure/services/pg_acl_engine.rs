@@ -551,6 +551,11 @@ impl PgAclEngine {
         self.owner_cache.invalidate_all();
     }
 
+    /// inplace seam: the layer's reshare gate reads the grants too.
+    pub(crate) fn pool(&self) -> &PgPool {
+        &self.pool
+    }
+
     /// Flush the entire `cascade_grant_cache`. Called on every File/Folder
     /// `set_role` / `clear_role` — the direct share/revoke path. A resource
     /// grant can widen (or, via ancestry, narrow) the cascade decision for an
