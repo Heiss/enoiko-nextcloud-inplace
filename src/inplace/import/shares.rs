@@ -32,6 +32,8 @@ use crate::domain::services::authorization::{Resource, Role, Subject};
 use crate::inplace::dav::calendar_settings;
 use crate::inplace::dav::shared as collections;
 use crate::inplace::dav::systemtags::Object;
+use crate::inplace::link_rights;
+use crate::inplace::reshare;
 use crate::inplace::share_mail::{self, Sent};
 use crate::inplace::shares::{Meta, role_for, write_meta};
 
@@ -47,8 +49,9 @@ mod kind {
 
 /// Nextcloud's permission bits.
 const READ: i64 = 1;
-const WRITE: i64 = 2 | 4 | 8;
+const CREATE: i64 = 4;
 const DELETE: i64 = 8;
+const SHARE: i64 = 16;
 
 /// `oc_share.accepted`: the recipient declined.
 const REJECTED: i64 = 2;
@@ -496,8 +499,16 @@ impl Run<'_> {
                 "shares do not let the recipient read; not imported",
             ));
         }
-        self.set(by, subject, role_for(bits).into(), resource, expires)
+        let grant = self
+            .set(by, subject, role_for(bits).into(), resource, expires)
             .await?;
+        if bits & SHARE != 0
+            && let Some(grant) = grant
+        {
+            reshare::allow(&self.dst.pool, grant, true)
+                .await
+                .map_err(|e| e.to_string())?;
+        }
         if bits & DELETE != 0 && matches!(resource, Resource::Folder(_)) {
             self.out
                 .leave("folder shares let recipients delete; in Enoiko they can add and change");
@@ -549,7 +560,8 @@ impl Run<'_> {
     }
 
     /// Grant a role unless that would take something away or, by mixing two
-    /// shares of the same item, allow more than either did.
+    /// shares of the same item, allow more than either did. The grant's id if
+    /// it was made or renewed.
     async fn set(
         &mut self,
         by: Uuid,
@@ -557,7 +569,7 @@ impl Run<'_> {
         role: Role,
         resource: Resource,
         expires: Option<DateTime<Utc>>,
-    ) -> Result<(), String> {
+    ) -> Result<Option<Uuid>, String> {
         let held: Option<(String, Option<DateTime<Utc>>)> = sqlx::query_as(
             "SELECT role::text, expires_at FROM storage.role_grants
               WHERE subject_type = $1 AND subject_id = $2 AND resource_type = $3 AND resource_id = $4",
@@ -583,27 +595,24 @@ impl Run<'_> {
                          the first share counts",
                     );
                 }
-                return Ok(());
+                return Ok(None);
             }
         }
         self.dst
             .authz
             .set_role(by, subject, role, resource, expires)
             .await
-            .map_err(|e| e.to_string())?;
-        Ok(())
+            .map(|g| Some(g.id))
+            .map_err(|e| e.to_string())
     }
 
     /// A public link under the address it had.
     async fn link(&mut self, r: &Rec, id: &str, limit: Option<(i64, i64)>) -> Result<(), Skip> {
         let (by, resource, expires) = self.common(r).await?;
-        let bits = r.int("permissions");
-        if bits & READ == 0 {
-            // Imported as readable it would show what was uploaded.
-            return Err(Skip::Never(
-                "links only take uploads, which Enoiko's links cannot; not imported",
-            ));
-        }
+        let is_folder = matches!(resource, Resource::Folder(_));
+        let Some(bits) = link_bits(r.int("permissions"), is_folder) else {
+            return Err(Skip::Never("links allow nothing"));
+        };
         let password = match r.opt("password") {
             None => None,
             Some(h) => match account::argon2_phc(&h) {
@@ -681,20 +690,22 @@ impl Run<'_> {
             }
             .map_err(db)?;
         }
+        // One that only takes uploads never has a grant on the folder, not even
+        // between these two steps: the server may be running.
+        let opens = if bits & READ != 0 {
+            resource
+        } else {
+            Resource::Folder(share.id())
+        };
         self.dst
             .authz
-            .set_role(
-                by,
-                Subject::Token(share.id()),
-                Role::Viewer,
-                resource,
-                expires,
-            )
+            .set_role(by, Subject::Token(share.id()), Role::Viewer, opens, expires)
             .await
             .map_err(|e| e.to_string())?;
-        if bits & WRITE != 0 {
-            self.out
-                .leave("links let visitors change files; in Enoiko they can only read");
+        if bits != link_rights::READ_ONLY {
+            link_rights::write(&self.dst.pool, share.id(), bits)
+                .await
+                .map_err(|e| e.to_string())?;
         }
         self.record("share", id, by, None, Some(resource.id()))
             .await?;
@@ -1137,6 +1148,21 @@ fn group_name(gid: &str) -> String {
     }
 }
 
+/// What a link allows, as the share API says it: always sharing on with the
+/// right to read, and for a file neither adding nor deleting.
+fn link_bits(bits: i64, is_folder: bool) -> Option<i64> {
+    let bits = if is_folder {
+        bits & 31
+    } else {
+        bits & 31 & !(CREATE | DELETE)
+    };
+    match (bits & READ != 0, bits & CREATE != 0) {
+        (true, _) => Some(bits | SHARE),
+        (false, true) => Some(CREATE),
+        (false, false) => None,
+    }
+}
+
 /// Whether a share's attributes forbid downloading. The database holds
 /// `[["permissions","download",false]]`, not the objects the API speaks.
 fn download_forbidden(attributes: &str) -> bool {
@@ -1164,6 +1190,23 @@ fn db(e: sqlx::Error) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // A file drop taken for a readable link would show what was uploaded.
+    #[test]
+    fn a_link_allows_what_the_share_api_said_it_did() {
+        for (stored, folder, file) in [
+            (1, Some(17), Some(17)),
+            (17, Some(17), Some(17)),
+            (4, Some(4), None),
+            (15, Some(31), Some(19)),
+            (31, Some(31), Some(19)),
+            (0, None, None),
+            (2, None, None),
+        ] {
+            assert_eq!(link_bits(stored, true), folder, "{stored}");
+            assert_eq!(link_bits(stored, false), file, "{stored}");
+        }
+    }
 
     #[test]
     fn group_ids_become_valid_names() {

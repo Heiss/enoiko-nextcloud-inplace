@@ -309,6 +309,11 @@ class Client:
                 "calendars": calendars, "addressbooks": addressbooks,
                 "objects": self.objects(cals, calendars), "cards": self.objects(books, addressbooks)}
 
+    def recent_contacts(self) -> list[str]:
+        """The cards of "Recently contacted"."""
+        book = f"/remote.php/dav/addressbooks/users/{q(self.uid)}/z-app-generated--contactsinteraction--recent"
+        return sorted(self.request("GET", f"{book}/{q(uri)}", ok=(200,))[1].decode() for uri in self.object_uris(book))
+
     def comment(self, fileid: str, message: str):
         self.request("POST", f"/remote.php/dav/comments/files/{fileid}", ok=(201,),
                      headers={"Content-Type": "application/json"},

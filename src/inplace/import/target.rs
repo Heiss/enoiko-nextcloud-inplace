@@ -201,6 +201,8 @@ impl Target {
 ///
 /// * `inplace.no_activity`: bringing a file over is nothing the account did,
 ///   so the activity stream must not say "you created" for each.
+/// * `inplace.importing`: whoever shared something years ago has not contacted
+///   anybody today ("Recently contacted" comes over as it was).
 /// * `synchronous_commit`: every file takes several commits, and on a hard
 ///   disk waiting for each would take longer than the files themselves. Should
 ///   the database server crash, it loses the last moment, in order: the
@@ -210,6 +212,7 @@ fn connection_url(url: &str) -> Result<String, String> {
     let mut url = url::Url::parse(url).map_err(|e| format!("Enoiko database URL: {e}"))?;
     url.query_pairs_mut()
         .append_pair("options[inplace.no_activity]", "on")
+        .append_pair("options[inplace.importing]", "on")
         .append_pair("options[synchronous_commit]", "off");
     Ok(url.into())
 }
@@ -260,11 +263,11 @@ mod tests {
         for (url, options) in [
             (
                 "postgres://u:p%2Fw@db:5433/x",
-                "-c inplace.no_activity=on -c synchronous_commit=off",
+                "-c inplace.no_activity=on -c inplace.importing=on -c synchronous_commit=off",
             ),
             (
                 "postgres://u:p%2Fw@db:5433/x?sslmode=disable&options=-c%20a.b%3D1",
-                "-c a.b=1 -c inplace.no_activity=on -c synchronous_commit=off",
+                "-c a.b=1 -c inplace.no_activity=on -c inplace.importing=on -c synchronous_commit=off",
             ),
         ] {
             let got: sqlx::postgres::PgConnectOptions =
