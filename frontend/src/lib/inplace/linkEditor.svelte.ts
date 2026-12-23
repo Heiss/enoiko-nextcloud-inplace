@@ -19,7 +19,7 @@ interface Page {
 	reload: () => Promise<void>;
 }
 
-const LOOK = { read: true, create: false, update: false, delete: false };
+const LOOK = { read: true, create: false, update: false, delete: false, download: true };
 
 export function linkEditor(page: Page) {
 	let rights = $state(LOOK);

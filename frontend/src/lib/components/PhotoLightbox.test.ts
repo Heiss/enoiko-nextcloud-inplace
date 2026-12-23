@@ -156,3 +156,19 @@ it('shows the capture date of a stub once the metadata is there', async () => {
 	const box = await screen.findByTestId('photo-lightbox');
 	await waitFor(() => expect(box.textContent).toMatch(/2024.*640×480/));
 });
+
+/**
+ * inplace pin — a public link that forbids or hides downloading shows its
+ * photos without a download button, as Nextcloud's page does. Without the
+ * `noDownload` branch, imported view-only links offered a download anyway.
+ */
+it('shows no download button when the link forbids downloading', async () => {
+	const { unmount } = render(PhotoLightbox, { props: { items: [item('a')], index: 0 } });
+	expect(await screen.findByTitle('Download')).toBeTruthy();
+	unmount();
+	render(PhotoLightbox, {
+		props: { items: [item('a')], index: 0, readOnly: true, noDownload: true }
+	});
+	await screen.findByTestId('photo-lightbox');
+	expect(screen.queryByTitle('Download')).toBeNull();
+});

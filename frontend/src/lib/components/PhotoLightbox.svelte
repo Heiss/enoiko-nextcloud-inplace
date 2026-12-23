@@ -65,6 +65,9 @@
 		/** inplace seam: where the content comes from when not from the file
 		 *  itself, for photos of albums (`$lib/inplace/PhotoAlbums.svelte`). */
 		urlOf?: (id: string, size: 'large' | 'original') => string;
+		/** inplace seam: no download button, for a public link that forbids
+		 *  or hides downloading (`$lib/inplace/linkEditor.svelte.ts`). */
+		noDownload?: boolean;
 	}
 
 	let {
@@ -74,7 +77,8 @@
 		onDeleteRequested,
 		readOnly = false,
 		shareId = null,
-		urlOf
+		urlOf,
+		noDownload = false
 	}: Props = $props();
 
 	const thumbnailUrl = (id: string) => urlOf?.(id, 'large') ?? fileThumbnailUrl(id, 'large');
@@ -355,9 +359,11 @@
 					<Icon name={fullResBusy ? 'spinner' : 'expand'} />
 				</button>
 			{/if}
-			<button class="lb__tool" title={t('common.download', 'Download')} onclick={download}>
-				<Icon name="download" />
-			</button>
+			{#if !noDownload}
+				<button class="lb__tool" title={t('common.download', 'Download')} onclick={download}>
+					<Icon name="download" />
+				</button>
+			{/if}
 			{#if !readOnly}
 				<button
 					class="lb__tool"

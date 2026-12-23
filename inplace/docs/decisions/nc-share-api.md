@@ -71,6 +71,15 @@ because `UpdateShareDto` has no way to clear it.
   `shareapi_allow_view_without_download` is "no", and resharing cannot
   drop it (the reshare gets `download` false and `hide_download`), as
   measured on the reference (`share_attributes.rs`).
+* A public link that forbids downloading (that list) or hides it
+  (`hideDownload`) can still be looked at: `public.php/dav` serves it, even
+  with `shareapi_allow_view_without_download` "no", as on the reference.
+  `/s/{token}/download` answers 403 `"Share has no download permission"` or
+  404 (after the password page), its PROPFIND carries
+  `nc:share-attributes` and `nc:hide-download`, and Enoiko's page of the
+  link offers no download button (`download` in `/api/public-link/{token}`).
+  Enoiko's own content addresses keep serving it, because the page shows
+  the file through them, as Nextcloud's page does through DAV.
 
 # Consequences
 

@@ -13,8 +13,10 @@
 //!
 //! **Public links.** The other addresses Nextcloud gave a public link. `/s/<token>` is
 //! Enoiko's own page. Without pretty URLs Nextcloud hands out
-//! `/index.php/s/<token>`, and `…/download` is what people pass to `curl`
-//! or paste into a page; both lead to the link's page.
+//! `/index.php/s/<token>`, which leads to the link's page. `…/download` is
+//! what people pass to `curl` or paste into a page: as on Nextcloud 35 it
+//! sends them on (303) to the link's public WebDAV address, a folder as a
+//! zip (`super::public_dav`), and a link with a password to its page.
 
 use std::sync::Arc;
 
@@ -22,6 +24,7 @@ use axum::Router;
 use axum::extract::{Path, RawQuery};
 use axum::response::{Redirect, Response};
 use axum::routing::get;
+use uuid::Uuid;
 
 use super::previews::icons;
 use crate::common::di::AppState;
@@ -66,8 +69,8 @@ pub fn routes() -> Router<Arc<AppState>> {
     }
     pages
         .route("/index.php/s/{token}", get(page))
-        .route("/index.php/s/{token}/download", get(page))
-        .route("/s/{token}/download", get(page))
+        .route("/index.php/s/{token}/download", get(download))
+        .route("/s/{token}/download", get(download))
         .route("/index.php/f/{id}", get(file))
         .route("/apps/files/img/{name}", get(files_icon))
         .route("/index.php/apps/files/img/{name}", get(files_icon))
@@ -141,6 +144,87 @@ fn place(view: &str, id: Option<&str>) -> String {
     .into()
 }
 
+/// `/s/<token>/download[?path=…&files=…]`, as measured on the reference:
+/// 404 for no such link, the page for one with a password, else 303 to
+/// `/public.php/dav/files/<token>`: the file, one named file of a folder,
+/// or the folder (or the listed `files`) as a zip.
+async fn download(
+    axum::extract::State(state): axum::extract::State<Arc<AppState>>,
+    Path(token): Path<String>,
+    RawQuery(query): RawQuery,
+) -> Response {
+    use axum::http::StatusCode;
+    use axum::response::IntoResponse;
+    let Some(pool) = state.db_pool.as_deref() else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let found: Option<(Uuid, String, bool)> = sqlx::query_as(
+        "SELECT id, item_type, password_hash IS NOT NULL FROM storage.shares WHERE token = $1",
+    )
+    .bind(&token)
+    .fetch_optional(pool)
+    .await
+    .ok()
+    .flatten();
+    let Some((id, kind, locked)) = found else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let token = urlencoding::encode(&token);
+    if locked {
+        return Redirect::to(&format!(
+            "{}/s/{token}",
+            crate::common::config::server_base_path()
+        ))
+        .into_response();
+    }
+    // As Nextcloud: a link that forbids downloading says so, one that only
+    // hides the download is not there.
+    let says = super::share_attributes::of_link(pool, id).await;
+    if says.forbidden() {
+        return (
+            StatusCode::FORBIDDEN,
+            axum::Json("Share has no download permission"),
+        )
+            .into_response();
+    }
+    if says.hidden {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    // Relative: the client resolves it against the address it used.
+    let base = format!(
+        "{}/public.php/dav/files/{token}",
+        crate::common::config::server_base_path()
+    );
+    Redirect::to(&download_target(&base, kind == "folder", query.as_deref())).into_response()
+}
+
+fn download_target(base: &str, folder: bool, query: Option<&str>) -> String {
+    if !folder {
+        return base.to_owned();
+    }
+    let named = |key: &str| {
+        url::form_urlencoded::parse(query.unwrap_or_default().as_bytes())
+            .find(|(k, _)| k == key)
+            .map(|(_, v)| v.into_owned())
+    };
+    match named("files").filter(|f| !f.is_empty()) {
+        Some(list) if list.starts_with('[') => {
+            format!("{base}?files={}&accept=zip", urlencoding::encode(&list))
+        }
+        Some(name) => {
+            let dir = named("path").unwrap_or_default();
+            let path: Vec<String> = dir
+                .split('/')
+                .chain(std::iter::once(name.as_str()))
+                .filter(|s| !s.is_empty())
+                .map(|s| super::dav::delegate::encode_segment(s).into_owned())
+                .collect();
+            format!("{base}/{}", path.join("/"))
+        }
+        None => format!("{base}?accept=zip"),
+    }
+}
+
 async fn page(Path(token): Path<String>) -> Redirect {
     to(&format!("/s/{}", urlencoding::encode(&token)))
 }
@@ -149,6 +233,24 @@ async fn page(Path(token): Path<String>) -> Redirect {
 mod tests {
     use super::*;
     use axum::response::IntoResponse;
+
+    /// `/s/<token>/download` led to the link's page, so `curl` and
+    /// Nextcloud's Behat "last link share can be downloaded" got HTML (or
+    /// a 404) instead of the file.
+    #[test]
+    fn downloads_go_to_the_public_dav_address() {
+        let b = "https://x/public.php/dav/files/T";
+        assert_eq!(download_target(b, false, None), b);
+        assert_eq!(download_target(b, true, None), format!("{b}?accept=zip"));
+        assert_eq!(
+            download_target(b, true, Some("path=/a&files=in (1).txt")),
+            format!("{b}/a/in%20(1).txt")
+        );
+        assert_eq!(
+            download_target(b, true, Some("files=%5B%22a%22%5D")),
+            format!("{b}?files=%5B%22a%22%5D&accept=zip")
+        );
+    }
 
     #[test]
     fn file_links_lead_to_the_file_or_the_view() {

@@ -29016,6 +29016,7 @@
           "create",
           "update",
           "delete",
+          "download",
           "part_size"
         ],
         "properties": {
@@ -29024,6 +29025,10 @@
           },
           "delete": {
             "type": "boolean"
+          },
+          "download": {
+            "type": "boolean",
+            "description": "Whether the page offers to download: false when the link forbids it\nor hides it. Looking stays."
           },
           "part_size": {
             "type": "integer",

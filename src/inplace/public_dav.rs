@@ -28,9 +28,11 @@ use base64::Engine;
 use uuid::Uuid;
 
 use super::dav::archive;
+use super::dav::xml::escape;
 use super::link_rights::{self, CREATE, DELETE, READ, UPDATE};
 use super::multistatus::map_responses;
 use super::public_uploads;
+use super::share_attributes;
 use crate::application::dtos::folder_dto::FolderDto;
 use crate::application::dtos::share_dto::ShareDto;
 use crate::application::dtos::user_dto::CurrentCaller;
@@ -703,13 +705,17 @@ async fn serve(
     let method = parts.method.clone();
     match method.as_str() {
         "PROPFIND" => {
-            let r = jail.run(method, headers, body, &inner).await?;
+            let asked = axum::body::to_bytes(body, 1 << 20)
+                .await
+                .map_err(|_| StatusCode::BAD_REQUEST)?;
+            let extra = link_props(jail.state, link, &asked).await;
+            let r = jail.run(method, headers, Body::from(asked), &inner).await?;
             let bits = link.bits;
             let base = format!("{}{base}", crate::common::config::server_base_path());
             let from = nc_href(jail.name, "");
             let is_file = file.is_some();
             return Ok(map_responses(r, move |b| {
-                shown(b, from.trim_end_matches('/'), &base, is_file, bits)
+                shown(b, from.trim_end_matches('/'), &base, is_file, bits, &extra)
             }));
         }
         "GET"
@@ -944,8 +950,35 @@ fn between<'a>(text: &'a str, open: &str, close: &str) -> Option<&'a str> {
     Some(&text[start..start + len])
 }
 
+/// What the link says about downloading, for every item below it, where
+/// the PROPFIND asks for it: `nc:share-attributes` (`[]` without a list)
+/// and `nc:hide-download`, as on Nextcloud. Not part of an `allprop`.
+async fn link_props(state: &AppState, link: &Link, asked: &[u8]) -> String {
+    let asked = String::from_utf8_lossy(asked);
+    let wants = |name: &str| asked.contains(&format!(":{name}"));
+    let (attributes, hide) = (wants("share-attributes"), wants("hide-download"));
+    if !attributes && !hide {
+        return String::new();
+    }
+    let says = share_attributes::of_link(state.authorization.pool(), link.id).await;
+    let mut out = String::new();
+    if attributes {
+        out.push_str(&format!(
+            "<nc:share-attributes>{}</nc:share-attributes>",
+            escape(&share_attributes::to_text(&says.attributes))
+        ));
+    }
+    if hide {
+        out.push_str(&format!(
+            "<nc:hide-download>{}</nc:hide-download>",
+            says.hidden
+        ));
+    }
+    out
+}
+
 /// One `<d:response>` of upstream's, written anew at the link's address.
-fn shown(block: Vec<u8>, from: &str, base: &str, is_file: bool, bits: i64) -> Vec<u8> {
+fn shown(block: Vec<u8>, from: &str, base: &str, is_file: bool, bits: i64, extra: &str) -> Vec<u8> {
     let Ok(text) = std::str::from_utf8(&block) else {
         return Vec::new();
     };
@@ -970,6 +1003,7 @@ fn shown(block: Vec<u8>, from: &str, base: &str, is_file: bool, bits: i64) -> Ve
             out.push_str(&format!("<{name}>{v}{close}"));
         }
     }
+    out.push_str(extra);
     out.push_str(&format!(
         "<oc:permissions>{}</oc:permissions></d:prop><d:status>HTTP/1.1 200 OK</d:status>\
          </d:propstat></d:response>",
@@ -1074,6 +1108,7 @@ mod tests {
             "/public.php/dav/files/tok",
             false,
             17,
+            "",
         );
         assert_eq!(
             String::from_utf8(out).unwrap(),

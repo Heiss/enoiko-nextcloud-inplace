@@ -49,6 +49,9 @@ pub struct PublicLinkRightsDto {
     pub create: bool,
     pub update: bool,
     pub delete: bool,
+    /// Whether the page offers to download: false when the link forbids it
+    /// or hides it. Looking stays.
+    pub download: bool,
     /// Larger files go to `public.php/dav/uploads` in parts of this many bytes.
     pub part_size: u64,
 }
@@ -158,6 +161,9 @@ pub async fn get_public_link_rights(
         create: bits & CREATE != 0,
         update: bits & UPDATE != 0,
         delete: bits & DELETE != 0,
+        download: super::share_attributes::of_link(state.authorization.pool(), id)
+            .await
+            .offered(),
         part_size: part_size(&state.core.config.storage),
     }))
 }

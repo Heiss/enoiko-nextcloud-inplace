@@ -198,8 +198,54 @@ pub(super) async fn restore(state: &AppState, recipient: Uuid, m: &Mount) -> Res
 /// ones first. Shares of the caller's own items, trashed items and hidden
 /// mounts are left out.
 pub async fn mounts(state: &Arc<AppState>, session: &NcSession) -> Result<Vec<Mount>, AppError> {
+    mounts_of(state, session.user.id, session.chroot.as_deref()).await
+}
+
+/// Where `recipient` has the item `resource_id` that someone shares with
+/// them: its target in their tree, placed now when it was not yet. On
+/// Nextcloud a share has its place from the moment it is made, and the
+/// sharer's list answers with it (`file_target`).
+pub async fn target_of(
+    state: &Arc<AppState>,
+    recipient: Uuid,
+    resource_id: Uuid,
+) -> Option<String> {
+    use crate::domain::repositories::drive_repository::DriveRepository;
+    let pool = state.db_pool.as_deref()?;
+    let placed: Option<Option<String>> = sqlx::query_scalar(
+        "SELECT target FROM inplace.nc_share_targets WHERE recipient_id = $1 AND resource_id = $2",
+    )
+    .bind(recipient)
+    .bind(resource_id)
+    .fetch_optional(pool)
+    .await
+    .ok()?;
+    if let Some(target) = placed {
+        return target;
+    }
+    let drive = state
+        .drive_repo
+        .find_default_for_user(recipient)
+        .await
+        .ok()?;
+    let home = state
+        .applications
+        .folder_service
+        .get_folder(&drive.drive.root_folder_id.to_string())
+        .await
+        .ok()?;
+    let all = mounts_of(state, recipient, Some(&home)).await.ok()?;
+    all.into_iter()
+        .find(|m| m.resource_id == resource_id)
+        .map(|m| m.target)
+}
+
+async fn mounts_of(
+    state: &Arc<AppState>,
+    recipient: Uuid,
+    chroot: Option<&FolderDto>,
+) -> Result<Vec<Mount>, AppError> {
     let pool = pool(state)?;
-    let recipient = session.user.id;
     let rows = load(&pool, recipient).await?;
     let mut out = Vec::new();
     let mut unplaced = Vec::new();
@@ -214,7 +260,8 @@ pub async fn mounts(state: &Arc<AppState>, session: &NcSession) -> Result<Vec<Mo
         }
     }
     if !unplaced.is_empty() {
-        let chroot = session.require_chroot()?;
+        let chroot =
+            chroot.ok_or_else(|| AppError::internal_error("no home folder to place shares in"))?;
         for mut m in unplaced {
             m.target = place(state, &pool, chroot, recipient, &m, &out).await?;
             out.push(m);
