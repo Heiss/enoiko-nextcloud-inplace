@@ -477,11 +477,6 @@ class Seeder:
             for s in made:
                 c.request("DELETE", f"/ocs/v2.php/apps/files_sharing/api/v1/shares/{s['id']}", ok=(200,))
 
-        def purge(c, *names):
-            for t in c.trash():
-                if t["name"] in names:
-                    c.request("DELETE", f"/remote.php/dav/trashbin/{q(c.uid)}/trash/{q(t['segment'])}", ok=(204,))
-
         alice.mkdirs("Stream é/sub")
         alice.put_file("Stream é/a.txt", b"1", 1_700_000_000)
         with_bob = share(alice, "/Stream é", shareType=0, shareWith="bob", permissions=31)
@@ -507,8 +502,8 @@ class Seeder:
         unshare(alice, drop, share(alice, "/Stream é/a.txt", shareType=4, shareWith="friend@example.org"),
                 with_bob)
         alice.delete_file("Stream é")
-        purge(alice, "Stream é", "d.txt")
-        purge(bob, "d.txt")
+        alice.purge("Stream é", "d.txt")
+        bob.purge("d.txt")
         # This one is still there: Alice reads of it only once bob is, too.
         unshare(bob, share(bob, "/Documents/plan.md", shareType=0, shareWith="Alice", permissions=1))
 
@@ -589,6 +584,56 @@ class Seeder:
         ).encode(), headers={"Content-Type": "application/xml"})
 
 
+    def tag_rules(self):
+        """Rules that tag files: one per kind of condition, some of a user's
+        own, and one with a tag that is deleted. Each is about files named
+        after it, so uploading those shows which of them work."""
+        admin = Client(self.base, "admin", "CompatAdmin1!")
+        users = self.expected["users"]
+        self.occ("tag:add", "Short-lived", "public")
+        tags = {(t[1], t[3]): t[0] for t in admin._tags("/remote.php/dav/systemtags/")}
+        important, hidden = tags["Wichtig 📌", "true"], next(i for (n, _), i in tags.items() if n == "Hidden")
+        short, alices, bobs = (tags[n, "true"] for n in ("Short-lived", "von Alice", "von bob"))
+
+        def rule(name, *checks, by=admin, tags=(important,)):
+            checks = (("FileName", "matches", f"/^{name}/i"), *checks)
+            by.request("POST", "/ocs/v2.php/apps/workflowengine/api/v1/workflows/"
+                       f"{'global' if by is admin else 'user'}?format=json", ok=(200,),
+                       headers={"Content-Type": "application/json"}, body=json.dumps({
+                           "class": "OCA\\FilesAutomatedTagging\\Operation", "name": f"about {name}",
+                           "checks": [{"class": f"OCA\\WorkflowEngine\\Check\\{c}", "operator": o, "value": v}
+                                      for c, o, v in checks],
+                           "operation": ",".join(tags), "events": [],
+                           "entity": "OCA\\WorkflowEngine\\Entity\\File"}).encode())
+
+        rule("r-name", tags=(important, hidden))
+        rule("r-mime", ("FileMimeType", "is", "text/plain"))
+        rule("r-size", ("FileSize", "less", "5 MB"))
+        rule("r-tag", ("FileSystemTags", "!is", important))
+        rule("r-has-tag", ("FileSystemTags", "is", important))
+        rule("r-time", ("RequestTime", "in", '["00:00 Europe/Berlin","23:59 Europe/Berlin"]'))
+        rule("r-url", ("RequestURL", "is", "webdav"))
+        rule("r-agent", ("RequestUserAgent", "matches", "/^python/i"))
+        rule("r-android", ("RequestUserAgent", "is", "android"))
+        rule("r-address", ("RequestRemoteAddress", "!matchesIPv4", "192.0.2.0/24"))
+        rule("r-admin", ("UserGroupMembership", "is", "admin"))
+        rule("r-office", ("UserGroupMembership", "is", "Büro 2. OG"))
+        rule("r-not-family", ("UserGroupMembership", "!is", "family"))
+        rule("r-deleted", tags=(important, short))
+        rule("r-gone-tag", ("FileSystemTags", "is", short))
+        alice, bob = (Client(self.base, u, users[u]["password"]) for u in ("Alice", "bob"))
+        rule("r-alice", by=alice, tags=(alices,))
+        rule("r-bob", ("UserGroupMembership", "is", "family"), by=bob, tags=(bobs,))
+        self.occ("tag:delete", short)
+
+        names = [f"r-{n}.txt" for n in ("name", "mime", "size", "tag", "has-tag", "time", "url", "agent",
+                                        "android", "address", "admin", "office", "not-family", "deleted",
+                                        "gone-tag", "alice", "bob")]
+        self.expected["tag_rules"] = {
+            u: Client(self.base, u, users[u]["app_passwords"][0]).tagged_by_rule(names)
+            for u in ("Alice", "bob")}
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--base-url", required=True)
@@ -609,6 +654,7 @@ def main():
     s.statuses()
     s.events()
     s.shares()
+    s.tag_rules()
     s.oauth()
     s.second_factors()
     for u in ACCOUNTS:

@@ -16,6 +16,7 @@ use super::account;
 use super::activity;
 use super::albums::{self, Collaborator, Photo};
 use super::comments;
+use super::flow;
 use super::reminders;
 use super::report::{SHOWN, list};
 use super::source::{Arg, Rec, Source, timestamp};
@@ -60,6 +61,7 @@ struct Shared {
     calendars: u64,
     address_books: u64,
     reminders: u64,
+    tag_rules: u64,
     photos: u64,
     albums: u64,
     activities: u64,
@@ -68,6 +70,7 @@ struct Shared {
     waiting: BTreeMap<String, u64>,
     /// What does not come over, by reason.
     left: BTreeMap<&'static str, u64>,
+    notes: Vec<String>,
     problems: Vec<String>,
 }
 
@@ -79,7 +82,7 @@ impl Shared {
     fn print(&self) {
         println!(
             "{} groups with {} members, {} shares, {} public links, {} shared calendars, \
-             {} shared address books, {} file reminders, \
+             {} shared address books, {} file reminders, {} rules for tags, \
              {} photos in albums, {} album shares, {} activities ({} imported earlier)",
             self.groups,
             self.members,
@@ -88,6 +91,7 @@ impl Shared {
             self.calendars,
             self.address_books,
             self.reminders,
+            self.tag_rules,
             self.photos,
             self.albums,
             self.activities,
@@ -97,6 +101,7 @@ impl Shared {
             .left
             .iter()
             .map(|(why, n)| format!("{n} {why}"))
+            .chain(self.notes.iter().cloned())
             .collect();
         list("note", &notes);
         if !self.waiting.is_empty() {
@@ -200,6 +205,7 @@ pub async fn import(src: &Source, dst: &Target) -> Result<u8, String> {
     run.dav().await?;
     run.own_names().await?;
     run.reminders().await?;
+    run.tag_rules().await?;
     run.albums().await?;
     run.activities().await?;
     run.unsupported().await?;
@@ -867,6 +873,28 @@ impl Run<'_> {
             .await
             .map_err(db)?;
         self.record("reminder", key, user, None, Some(item)).await?;
+        Ok(())
+    }
+
+    /// Rules that ask for a group, and what came to Nextcloud since.
+    async fn tag_rules(&mut self) -> Result<(), String> {
+        let names: HashMap<String, String> = sqlx::query_as::<_, (String, String)>(
+            "SELECT i.gid, g.name::text FROM inplace.nc_import_groups i
+               JOIN auth.subject_groups g ON g.id = i.group_id",
+        )
+        .fetch_all(self.dst.pool.as_ref())
+        .await
+        .map_err(db)?
+        .into_iter()
+        .collect();
+        let people = self.people.sorted();
+        let owners = std::iter::once(flow::Owner::Everyone)
+            .chain(people.iter().map(|(u, id)| flow::Owner::Account(u, *id)));
+        for owner in owners {
+            let done = flow::import(self.src, self.dst, owner, Some(&names)).await?;
+            self.out.tag_rules += done.rules;
+            self.out.notes.extend(done.notes);
+        }
         Ok(())
     }
 

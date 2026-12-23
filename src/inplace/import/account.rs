@@ -10,7 +10,7 @@ use uuid::Uuid;
 use super::report::Report;
 use super::source::{Arg, Source};
 use super::target::Target;
-use super::{activity, comments, files, oauth, pim, two_factor};
+use super::{activity, comments, files, flow, oauth, pim, two_factor};
 use crate::application::ports::auth_ports::AppPasswordStoragePort;
 use crate::application::ports::scope_ports::{Scope, ScopeSet};
 use crate::domain::entities::app_password::{AppPassword, AppPasswordOrigin};
@@ -215,6 +215,9 @@ pub async fn import(
     pim::import(src, dst, &acc.uid, id, &mut rep).await?;
     online_status(src, dst, &acc.uid, id).await?;
     dashboard(src, dst, &acc.uid, id).await?;
+    let rules = flow::import(src, dst, flow::Owner::Account(&acc.uid, id), None).await?;
+    rep.tag_rules = rules.rules;
+    rep.notes.extend(rules.notes);
     comments::import(src, dst, &acc.uid, id, &mut rep).await?;
     activities(src, dst, &acc.uid, id, &mut rep).await?;
     left_behind(src, &acc, &mut rep).await?;

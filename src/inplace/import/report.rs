@@ -21,6 +21,8 @@ pub struct Report {
     /// Tags on files and folders.
     pub tagged: u64,
     pub reminders: u64,
+    /// The account's own rules that tag files.
+    pub tag_rules: u64,
     /// Photo albums.
     pub albums: u64,
     /// Comments on the account's files, by anybody.
@@ -62,7 +64,7 @@ impl Report {
 
     pub fn print(&self) {
         println!(
-            "  {} files in {} folders ({} MiB, {} already stored), {} old versions, {} in the trash, {} favourites, {} tags, {} reminders, {} albums, {} comments, {} activities",
+            "  {} files in {} folders ({} MiB, {} already stored), {} old versions, {} in the trash, {} favourites, {} tags, {} rules for tags, {} reminders, {} albums, {} comments, {} activities",
             self.files,
             self.folders,
             self.bytes.div_ceil(1024 * 1024),
@@ -71,6 +73,7 @@ impl Report {
             self.trashed,
             self.favorites,
             self.tagged,
+            self.tag_rules,
             self.reminders,
             self.albums,
             self.comments,
