@@ -44,9 +44,12 @@ Enoiko only.
   administrator a fresh session, if they are still an active
   administrator. Otherwise it is a 403 and the administrator signs in
   again.
+* Upstream's ranks hold: an administrator impersonates users, only the
+  server's owner impersonates administrators. Otherwise 403 "Insufficient
+  permissions to impersonate user" (Nextcloud's administrators are equals).
 * Every attempt, refusal, start and end is an audit line
   (`impersonation.requested`, `.denied` with reasons `user_not_found`,
-  `self_impersonation`, `never_logged_in`, `inactive`,
+  `self_impersonation`, `rank`, `never_logged_in`, `inactive`,
   `impersonator_not_admin`, `.started`, `.ended`), where Nextcloud logs
   a warning.
 * Web client: an "Impersonate" entry in the admin users table (disabled

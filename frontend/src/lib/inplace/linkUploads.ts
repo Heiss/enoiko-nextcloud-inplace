@@ -54,9 +54,9 @@ export function numbered(path: string, n: number): string {
 	return dot > slash ? `${path.slice(0, dot)} (${n})${path.slice(dot)}` : `${path} (${n})`;
 }
 
-function url(token: string, path: string): string {
+function url(token: string, path: string, below = 'files'): string {
 	const segments = path.split('/').map(encodeURIComponent).join('/');
-	return withBase(`/public.php/dav/files/${encodeURIComponent(token)}/${segments}`);
+	return withBase(`/public.php/dav/${below}/${encodeURIComponent(token)}/${segments}`);
 }
 
 export class LinkError extends Error {
@@ -67,7 +67,7 @@ export class LinkError extends Error {
 
 interface Sending {
 	headers?: Record<string, string>;
-	body?: File;
+	body?: Blob;
 	onprogress?: (fraction: number) => void;
 }
 
@@ -114,6 +114,59 @@ async function run(method: string, to: string, sending: Sending = {}): Promise<n
 	}
 }
 
+/** Nextcloud numbers no more. */
+const PARTS = 10_000;
+
+/** How much the server takes at once, asked for once per link. */
+const partSizes = new Map<string, number>();
+
+async function partSize(token: string): Promise<number> {
+	let size = partSizes.get(token);
+	if (!size) {
+		size = (await rightsOf(token)).part_size;
+		partSizes.set(token, size);
+	}
+	return size;
+}
+
+/** Waits before a part is sent again: a mobile network comes back. */
+const AGAIN_MS = [1_000, 5_000, 15_000];
+
+async function sendPart(to: string, body: Blob, onprogress: (fraction: number) => void) {
+	for (let n = 0; ; n++) {
+		const status = await run('PUT', to, { body, onprogress });
+		if (status >= 200 && status < 300) return;
+		// 0: no answer. What the server refuses, it refuses again.
+		if ((status !== 0 && status < 500) || status === 507 || n === AGAIN_MS.length)
+			throw new LinkError(status);
+		await new Promise((resolve) => setTimeout(resolve, AGAIN_MS[n]));
+	}
+}
+
+/** Upload `file` in parts and hand them to `finish`, given their address. */
+async function inParts(
+	token: string,
+	file: File,
+	least: number,
+	onprogress: ((fraction: number) => void) | undefined,
+	finish: (parts: string) => Promise<void>
+): Promise<void> {
+	const name = `web-file-upload-${crypto.getRandomValues(new Uint32Array(4)).join('-')}`;
+	const to = (part = '') => url(token, name + part, 'uploads');
+	await send('MKCOL', to(), {});
+	try {
+		const size = Math.max(least, Math.ceil(file.size / PARTS));
+		for (let at = 0, n = 1; at < file.size; at += size, n++) {
+			const part = file.slice(at, at + size);
+			await sendPart(to(`/${n}`), part, (f) => onprogress?.((at + f * part.size) / file.size));
+		}
+		await finish(to('/.file'));
+	} catch (e) {
+		await run('DELETE', to());
+		throw e;
+	}
+}
+
 /**
  * Upload `file` to `path` below the link. A name that is taken gets a
  * number: a visitor's upload never replaces what is there.
@@ -131,15 +184,29 @@ export async function upload(
 		'X-OC-Mtime': String(Math.floor(file.lastModified / 1000))
 	};
 	if (nickname.trim()) headers['X-NC-Nickname'] = encodeURIComponent(nickname.trim());
-	for (let n = 1; n < 100; n++) {
-		const to = n === 1 ? path : numbered(path, n);
-		const status = await run('PUT', url(token, to), { headers, body: file, onprogress });
-		if (status === 201 || status === 204) return;
-		// 403 is the answer where the link may not change what is there.
-		const taken = status === 412 || (status === 403 && (await exists(token, to)));
-		if (!taken) throw new LinkError(status);
-	}
-	throw new LinkError(412);
+	const place = async (put: (to: string) => Promise<number>) => {
+		for (let n = 1; n < 100; n++) {
+			const to = n === 1 ? path : numbered(path, n);
+			const status = await put(url(token, to));
+			if (status === 201 || status === 204) return;
+			// 403 is the answer where the link may not change what is there.
+			const taken = status === 412 || (status === 403 && (await exists(token, to)));
+			if (!taken) throw new LinkError(status);
+		}
+		throw new LinkError(412);
+	};
+	const part = await partSize(token);
+	if (file.size <= part) return place((to) => run('PUT', to, { headers, body: file, onprogress }));
+	const { 'X-OC-Mtime': mtime, 'X-NC-Nickname': who } = headers;
+	const end = {
+		'X-OC-Mtime': mtime,
+		...(who && { 'X-NC-Nickname': who }),
+		'OC-Total-Length': String(file.size),
+		Overwrite: 'F'
+	};
+	return inParts(token, file, part, onprogress, (parts) =>
+		place((to) => run('MOVE', parts, { headers: { ...end, Destination: to } }))
+	);
 }
 
 async function exists(token: string, path: string): Promise<boolean> {

@@ -77,6 +77,9 @@ impl Node {
     }
 }
 
+/// How deep a request may be nested. The apps stay below ten.
+const MAX_DEPTH: usize = 64;
+
 fn parse(body: &[u8]) -> Option<Node> {
     use quick_xml::events::Event;
     use quick_xml::name::ResolveResult;
@@ -94,6 +97,9 @@ fn parse(body: &[u8]) -> Option<Node> {
     loop {
         match reader.read_event_into(&mut buf).ok()? {
             Event::Start(e) => {
+                if stack.len() > MAX_DEPTH {
+                    return None;
+                }
                 let (ns, name) = name_of(&reader, e.name());
                 stack.push(Node {
                     ns,
@@ -855,6 +861,20 @@ mod tests {
             order_sql(&q.order),
             "mtime DESC, created DESC, ncid DESC NULLS LAST"
         );
+    }
+
+    #[test]
+    fn a_request_is_nested_only_so_deep() {
+        let nested = |depth: usize| {
+            let (open, close) = ("<d:not>".repeat(depth), "</d:not>".repeat(depth));
+            let body = GALLERY.replacen("<d:where>", &format!("<d:where>{open}"), 1);
+            query(
+                body.replacen("</d:where>", &format!("{close}</d:where>"), 1)
+                    .as_bytes(),
+            )
+        };
+        assert!(nested(10).is_ok());
+        assert_eq!(nested(MAX_DEPTH), Err(Refusal::Malformed));
     }
 
     #[test]

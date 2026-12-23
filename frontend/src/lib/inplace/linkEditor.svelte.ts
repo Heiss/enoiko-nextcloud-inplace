@@ -8,15 +8,7 @@ import type { FileItem, FolderItem } from '$lib/api/types';
 import type { ContextAction } from '$lib/components/ResourceList.svelte';
 import { t } from '$lib/i18n/index.svelte';
 import { confirmDialog, promptDialog } from '$lib/stores/dialogs.svelte';
-import {
-	join,
-	makeFolder,
-	pathBelow,
-	remove,
-	rename,
-	rightsOf,
-	type PublicLinkRightsDto
-} from './linkUploads';
+import { join, makeFolder, pathBelow, remove, rename, rightsOf } from './linkUploads';
 
 interface Page {
 	token: () => string;
@@ -27,7 +19,7 @@ interface Page {
 	reload: () => Promise<void>;
 }
 
-const LOOK: PublicLinkRightsDto = { read: true, create: false, update: false, delete: false };
+const LOOK = { read: true, create: false, update: false, delete: false };
 
 export function linkEditor(page: Page) {
 	let rights = $state(LOOK);

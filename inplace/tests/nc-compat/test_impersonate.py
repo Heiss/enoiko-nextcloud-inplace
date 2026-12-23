@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import uuid
 
+import pytest
 import requests
 
 OCS = {"OCS-APIRequest": "true"}
@@ -144,3 +145,34 @@ def test_non_admin_is_refused(target):
         headers=s._csrf())
     assert r.status_code == 403, r.text
     assert s.whoami() == bob["login"]
+
+
+def test_an_administrator_is_not_switched_to(target):
+    """Upstream's ranks: administrators manage users, not one another.
+    Nextcloud knows no ranks. Regression it would catch: the switch asking
+    only whether the caller is an administrator."""
+    if not _enoiko(target):
+        pytest.skip("Nextcloud's administrators are equals")
+    base = target["base_url"]
+    owner = _admin(target)
+    made = []
+    try:
+        for _ in range(2):
+            name = f"imp{uuid.uuid4().hex[:8]}"
+            r = owner.s.post(f"{base}/api/admin/users", headers=owner._csrf(), json={
+                "username": name, "password": FRESH_PASSWORD,
+                "email": f"{name}@example.com", "role": "admin"})
+            assert r.status_code == 201, r.text
+            made.append((name, r.json()["user"]["id"], _Enoiko(base, name, FRESH_PASSWORD)))
+        (name, _, admin), (other, _, _) = made
+        for target_name in (other, target["users"]["admin"]["login"]):
+            r = admin.impersonate(target_name)
+            assert (r.status_code, _message(r)) == (
+                403, "Insufficient permissions to impersonate user")
+            assert admin.whoami() == name
+        r = admin.impersonate(target["users"]["bob"]["login"])
+        assert r.status_code == 200, r.text
+        assert admin.back().status_code == 200
+    finally:
+        for _, i, _ in made:
+            owner.s.delete(f"{base}/api/admin/users/{i}", headers=owner._csrf())

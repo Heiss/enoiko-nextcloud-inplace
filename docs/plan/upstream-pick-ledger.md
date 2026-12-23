@@ -1,0 +1,209 @@
+# Upstream pick ledger
+
+**Every OxiCloud PR or issue we have looked at, and what we decided.** Check
+this before triaging an upstream change; append to it the moment a decision is
+made, including a decision to decline.
+
+## Why this file exists
+
+Upstream keeps moving — 132 open issues and a PR queue that merges in bursts.
+Without a record, the same change gets re-triaged every few weeks by whoever
+notices it, and a change deliberately declined gets picked up later by someone
+who was not in that conversation. The cost is not the triage; it is
+**re-litigating a decision nobody wrote down**, and the risk is cherry-picking
+a fix for a bug this repo already fixed differently — which on an AuthZ change
+means silently reverting our own work with an older patch.
+
+Provenance in git answers "where did this commit come from". It cannot answer
+"why did we NOT take that one", and the second question is the expensive one.
+
+## How to use it
+
+1. Before picking anything, search this file for the upstream ref.
+2. After deciding, add a row — **including `declined` and `superseded`**. A
+   decision missing from here will be made again.
+3. Then run `scripts/pick_upstream.py <pr>`, which is described below and
+   refuses to start if step 2 was skipped.
+
+## Modus operandi
+
+`scripts/pick_upstream.py <pr>` does the mechanical half and stops at the first
+thing needing judgement:
+
+```bash
+# reuse a worktree you already built in — the usual form
+scripts/pick_upstream.py 903 --worktree .claude/worktrees/picks
+```
+
+1. **Ledger gate.** It refuses to run unless the PR already has a row here.
+   Not bureaucracy — this file is the only record of why something was *not*
+   taken, and a tool that lets you skip it is a tool that lets it go stale.
+   `--allow-missing-ledger` exists for the case where you are adding the row
+   in the same change, not as a way around the record.
+2. **Resolves the fork.** A contributor's PR lives on THEIR repository under a
+   branch name you have to look up; it is not a ref here. It fetches into
+   `refs/remotes/upstream-pick/<pr>` — a named ref, because `FETCH_HEAD` is
+   per-worktree and fetching in one checkout while picking in another finds
+   nothing.
+3. **A worktree**, on a branch off `origin/main` — never your HEAD, because
+   this repository is someone's live checkout.
+
+   **Point `--worktree` at one you already have.** A fresh worktree gets a
+   fresh `target/`, so each pick would rebuild ~700 dependencies; reusing one
+   keeps the cache (currently ~700 MB) and turns an hour into a minute. The
+   script checks the branch out there, refusing if the tree is dirty. Without
+   `--worktree` it creates `.claude/worktrees/pick-<pr>`, which is correct but
+   slow the first time.
+
+   It also links your `static-dist/` into the worktree, because `just check`
+   runs `--all-features`, which enables `bundled-assets`, whose `build.rs`
+   panics without `static-dist/index.html` — a fresh worktree never has one.
+   The link is written to the worktree's `info/exclude`, since `.gitignore`'s
+   `/static-dist/` is a DIRECTORY pattern and a symlink is a file.
+4. **`cherry-pick -x` every commit**, oldest first, preserving the upstream
+   contributor as AUTHOR — we are only the committer.
+5. **Delegates provenance** to `scripts/upstream_provenance.py --fix`, never
+   reimplementing the rewrite rule, so `#556` → `AtalayaLabs/OxiCloud#556` has
+   exactly one definition. It then re-runs `--check` and refuses to finish if
+   the result is still unclean.
+6. **Prints the ledger row filled in** — real author, real SHA. A `<sha>`
+   placeholder in this file is worse than no row: it looks recorded and names
+   nothing.
+
+**On conflict it stops**, naming the commit and the files, and leaves the tree.
+A conflict in AuthZ code is not a merge problem to solve — it is the signal to
+go back to the triage question, because it usually means we already fixed that
+bug differently.
+
+**What it deliberately does not do:** rebase, or open the pull request.
+Rebasing an unverified pick only moves conflicts around, and `gh pr create`
+would skip the moment where someone should read the diff against *our* code
+rather than against upstream's intent.
+
+**What it cannot do:** answer the triage question, or resolve a conflict.
+Both need someone who knows what this repository changed since the fork.
+
+After it finishes: build (`just check` in the worktree), read the diff, open the
+PR by hand, and update the row to `merged` once it lands.
+
+## Decisions
+
+The normal path is **`triage` → `pending` → `merged`**. The other three are
+terminal: they end the row.
+
+| value | meaning |
+|---|---|
+| `triage` | seen, not yet assessed. Says nothing except "we know it exists" |
+| `pending` | assessed and accepted: a branch exists, usually an Enoiko PR too, not yet merged. **Claim the row when you start** — a pick can sit in review for weeks, and without this state two people take the same change |
+| `merged` | in Enoiko, by cherry-pick or direct merge; the commit is recorded |
+| `superseded` | already fixed here, differently — do **not** pick, it would revert our version |
+| `reimplemented` | the bug is real here but the code diverged; written fresh, with the upstream PR as a specification |
+| `declined` | deliberately not taken; the reason is the point of the row |
+
+A `triage` row is a promise to look. If it has sat for a release cycle it is
+really a `declined` that nobody wanted to write, and saying so is more useful
+than leaving it ambiguous.
+
+Telling upstream happens by itself: the Enoiko PR body references the upstream
+PR, which posts a cross-reference onto that thread — so anyone reading it there
+sees the change was taken here, with the author credited by name.
+
+## The ledger
+
+**One table.** Everything we have looked at, whatever its state — a change
+already in Enoiko and a change still being weighed sit in the same place, so
+checking an upstream ref means looking once. Two tables meant checking both and
+forgetting the second.
+
+Covers all 32 open upstream PRs as of 2026-12-22 plus what has already landed
+here. Twelve authors; the two largest rows (#791 at +14k, #966 at +15k) are each
+bigger than everything Pldnwlf has open combined.
+
+**These are our bugs too.** This repo inherited 441 commits of that code, so a
+real bug there is a real bug here until triage proves otherwise. Triage asks one
+question per row: *is this bug still present in Enoiko's current code?*
+
+Why the `pending` ones are stuck rather than rejected: upstream's
+`Security Audit` fails on 8 advisories its 55-entry `.cargo/audit.toml` does not
+cover, and merges appear to run newest-first and stop at the first red PR — so
+#903 has been green, mergeable and untouched since 8 December. Nothing has
+merged upstream since 13 December.
+
+`area` is a FIRST-PASS READ OF THE TITLE, not a judgement — correct it when you
+triage the row.
+
+The `enoiko` column holds a COMMIT where the pick was one commit, and the
+Enoiko PR where it was several. #966 landed as five, and naming one of them
+would be arbitrary; the PR is the thing that identifies the whole change. Read
+the value back from `origin/main` after the merge rather than copying it from
+the branch — the merge queue rebases, so the SHA that was reviewed is not the
+SHA that exists. A `merged` row keeps its upstream ref even when the PR is still
+open there: without it, the next person reading that PR cannot tell it has
+already landed.
+
+| upstream | author | area | +lines | decision | enoiko | what |
+|---|---|---|---|---|---|---|
+| [#1013](https://github.com/AtalayaLabs/oxicloud/pull/1013) | Pldnwlf | authz | +231 | `triage` | — | fix(folders): refuse cyclic moves, require Delete for cross-drive moves (#910) |
+| [#1002](https://github.com/AtalayaLabs/oxicloud/pull/1002) | Pldnwlf | authz | +156 | `triage` | — | fix(groups): include Internal group in caller_group_ids |
+| [#948](https://github.com/AtalayaLabs/oxicloud/pull/948) | p-w | authz | +11 | `triage` | — | Enforce read authorization on collaboration awareness frames |
+| [#939](https://github.com/AtalayaLabs/oxicloud/pull/939) | wesleyhawes | authz | +177 | `triage` | — | fix: honor base path in public share allowlist |
+| [#937](https://github.com/AtalayaLabs/oxicloud/pull/937) | EdouardVanbelle | authz | — | `merged` | `fd7dcae0` | fix(favorites, recent): cleanup rows on grant loss |
+| [#931](https://github.com/AtalayaLabs/oxicloud/pull/931) | Pldnwlf | authz | +82 | `triage` | — | fix(ocs): honour expose_system_users in sharee search (#914) |
+| [#1012](https://github.com/AtalayaLabs/oxicloud/pull/1012) | Pldnwlf | integrity | +106 | `triage` | — | fix(storage): never treat a blob read error as absent (#918) |
+| [#989](https://github.com/AtalayaLabs/oxicloud/pull/989) | swissiety | integrity | +2931 | `triage` | — | fix(webdav): honour If-Match / If-None-Match on DELETE in the webdav/nextcloud surface |
+| [#963](https://github.com/AtalayaLabs/oxicloud/pull/963) | colorcube | integrity | +819 | `triage` | — | fix(dav): honor If-Match / If-None-Match preconditions on PUT and DELETE (412) |
+| [#940](https://github.com/AtalayaLabs/oxicloud/pull/940) | wesleyhawes | integrity | +146 | `triage` | — | fix(webdav): enforce If-Match atomically on PUT |
+| [#1016](https://github.com/AtalayaLabs/oxicloud/pull/1016) | edengilbertus | dav | +831 | `triage` | — | fix(webdav): scope locks by drive_id and create empty resource on unmapped LOCK (#915) |
+| [#1011](https://github.com/AtalayaLabs/oxicloud/pull/1011) | Manoj7ar | dav | +206 | `triage` | — | fix(nextcloud): scope trashbin empty to the session's drive |
+| [#987](https://github.com/AtalayaLabs/oxicloud/pull/987) | swissiety | dav | +792 | `triage` | — | fix(dav): create MKCALENDAR/MKCOL collections at their Request-URI |
+| [#983](https://github.com/AtalayaLabs/oxicloud/pull/983) | swissiety | dav | +432 | `triage` | — | fix(webdav): keep delivering early responses to clients still sending the body |
+| [#962](https://github.com/AtalayaLabs/oxicloud/pull/962) | colorcube | dav | +351 | `triage` | — | feat(dav): serve a content-derived getctag on calendars and address books |
+| [#961](https://github.com/AtalayaLabs/oxicloud/pull/961) | colorcube | dav | +116 | `triage` | — | fix(caldav): serve calendar-color in the Apple iCal namespace |
+| [#960](https://github.com/AtalayaLabs/oxicloud/pull/960) | colorcube | dav | +204 | `triage` | — | fix(carddav): serve stored vCard verbatim so client data survives a round-trip |
+| [#992](https://github.com/AtalayaLabs/oxicloud/pull/992) | mvanhorn | ux | +188 | `triage` | — | fix(frontend): stop GroupVignette showing "0 members" and calling admin-only endpoint for non-admins |
+| [#986](https://github.com/AtalayaLabs/oxicloud/pull/986) | swissiety | ux | +150 | `triage` | — | ux(auth): prefill login identifier |
+| [#985](https://github.com/AtalayaLabs/oxicloud/pull/985) | swissiety | ux | +277 | `triage` | — | ux(auth): mail the verification link directly at registration, if verified_email is required |
+| [#1017](https://github.com/AtalayaLabs/oxicloud/pull/1017) | DearMoon50 | other | +25 | `triage` | — | nix: read the module secrets when the service starts, not at evaluation |
+| [#1014](https://github.com/AtalayaLabs/oxicloud/pull/1014) | Pldnwlf | other | +102 | `triage` | — | perf(listing): one attached-preview lookup per thumbnail, sort indexes (#921) |
+| [#1010](https://github.com/AtalayaLabs/oxicloud/pull/1010) | Manoj Kumar | other | — | `merged` | `06f57244` | fix(nextcloud): assemble chunked uploads in numeric chunk order |
+| [#1003](https://github.com/AtalayaLabs/oxicloud/pull/1003) | Pldnwlf | other | — | `merged` | `300a4353` | fix(docker): healthcheck via 127.0.0.1 |
+| [#996](https://github.com/AtalayaLabs/oxicloud/pull/996) | vitstradal | other | +20 | `triage` | — | fix(share): an office document on a public link no longer opens the editor |
+| [#994](https://github.com/AtalayaLabs/oxicloud/pull/994) | Pldnwlf | other | +110 | `triage` | — | fix(quota): charge upload delta to the drive owner (#970) |
+| [#932](https://github.com/AtalayaLabs/oxicloud/pull/932) | Pldnwlf | other | +253 | `triage` | — | fix(i18n): add missing en.json keys and pin code keys against en.json |
+| [#926](https://github.com/AtalayaLabs/oxicloud/pull/926) | Pldnwlf | other | +248 | `triage` | — | fix(theme-loader): build and load themes on Windows |
+| — | duydl | other | — | `merged` | `763431c4` | Pre-provision approved SSO accounts without replacing canonical identity |
+| — | duydl | other | — | `merged` | `ca0ac03f` | Document admin-group role mapping on returning SSO sign-in |
+| — | duydl | other | — | `merged` | `e863299e` | Synchronize returning OIDC administrator groups |
+| [#1004](https://github.com/AtalayaLabs/oxicloud/pull/1004) | Pldnwlf | feature | +718 | `triage` | — | feat(oidc): restrict login to allowed groups, configurable groups claim |
+| [#975](https://github.com/AtalayaLabs/oxicloud/pull/975) | alan7000 | feature | +2318 | `pending` | [Enoiko#93](https://github.com/Enoiko/enoiko/pull/93) | feat(wopi): support view-only fallback and convert-and-edit workflow via PutRelativeFile |
+| [#966](https://github.com/AtalayaLabs/oxicloud/pull/966) | alan7000 | feature | +15381 | `merged` | [Enoiko#92](https://github.com/Enoiko/enoiko/pull/92) | feat(files): add move/copy conflict resolution, recursive folder merge, and same-parent duplicate — landed as 5 commits, so the PR is named rather than one of them |
+| [#903](https://github.com/AtalayaLabs/oxicloud/pull/903) | Pldnwlf | feature | +390 | `merged` | `4bf949ac` | feat(config): support Docker-secrets *_FILE env vars — landed via [Enoiko#87](https://github.com/Enoiko/enoiko/pull/87); `docs/config/env.md` documents it |
+| [#884](https://github.com/AtalayaLabs/oxicloud/pull/884) | wesleyhawes | feature | +477 | `triage` | — | feat(metrics): expose bounded HTTP request latency histograms |
+| [#791](https://github.com/AtalayaLabs/oxicloud/pull/791) | vitstradal | feature | +14006 | `triage` | — | feat: links — shares in the recipient's tree |
+
+The three `—` refs are commits carried over before this ledger existed; their
+upstream PR numbers were not recorded at the time and the trailer in each commit
+is the authority.
+
+### Reading order
+
+1. **`authz`** — permission holes in code we ship. #948 is eleven lines
+   ("enforce read authorization on collaboration awareness") and #939 is
+   "honor base path in public share allowlist".
+2. **`integrity`** — #1012 implements VISION.md's "a read failure is never proof
+   that data is absent" verbatim; the `If-Match` rows are lost-update defences.
+3. **`dav`** — correctness against real clients, which our NextCloud-compat
+   claim rests on and for which we have no differential test.
+4. **`ux` / `other`** — judge on merit, no urgency.
+5. **`feature`** — #791 and #966 are not cherry-picks under any reading. If they
+   are wanted, they are specifications for our own work.
+
+The stale branch `fix/recent-or-favorite-removal-on-grant-loss` carries an
+earlier attempt at #937 and is superseded by `fd7dcae0`. Delete it rather than
+rebasing it.
+
+## What is deliberately not tracked here
+
+Routine dependency bumps, and anything that only exists upstream because
+upstream has features we decline (the NextCloud plugin ecosystem, for
+instance). Tracking those would bury the rows that matter.

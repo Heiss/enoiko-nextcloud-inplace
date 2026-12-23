@@ -729,7 +729,11 @@ async fn set_display_name(
 /// May `caller` change `target`'s account? Upstream's rule: oneself, or
 /// an account of lower rank. Used where no upstream service does the
 /// change (the display name lives in the layer).
-async fn may_modify(state: &AppState, caller: Uuid, target: Uuid) -> Result<bool, DomainError> {
+pub(super) async fn may_modify(
+    state: &AppState,
+    caller: Uuid,
+    target: Uuid,
+) -> Result<bool, DomainError> {
     if caller == target {
         return Ok(true);
     }

@@ -111,6 +111,10 @@ pub(super) static REMOTE_SERVERS: std::sync::LazyLock<reqwest::Client> =
         public_only(allow_local_remote_servers())
             .redirect(reqwest::redirect::Policy::none())
             .user_agent("Nextcloud-Server-Crawler/35.0.4")
+            .connect_timeout(std::time::Duration::from_secs(10))
+            // Between two signs of life; a large document or file may take
+            // its time as a whole.
+            .read_timeout(std::time::Duration::from_secs(120))
             .build()
             .unwrap_or_default()
     });

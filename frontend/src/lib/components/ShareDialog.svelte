@@ -10,7 +10,6 @@
 	} from '$lib/api/endpoints/shares';
 	import {
 		createGrant,
-		fetchGrantsForResource,
 		notifyGrantRecipient,
 		revokeGrant,
 		updateGrantRole,
@@ -38,6 +37,8 @@
 	// inplace seam: the download limit of an existing link (frontend/src/lib/inplace/).
 	import DownloadLimitButton from '$lib/inplace/DownloadLimitButton.svelte';
 	import LinkAccessSelect from '$lib/inplace/LinkAccessSelect.svelte';
+	import MayShareButton from '$lib/inplace/MayShareButton.svelte';
+	import { sharingOn } from '$lib/inplace/sharingOn.svelte';
 	import Icon from '$lib/icons/Icon.svelte';
 	import Modal from '$lib/components/Modal.svelte';
 	import UserVignette from '$lib/components/UserVignette.svelte';
@@ -106,6 +107,8 @@
 		if (!allowLinks) tab = 'people';
 	});
 	let directoryAvailable = $state(true);
+	// inplace seam: what the caller may hand out, and who may hand it on.
+	const sharing = sharingOn();
 
 	const ROLES: { v: ShareRole; l: string; icon: string }[] = [
 		{ v: 'owner', l: t('share.role.canManage', 'Can manage'), icon: 'crown' },
@@ -398,8 +401,9 @@
 		try {
 			await ensureResolvers();
 			directoryAvailable = isDirectoryAvailable();
-			const direct = groupGrants(await fetchGrantsForResource(item.kind, item.id));
-			const inherited = await loadInheritedFor(item);
+			const above = loadInheritedFor(item);
+			const direct = groupGrants(await sharing.load(item.kind, item.id));
+			const inherited = await above;
 			// Direct first within each role group, so the rows a user can
 			// actually act on sit above the read-only ones.
 			members = [...direct, ...inherited.people];
@@ -441,7 +445,7 @@
 					.map((m) => [`${m.subject.type}:${m.subject.id}`, m.inherited!.label])
 			);
 			results = (await searchRecipients(query))
-				.filter((r) => !direct.has(recipientKey(r)))
+				.filter((r) => !direct.has(recipientKey(r)) && sharing.reaches(r))
 				.map((r) => {
 					const source = inheritedFrom.get(recipientKey(r));
 					if (!source) return r;
@@ -499,7 +503,8 @@
 	 * the chip off (members empty, shares not fetched yet) and back on.
 	 */
 	function announceSharedState() {
-		if (!item) return;
+		// inplace seam: whoever shares on sees only their own.
+		if (!item || !sharing.manages) return;
 		emitRowFlags({
 			id: item.id,
 			is_shared: members.some((m) => !m.inherited) || shares.length > 0
@@ -526,6 +531,10 @@
 						expiryToIso(newExpiry)
 					);
 					outcomes.push(...res.notification.outcomes);
+					await sharing.given(
+						res.grants?.map((g) => g.id),
+						newRole
+					);
 				} catch (e) {
 					failed.push(r);
 					firstError ??= e;
@@ -561,6 +570,7 @@
 				role,
 				expiryToIso(m.expiry)
 			);
+			await sharing.given(m.grantIds, role);
 			onchange?.(item.id);
 			await loadGrants();
 		} catch (e) {
@@ -955,7 +965,7 @@
 		<!-- People/Link tab switcher. Hidden entirely when `allowLinks=false`
 		     (the drive-members surface) — with only one tab visible the
 		     switcher would be visual noise. -->
-		{#if allowLinks}
+		{#if allowLinks && sharing.allowed}
 			<div class="tabs" role="tablist">
 				<button
 					role="tab"
@@ -986,7 +996,9 @@
 			</div>
 		{/if}
 
-		{#if tab === 'people'}
+		{#if !sharing.allowed}
+			<p class="status">{t('share.not_yours', 'Only the owner can share this.')}</p>
+		{:else if tab === 'people'}
 			{#if !directoryAvailable && !grantsLoading}
 				<p class="status status--note">
 					{t('share.directoryUnavailable', 'User directory unavailable')}
@@ -1095,7 +1107,7 @@
 							ordered the other way for the member list's sort.
 						-->
 						<div class="role-choice" role="radiogroup" aria-label={t('share.role_label', 'Role')}>
-							{#each roleChoices as r (r.v)}
+							{#each roleChoices.filter((r) => sharing.offers(r.v)) as r (r.v)}
 								<button
 									type="button"
 									class="role-choice__opt"
@@ -1270,8 +1282,13 @@
 											value={m.role}
 											onchange={(e) => changeRole(m, e.currentTarget.value as ShareRole)}
 										>
-											{#each ROLES as r (r.v)}<option value={r.v}>{r.l}</option>{/each}
+											{#each ROLES.filter((r) => r.v === m.role || sharing.offers(r.v)) as r (r.v)}<option
+													value={r.v}
+												>
+													{r.l}
+												</option>{/each}
 										</select>
+										<MayShareButton {sharing} grant={m.grantIds[0]} role={m.role} />
 										<button
 											class="btn-action"
 											data-testid={`share-dialog-member-notify-${m.subject.type}-${m.subject.id}`}
@@ -1838,6 +1855,18 @@
 		display: flex;
 		align-items: center;
 		gap: var(--space-2);
+	}
+
+	/* inplace seam: with one more button the controls leave no room for the
+	   name, so they go below it when it would get too narrow. */
+	.member:not(.member--inherited) {
+		flex-wrap: wrap;
+		justify-content: flex-end;
+	}
+
+	.member:not(.member--inherited) > .member__label,
+	.member:not(.member--inherited) > :global(.uv) {
+		flex: 1 1 10rem;
 	}
 
 	.member--expired {

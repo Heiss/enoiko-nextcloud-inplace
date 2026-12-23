@@ -14,7 +14,7 @@
 //!
 //! Decision: `inplace/docs/decisions/nc-calendar-subscriptions.md`.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::OnceLock;
 use std::time::Duration;
 
@@ -29,6 +29,8 @@ use crate::common::di::AppState;
 
 /// The largest feed taken. A feed of many years of events is a few megabytes.
 const MAX_FEED: usize = 32 * 1024 * 1024;
+/// The time zones all events of a feed carry, together.
+const MAX_ZONES: usize = 4 * MAX_FEED;
 const TIMEOUT: Duration = Duration::from_secs(60);
 const MAX_REDIRECTS: usize = 5;
 /// Nextcloud's default when neither the client nor the operator says more.
@@ -343,26 +345,41 @@ fn split(feed: &str, s: &Subscription) -> Result<BTreeMap<String, String>, Strin
         return Err("calendar is cut short or damaged".into());
     }
 
-    Ok(parts
+    // Every object carries its own copy of the time zones it uses.
+    let mut size = 0;
+    parts
         .into_iter()
         .map(|(uid, components)| {
             let mut out = String::from(
                 "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Enoiko//Subscription//EN\r\n",
             );
-            for (tzid, zone) in &zones {
-                if uses_zone(&components, tzid) {
-                    out.push_str(zone);
+            for zone in used_zones(&components)
+                .iter()
+                .filter_map(|id| zones.get(*id))
+            {
+                size += zone.len();
+                if size > MAX_ZONES {
+                    return Err("its time zones are too large".into());
                 }
+                out.push_str(zone);
             }
             out.push_str(&components);
             out.push_str("END:VCALENDAR\r\n");
-            (uid, out)
+            Ok((uid, out))
         })
-        .collect())
+        .collect()
 }
 
-fn uses_zone(components: &str, tzid: &str) -> bool {
-    components.contains(&format!("TZID={tzid}")) || components.contains(&format!("TZID=\"{tzid}\""))
+/// The names after `TZID=`, folded lines included.
+fn used_zones(components: &str) -> BTreeSet<&str> {
+    components
+        .split("TZID=")
+        .skip(1)
+        .filter_map(|rest| match rest.strip_prefix('"') {
+            Some(quoted) => quoted.split('"').next(),
+            None => rest.split([':', ';', '\r', '\n']).next(),
+        })
+        .collect()
 }
 
 /// The feed's lines with folded ones joined.
@@ -511,6 +528,28 @@ mod tests {
         // The same feed gives the same made-up UID, or every refresh would
         // replace the event.
         assert_eq!(split(FEED, &Subscription::default()).unwrap(), got);
+    }
+
+    // Zones are copied into every event.
+    #[test]
+    fn an_event_carries_only_its_own_zones() {
+        assert_eq!(
+            Vec::from_iter(used_zones(
+                "DTSTART;TZID=Europe/Berlin:2026\r\nDTEND;TZID=\"My: zone\";X=1:2026\r\nX;TZID=\r\n"
+            )),
+            ["", "Europe/Berlin", "My: zone"]
+        );
+        let mut feed = format!(
+            "BEGIN:VCALENDAR\r\nBEGIN:VTIMEZONE\r\nTZID:Z\r\nX-A:{}\r\nEND:VTIMEZONE\r\n",
+            "a".repeat(1 << 20)
+        );
+        for uid in 0..=MAX_ZONES >> 20 {
+            feed.push_str(&format!(
+                "BEGIN:VEVENT\r\nUID:{uid}\r\nDTSTART;TZID=Z:20260310T090000\r\nEND:VEVENT\r\n"
+            ));
+        }
+        feed.push_str("END:VCALENDAR\r\n");
+        assert!(split(&feed, &Subscription::default()).is_err());
     }
 
     #[test]

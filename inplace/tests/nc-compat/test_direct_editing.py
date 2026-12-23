@@ -122,5 +122,19 @@ def test_editing_session(target):
         # The key reaches nothing without the header, and a made-up key nothing at all.
         assert requests.get(content).status_code == 404
         assert requests.get(content, headers={"X-Direct-Editing-Session": "x" * 64}).status_code == 404
+
+        # It ends with the account.
+        a = target["users"]["admin"]
+        alice = f"{base}/ocs/v2.php/cloud/users/{target['users']['Alice']['login']}"
+        def switch(to):
+            r = requests.put(f"{alice}/{to}", auth=(a["login"], a["password"]),
+                             params={"format": "json"}, headers={"OCS-APIRequest": "true"})
+            assert r.status_code == 200, r.text
+        switch("disable")
+        try:
+            assert requests.get(content, headers=h).status_code == 404
+        finally:
+            switch("enable")
+        assert requests.get(content, headers=h).status_code == 200
     finally:
         plain.delete(dav)

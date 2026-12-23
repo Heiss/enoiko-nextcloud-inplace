@@ -92,5 +92,18 @@ def test_totp_second_factor(target):
         r = requests.post(f"{base}/api/auth/totp/disable", headers=h, json={"code": backup[1]})
         assert r.status_code == 204, r.text
         assert _login(base, name, password).status_code == 200
+
+        # Wrong codes for a change are counted like those of a sign-in.
+        secret = requests.post(f"{base}/api/auth/totp/setup", headers=h).json()["secret"]
+        r = requests.post(f"{base}/api/auth/totp/confirm", headers=h, json={"code": _code(secret)})
+        assert r.status_code == 200, r.text
+        backup, answers = r.json()["backup_codes"], []
+        while 429 not in answers and len(answers) < 50:
+            answers.append(requests.post(f"{base}/api/auth/totp/disable", headers=h,
+                                         json={"code": "nope"}).status_code)
+        assert set(answers) == {403, 429}, answers
+        for change in ("disable", "backup-codes"):
+            r = requests.post(f"{base}/api/auth/totp/{change}", headers=h, json={"code": backup[0]})
+            assert r.status_code == 429 and r.json()["error_type"] == "TotpLocked", r.text
     finally:
         requests.delete(f"{base}/api/admin/users/{user_id}", headers=ah)
