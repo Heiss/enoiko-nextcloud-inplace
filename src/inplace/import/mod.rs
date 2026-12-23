@@ -13,6 +13,7 @@ pub(crate) use account::parse_quota;
 mod activity;
 mod albums;
 mod comments;
+mod favorites;
 mod files;
 mod flow;
 mod icrypto;

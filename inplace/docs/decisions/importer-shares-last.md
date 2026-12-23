@@ -59,6 +59,10 @@ received. Nextcloud keeps the partner's number for each in
 server's signing key is made anew: the reference takes a changed key at the
 known address (measured).
 
+**Favourites on files of others** come with the shares, if the account can
+still see the file: Nextcloud keeps the mark when a share ends. Those in a share
+from another server come with that share (`nc_remote_favorites`).
+
 **Never more than before.** Left out, and counted in the report:
 
 * shares that forbid downloading, which Enoiko cannot enforce;

@@ -45,24 +45,26 @@ up() {
     down
     mkdir -p "$WORK/source"
     docker network create "$NET" >/dev/null
-    # Test-only credentials, reachable from this machine alone.
+    # Test-only credentials, reachable from this machine alone. The importer
+    # gets an account of its own that may only read, as the playbook advises:
+    # a write to Nextcloud's database would fail the suite.
     local db_args url ready
     case "$ENGINE" in
         mariadb)
             docker run -d --name "$DB_CONTAINER" --network "$NET" -p "127.0.0.1:$DB_PORT:3306" \
                 -e MARIADB_DATABASE=nextcloud -e MARIADB_USER=nextcloud \
-                -e MARIADB_PASSWORD=nextcloud -e MARIADB_RANDOM_ROOT_PASSWORD=1 \
+                -e MARIADB_PASSWORD=nextcloud -e MARIADB_ROOT_PASSWORD=nextcloud \
                 "$MARIADB_IMAGE" --transaction-isolation=READ-COMMITTED >/dev/null
             ready=(mariadb -h127.0.0.1 -unextcloud -pnextcloud nextcloud -e 'SELECT 1')
             db_args="-e MYSQL_HOST=$DB_CONTAINER -e MYSQL_DATABASE=nextcloud -e MYSQL_USER=nextcloud -e MYSQL_PASSWORD=nextcloud"
-            url="mysql://nextcloud:nextcloud@127.0.0.1:$DB_PORT/nextcloud" ;;
+            url="mysql://reader:reader@127.0.0.1:$DB_PORT/nextcloud" ;;
         pgsql)
             docker run -d --name "$DB_CONTAINER" --network "$NET" -p "127.0.0.1:$DB_PORT:5432" \
                 -e POSTGRES_DB=nextcloud -e POSTGRES_USER=nextcloud -e POSTGRES_PASSWORD=nextcloud \
                 "$PGSQL_IMAGE" >/dev/null
             ready=(psql -h127.0.0.1 -Unextcloud nextcloud -c 'SELECT 1')
             db_args="-e POSTGRES_HOST=$DB_CONTAINER -e POSTGRES_DB=nextcloud -e POSTGRES_USER=nextcloud -e POSTGRES_PASSWORD=nextcloud"
-            url="postgres://nextcloud:nextcloud@127.0.0.1:$DB_PORT/nextcloud" ;;
+            url="postgres://reader:reader@127.0.0.1:$DB_PORT/nextcloud" ;;
         sqlite)
             ready=()
             db_args="-e SQLITE_DATABASE=nextcloud"
@@ -101,6 +103,13 @@ OBJECTSTORE_S3_SSL=false OBJECTSTORE_S3_USEPATH_STYLE=true OBJECTSTORE_S3_REGION
     python3 "$HERE/seed.py" --base-url "http://localhost:$NC_REF_PORT" \
         --container "$NC_REF_CONTAINER" --out "$WORK/expected.json" \
         --workers "$([[ "$ENGINE" == sqlite ]] && echo 1 || echo 4)"
+
+    case "$ENGINE" in
+        mariadb) docker exec "$DB_CONTAINER" mariadb -uroot -pnextcloud -e \
+            "CREATE USER reader IDENTIFIED BY 'reader'; GRANT SELECT ON nextcloud.* TO reader" ;;
+        pgsql) docker exec "$DB_CONTAINER" psql -q -v ON_ERROR_STOP=1 -h127.0.0.1 -Unextcloud nextcloud -c \
+            "CREATE ROLE reader LOGIN PASSWORD 'reader'; GRANT CONNECT ON DATABASE nextcloud TO reader; GRANT SELECT ON ALL TABLES IN SCHEMA public TO reader" ;;
+    esac
 
     docker stop "$NC_REF_CONTAINER" >/dev/null
     docker cp -q "$NC_REF_CONTAINER:/var/www/html/config" "$WORK/source/config"

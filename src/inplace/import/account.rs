@@ -10,7 +10,9 @@ use uuid::Uuid;
 use super::report::Report;
 use super::source::{Arg, Source};
 use super::target::Target;
-use super::{activity, comments, files, flow, oauth, phones, pim, profile, settings, two_factor};
+use super::{
+    activity, comments, favorites, files, flow, oauth, phones, pim, profile, settings, two_factor,
+};
 use crate::application::ports::auth_ports::AppPasswordStoragePort;
 use crate::application::ports::scope_ports::{Scope, ScopeSet};
 use crate::domain::entities::app_password::{AppPassword, AppPasswordOrigin};
@@ -607,13 +609,20 @@ async fn received(
             ));
             continue;
         };
+        let mountpoint = r.opt("mountpoint").filter(|_| r.int("accepted") == 1);
+        let favorites = match &mountpoint {
+            Some(place) => favorites::remote(src, uid, place).await?,
+            None => Vec::new(),
+        };
+        rep.favorites += favorites.len() as u64;
         let known = Known {
             remote: r.text("remote"),
             remote_id: r.text("remote_id"),
             secret,
             name: r.text("name"),
             owner_name: r.text("owner"),
-            mountpoint: r.opt("mountpoint").filter(|_| r.int("accepted") == 1),
+            mountpoint,
+            favorites,
         };
         incoming::adopt(&dst.pool, user, &known)
             .await
