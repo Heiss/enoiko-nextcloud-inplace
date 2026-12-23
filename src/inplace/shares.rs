@@ -61,7 +61,8 @@ use super::federation::outgoing;
 use super::federation::reshare as federated_reshare;
 use super::reshare::{self, Give};
 use super::share_mounts::{self, Mount};
-use super::{grant_rights, link_rights, share_attributes, share_mail, share_notes};
+use super::share_notes;
+use super::{grant_rights, link_rights, share_attributes, share_mail};
 
 const V1_SHARES: &str = "/ocs/v1.php/apps/files_sharing/api/v1/shares";
 const V1_SHARE: &str = "/ocs/v1.php/apps/files_sharing/api/v1/shares/{id}";
