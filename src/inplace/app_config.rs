@@ -42,6 +42,34 @@ pub const ACTED_ON: &[(&str, &str)] = &[
     ("core", "shareapi_enforce_expire_date"),
     ("core", "shareapi_expire_after_n_days"),
     ("core", "link_defaultExpDays"),
+    ("core", "shareapi_exclude_groups"),
+    ("core", "shareapi_exclude_groups_list"),
+    ("core", "shareapi_allow_share_dialog_user_enumeration"),
+    ("core", "shareapi_restrict_user_enumeration_to_group"),
+    ("core", "shareapi_restrict_user_enumeration_to_phone"),
+    ("core", "shareapi_restrict_user_enumeration_full_match"),
+    (
+        "core",
+        "shareapi_restrict_user_enumeration_full_match_user_id",
+    ),
+    (
+        "core",
+        "shareapi_restrict_user_enumeration_full_match_displayname",
+    ),
+    (
+        "core",
+        "shareapi_restrict_user_enumeration_full_match_email",
+    ),
+    (
+        "core",
+        "shareapi_restrict_user_enumeration_full_match_ignore_second_dn",
+    ),
+    ("core", "shareapi_only_share_with_group_members"),
+    (
+        "core",
+        "shareapi_only_share_with_group_members_exclude_group_list",
+    ),
+    ("core", "shareapi_allow_group_sharing"),
 ];
 
 /// What an app id may look like: Nextcloud's `cleanAppId` leaves it as it is.
@@ -86,6 +114,15 @@ pub async fn flag(state: &AppState, app: &str, key: &str, default: bool) -> bool
         Some(pool) => value(pool, app, key).await.map_or(default, |v| v == "yes"),
         None => default,
     }
+}
+
+/// A setting as text, or `default` when unset.
+pub async fn value_or(state: &AppState, app: &str, key: &str, default: &str) -> String {
+    match state.db_pool.as_deref() {
+        Some(pool) => value(pool, app, key).await,
+        None => None,
+    }
+    .unwrap_or_else(|| default.to_owned())
 }
 
 /// A number setting, or `default` when unset or not a number.
@@ -248,7 +285,7 @@ mod tests {
     /// Every key the layer reads is one the importer takes over.
     #[test]
     fn shares_reads_only_listed_keys() {
-        let src = include_str!("shares.rs");
+        let src = [include_str!("shares.rs"), include_str!("share_rules.rs")].concat();
         for (start, _) in src.match_indices("\"shareapi_") {
             let key = &src[start + 1..];
             let key = &key[..key.find('"').unwrap()];

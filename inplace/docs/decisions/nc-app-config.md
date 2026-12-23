@@ -38,9 +38,21 @@ every rule that depends on one acted as the default.
   share manager rules for user and group shares and for links: a default
   expiry, an empty `expireDate` asking for none, an enforced maximum.
 
+* Second readers (`src/inplace/share_rules.rs`): who may share
+  (`shareapi_exclude_groups` with its list, `yes` or `allow`) and whom the
+  share sheet offers and a share may go to (enumeration on or off,
+  restricted to groups, the full-match switches,
+  `shareapi_only_share_with_group_members` with its exception list,
+  `shareapi_allow_group_sharing`). The share sheet answers nobody for a
+  user who may not share; a refused share is 403 with Nextcloud's words
+  and an `nc_share.rejected` audit line. Upstream's group of all internal
+  accounts never counts as a shared group. The phone-book restriction
+  lists nobody, since no phone book is kept.
+
 # Consequences
 
 Settings that exist as environment variables (the federation switches)
 stay there for now; moving one into the app config means the variable
-becomes its default. Pinned by `test_app_config.py` and
-`test_share_expiry.py`, both passing against the reference.
+becomes its default. Pinned by `test_app_config.py`,
+`test_share_expiry.py` and `test_sharee_rules.py`, all passing against
+the reference.

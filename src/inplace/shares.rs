@@ -1368,6 +1368,10 @@ async fn create_group_share(
     let Some(group) = ctx.group_named(with).await else {
         return invalid();
     };
+    let to = super::share_rules::To::Group(with);
+    if let Err(message) = super::share_rules::may_share(&ctx.state, ctx.session.user.id, to).await {
+        return ocs_error(uri, StatusCode::FORBIDDEN, message);
+    }
     grant_share(
         ctx,
         auth,
@@ -1424,6 +1428,10 @@ async fn create_user_share(
     };
     if recipient == ctx.session.user.id {
         return ocs_error(uri, StatusCode::BAD_REQUEST, "You cannot share to yourself");
+    }
+    let to = super::share_rules::To::User(recipient);
+    if let Err(message) = super::share_rules::may_share(&ctx.state, ctx.session.user.id, to).await {
+        return ocs_error(uri, StatusCode::FORBIDDEN, message);
     }
     grant_share(
         ctx,
@@ -1824,6 +1832,15 @@ async fn create(
             StatusCode::BAD_REQUEST,
             "Only user, group, link and mail shares are supported on this server",
         );
+    }
+    if let Err(message) = super::share_rules::may_share(
+        &ctx.state,
+        ctx.session.user.id,
+        super::share_rules::To::Anyone,
+    )
+    .await
+    {
+        return ocs_error(&uri, StatusCode::FORBIDDEN, message);
     }
     if share_type == outgoing::SHARE_TYPE_REMOTE
         && let Some(m) = federated_reshare::mount_root(&ctx.state, ctx.session.user.id, path).await
