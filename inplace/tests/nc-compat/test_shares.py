@@ -47,6 +47,10 @@ def test_public_link_round_trip(target):
         assert r.status_code == 200, r.text
         share = r.json()["ocs"]["data"]
         sid = share["id"]
+        # Nextcloud's clients parse a share id as a number (Android's
+        # remoteId is a long); Enoiko answered with the share's UUID, which
+        # failed ten Behat sharing scenarios on "id is A_NUMBER".
+        assert isinstance(sid, str) and sid.isdigit(), sid
         assert (share["share_type"], share["path"], share["item_type"]) == (3, "/pin-share/a.txt", "file")
         assert share["label"] == "Team" and share["expiration"] == "2030-01-31 23:59:59"
         assert share["password"] is None and share["url"].endswith(share["token"])
@@ -79,6 +83,8 @@ def test_public_link_round_trip(target):
         assert r.status_code == 404
         r = s.get(f"{base}{V1}/00000000-0000-0000-0000-000000000000", params={"format": "json"})
         assert r.status_code == 200 and r.json()["ocs"]["meta"]["statuscode"] == 404
+        r = s.get(f"{base}{V2}/987654321", params={"format": "json"})
+        assert r.status_code == 404
 
         assert s.delete(f"{base}{V2}/{sid}", params={"format": "json"}).status_code == 200
         r = s.get(f"{base}{V2}", params={"format": "json", "path": "/pin-share/a.txt"})
@@ -100,6 +106,7 @@ def test_user_share_round_trip(target):
         assert r.status_code == 200, r.text
         share = r.json()["ocs"]["data"]
         sid = share["id"]
+        assert isinstance(sid, str) and sid.isdigit(), sid
         assert (share["share_type"], share["share_with"], share["item_type"]) == (0, bob, "folder")
         # Editor: read, update, create, but no delete or reshare upstream.
         assert share["permissions"] & 1 and share["permissions"] & 2
@@ -111,6 +118,7 @@ def test_user_share_round_trip(target):
         r = s.put(f"{base}{V2}/{sid}", params={"format": "json"}, data={"permissions": 1})
         assert r.status_code == 200, r.text
         sid = r.json()["ocs"]["data"]["id"]
+        assert sid.isdigit(), sid
         one = s.get(f"{base}{V2}/{sid}", params={"format": "json"}).json()["ocs"]["data"][0]
         assert one["permissions"] == 1
 

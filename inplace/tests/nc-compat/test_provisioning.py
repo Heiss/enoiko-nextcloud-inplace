@@ -72,6 +72,21 @@ def test_non_admin_is_refused(target):
     assert r.status_code == 403
 
 
+def test_unknown_account_does_not_exist(target):
+    """Nextcloud's integration suites look an account up and create it only
+    when the lookup fails. Enoiko answered an unknown uid with HTTP 200 and
+    "User not found" on v2, so no account was ever created and every Behat
+    sharing scenario signed in as a user that did not exist."""
+    base = target["base_url"]
+    for who in ("admin", "bob"):
+        s = _session(target, who, "app_password")
+        r = s.get(f"{base}/ocs/v2.php/cloud/users/x-nobody-here", params={"format": "json"})
+        assert r.status_code == 404, who
+        assert _meta(r)["statuscode"] == 404 and _meta(r)["message"] == "User does not exist"
+        r = s.get(f"{base}/ocs/v1.php/cloud/users/x-nobody-here", params={"format": "json"})
+        assert r.status_code == 200 and _meta(r)["statuscode"] == 404
+
+
 def test_account_and_group_lifecycle(target):
     base = target["base_url"]
     admin = _session(target, "admin")
