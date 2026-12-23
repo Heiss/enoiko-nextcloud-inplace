@@ -96,7 +96,60 @@ pub async fn forward(
     rest: &str,
     nc_collection_href: &str,
 ) -> Response {
-    let (parts, body) = req.into_parts();
+    let (parts, mut body) = req.into_parts();
+    // The client's object names (`super::names`).
+    let pool = state.db_pool.clone();
+    let ext = match which {
+        Upstream::Cal => ".ics",
+        Upstream::Card => ".vcf",
+        Upstream::Web => "",
+    };
+    let object = (!ext.is_empty() && !rest.is_empty() && !rest.contains('/')).then_some(rest);
+    let mut target = rest.to_owned();
+    let mut renamed: Option<(String, String)> = None;
+    if let Some(pool) = pool.as_deref().filter(|_| !ext.is_empty()) {
+        let method = parts.method.as_str();
+        if method == "PUT"
+            && let Some(name) = object
+        {
+            let Ok(bytes) = axum::body::to_bytes(body, MAX_REWRITE_BODY).await else {
+                return axum::http::StatusCode::PAYLOAD_TOO_LARGE.into_response();
+            };
+            let up = super::names::uid_in(&String::from_utf8_lossy(&bytes))
+                .and_then(|uid| super::names::upstream_name(&uid, ext));
+            if let Some(up) = up.filter(|u| u != name) {
+                target = up.clone();
+                renamed = Some((name.to_owned(), up));
+            }
+            body = Body::from(bytes);
+        } else if method == "REPORT" {
+            let Ok(bytes) = axum::body::to_bytes(body, MAX_REWRITE_BODY).await else {
+                return axum::http::StatusCode::PAYLOAD_TOO_LARGE.into_response();
+            };
+            let to_upstream: std::collections::HashMap<String, String> =
+                super::names::all(pool, collection)
+                    .await
+                    .into_iter()
+                    .map(|(up, name)| (name, up))
+                    .collect();
+            body = if to_upstream.is_empty() {
+                Body::from(bytes)
+            } else {
+                let text = String::from_utf8_lossy(&bytes);
+                Body::from(super::names::rename_hrefs(
+                    &text,
+                    nc_collection_href,
+                    &to_upstream,
+                ))
+            };
+        } else if let Some(name) = object
+            && let Some(up) = super::names::upstream_for(pool, collection, name).await
+        {
+            target = up.clone();
+            renamed = Some((name.to_owned(), up));
+        }
+    }
+    let rest = target.as_str();
     let mut path = format!("/{}/{}/", which.prefix(), collection);
     for (i, segment) in rest.split('/').filter(|s| !s.is_empty()).enumerate() {
         if i > 0 {
@@ -123,13 +176,30 @@ pub async fn forward(
     )
     .await;
 
+    if let (Some(pool), Some((name, up))) = (pool.as_deref(), &renamed)
+        && response.status().is_success()
+    {
+        match parts.method.as_str() {
+            "PUT" => super::names::record(pool, collection, name, up).await,
+            "DELETE" => super::names::forget(pool, collection, up).await,
+            _ => {}
+        }
+    }
+    let to_client = match pool.as_deref().filter(|_| !ext.is_empty()) {
+        Some(pool) => super::names::all(pool, collection).await,
+        None => Default::default(),
+    };
     let from = format!(
         "{}/{}/{}/",
         crate::common::config::server_base_path(),
         which.prefix(),
         collection
     );
-    map_xml_body(response, |xml| rewrite(xml, &from, nc_collection_href)).await
+    map_xml_body(response, |xml| {
+        let xml = rewrite(xml, &from, nc_collection_href);
+        super::names::rename_hrefs(&xml, nc_collection_href, &to_client)
+    })
+    .await
 }
 
 /// Apply `f` to an XML response body (buffered up to [`MAX_REWRITE_BODY`]),

@@ -33,6 +33,7 @@
 * [Direct editing of text files from the apps, with a plain editor page](nc-direct-editing.md) - directEditing API, one-time link, one-file editing session.
 * [App passwords reach the caller's own notifications](nc-notifications-for-app-passwords.md) - OCS notifications and push are scopeless, as in Nextcloud; the app-password ceiling is unchanged. Chosen by the person.
 * [The OCS share API is a front over upstream's share links](nc-share-api.md) - files_sharing shares in Nextcloud's shape over ShareService; public links first; label/note/hide-download in a layer table.
+* [Federated sharing - plan, not yet built](nc-federation.md) - OCM discovery, incoming and outgoing shares, in four steps.
 * [Fork releases are tagged v<upstream>-nc.<n>](release-tags.md) - e.g. v0.11.0-nc.1, created on main as a GitHub release; approved by the person.
 * [Calendar objects keep the VCALENDAR header their client sent](nc-calendar-headers.md) - header lines stored per object and restored on GET/REPORT on the Nextcloud DAV front.
 * [File versions are kept by a trigger and counted as blob references](nc-file-versions.md) - /remote.php/dav/versions/ over inplace.nc_file_versions; the old content becomes a version in the overwrite's transaction; the reference registry counts the table.
@@ -55,12 +56,16 @@
 * [Accounts are told about sign-ins from unusual networks](nc-suspicious-login.md) - Nextcloud's suspicious_login: a rule over sixty days of sign-in history in place of its model; notification, mail and throttling as measured.
 * [Files can be sent to Paperless-ngx](nc-paperless.md) - Nextcloud's integration_paperless: its two OCS calls as measured, a settings card and a file menu entry; local addresses only when the operator allows them.
 * ["Import contacts" from a vCard file](nc-contacts-import.md) - the Contacts app's import call as measured, advertised through client_integration for the desktop client's file menu.
+* [Sharing fills "Recently contacted"](nc-contacts-interaction.md) - share recipients become cards in the sharer's Recently contacted book.
+* [Calendar objects and cards keep the name the client gave them](nc-dav-object-names.md) - no lost or doubled objects for clients that name them themselves.
 * [The server reports Nextcloud 35.0.4 and its default colour](nc-version.md) - what the apps enable features by, and the colour they tint themselves with.
 * [Avatars answer at Nextcloud's other addresses](nc-avatar-addresses.md) - /avatar/<user>/<size> and the dark variants.
 * [App passwords may create shares and public links, as on Nextcloud](nc-app-password-sharing.md) - Nextcloud pairings carry sharing:rw; hand-made app passwords keep sharing:ro.
 * [Activity app, recorded from the file tables](nc-activity.md) - the activity API, filled from triggers on the file tables and fanned out per user.
 * [Dashboard API with the widgets the layer can fill](nc-dashboard.md) - activity, favourite files and recent statuses widgets; layout and statuses.
 * [File locks like Nextcloud's files_lock](nc-files-lock.md) - user locks over WebDAV and OCS, nc:lock properties, 423 for everyone but the owner.
+* [File properties the clients ask for are answered as Nextcloud does](nc-asked-props.md) - lock types, reminder dates, share attributes.
+* [The apps find a logo where the capabilities say](nc-theming-logo.md) - account header logo in the apps.
 * [Download limits of public links over files_downloadlimit](nc-download-limit.md) - Nextcloud's download-limit API over Enoiko's per-link cap.
 * [Recipients share on, and links take uploads, beside upstream's roles](nc-resharing-and-link-uploads.md) - The share bit and link rights in the layer, the one gate for both, and public.php/dav.
 * [Shares by mail as upstream links that remember their recipient](nc-share-by-mail.md) - sharebymail (shareType 4) over Enoiko's links.

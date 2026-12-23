@@ -67,7 +67,11 @@ pub fn redirect(mime: &str) -> Response {
 
 /// `/core/img/<group>/<name>.svg`
 pub async fn icon(Path((group, name)): Path<(String, String)>) -> Response {
-    answer(&format!("{group}/{name}"))
+    // The instance's logo shares the address space (`theming`).
+    match crate::inplace::theming::picture(&group, &name) {
+        Some(logo) => picture(logo.to_owned()),
+        None => answer(&format!("{group}/{name}")),
+    }
 }
 
 /// `/apps/<app>/img/<name>.svg`
@@ -82,9 +86,13 @@ pub fn app_icon(app: &str, name: &str) -> Response {
 }
 
 fn answer(address: &str) -> Response {
-    let Some(svg) = address.strip_suffix(".svg").and_then(draw) else {
-        return StatusCode::NOT_FOUND.into_response();
-    };
+    match address.strip_suffix(".svg").and_then(draw) {
+        Some(svg) => picture(svg),
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+fn picture(svg: String) -> Response {
     (
         [
             (header::CONTENT_TYPE, "image/svg+xml"),
