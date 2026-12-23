@@ -116,5 +116,19 @@
 	"share.link_edit_failed": "تعذّر ذلك. ربما الاسم مستخدم بالفعل.",
 	"share.may_share_on": "يمكنه إعادة المشاركة. انقر لمنع ذلك",
 	"share.may_share_off": "لا يمكنه إعادة المشاركة. انقر للسماح بذلك",
-	"share.not_yours": "يمكن للمالك فقط مشاركة هذا."
+	"share.not_yours": "يمكن للمالك فقط مشاركة هذا.",
+	"theming.title": "الاسم والألوان في التطبيقات",
+	"theming.hint": "ما تعرضه تطبيقات Nextcloud على الهواتف والحواسيب عن هذا الخادم. الحقول الفارغة تأخذ القيمة الافتراضية.",
+	"theming.name": "الاسم",
+	"theming.slogan": "الشعار النصي",
+	"theming.url": "الموقع الإلكتروني",
+	"theming.imprint": "إشعار قانوني",
+	"theming.privacy": "سياسة الخصوصية",
+	"theming.primary_color": "اللون الرئيسي",
+	"theming.background_color": "لون الخلفية",
+	"theming.logo": "الشعار",
+	"theming.background": "صورة الخلفية",
+	"theming.default": "استخدام الافتراضي",
+	"theming.save": "حفظ الاسم والألوان",
+	"theming.saved": "تم الحفظ. ستعرضه التطبيقات عند اتصالها التالي."
 }

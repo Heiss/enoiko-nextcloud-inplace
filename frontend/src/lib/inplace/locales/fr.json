@@ -116,5 +116,19 @@
 	"share.link_edit_failed": "Impossible. Le nom est peut-être déjà pris.",
 	"share.may_share_on": "Peut repartager. Cliquer pour l’interdire",
 	"share.may_share_off": "Ne peut pas repartager. Cliquer pour l’autoriser",
-	"share.not_yours": "Seul le propriétaire peut partager cet élément."
+	"share.not_yours": "Seul le propriétaire peut partager cet élément.",
+	"theming.title": "Nom et couleurs dans les applications",
+	"theming.hint": "Ce que les applications Nextcloud sur téléphone et ordinateur affichent de ce serveur. Les champs vides gardent la valeur par défaut.",
+	"theming.name": "Nom",
+	"theming.slogan": "Slogan",
+	"theming.url": "Site web",
+	"theming.imprint": "Mentions légales",
+	"theming.privacy": "Politique de confidentialité",
+	"theming.primary_color": "Couleur principale",
+	"theming.background_color": "Couleur de fond",
+	"theming.logo": "Logo",
+	"theming.background": "Image de fond",
+	"theming.default": "Valeur par défaut",
+	"theming.save": "Enregistrer le nom et les couleurs",
+	"theming.saved": "Enregistré. Les applications l’afficheront à leur prochaine connexion."
 }

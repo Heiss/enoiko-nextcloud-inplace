@@ -3530,6 +3530,216 @@
         }
       }
     },
+    "/api/admin/nextcloud/theming": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "GET /api/admin/nextcloud/theming — what the apps show of this instance.",
+        "description": "Requires the deployment administrator role; enforced by the compiled policy declared on the `/api/admin` nest.",
+        "operationId": "get_theming",
+        "responses": {
+          "200": {
+            "description": "The settings",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ThemingStateDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-enoiko-policy": {
+          "principal": "user",
+          "role": "admin",
+          "scope": [
+            "admin:ro"
+          ]
+        }
+      },
+      "put": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "PUT /api/admin/nextcloud/theming — set all of them; empty is the default.",
+        "description": "Requires the deployment administrator role; enforced by the compiled policy declared on the `/api/admin` nest.",
+        "operationId": "put_theming",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ThemingDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The settings as stored",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ThemingStateDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not a colour, a web address or a short text",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-enoiko-policy": {
+          "principal": "user",
+          "role": "admin",
+          "scope": [
+            "admin:rw"
+          ]
+        }
+      }
+    },
+    "/api/admin/nextcloud/theming/{kind}": {
+      "put": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "PUT /api/admin/nextcloud/theming/{kind} — a picture, as the body.",
+        "description": "Requires the deployment administrator role; enforced by the compiled policy declared on the `/api/admin` nest.",
+        "operationId": "put_theming_image",
+        "parameters": [
+          {
+            "name": "kind",
+            "in": "path",
+            "description": "`logo` or `background`",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "description": "The file, up to 5 MB",
+          "content": {
+            "application/octet-stream": {}
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The settings",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ThemingStateDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not a picture, or too large",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such picture",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-enoiko-policy": {
+          "principal": "user",
+          "role": "admin",
+          "scope": [
+            "admin:rw"
+          ]
+        }
+      },
+      "delete": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "DELETE /api/admin/nextcloud/theming/{kind} — back to the default picture.",
+        "description": "Requires the deployment administrator role; enforced by the compiled policy declared on the `/api/admin` nest.",
+        "operationId": "delete_theming_image",
+        "parameters": [
+          {
+            "name": "kind",
+            "in": "path",
+            "description": "`logo` or `background`",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The settings",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ThemingStateDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such picture",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-enoiko-policy": {
+          "principal": "user",
+          "role": "admin",
+          "scope": [
+            "admin:rw"
+          ]
+        }
+      }
+    },
     "/api/admin/notify/info": {
       "get": {
         "tags": [
@@ -30721,6 +30931,70 @@
               "string",
               "null"
             ]
+          }
+        }
+      },
+      "ThemingDto": {
+        "type": "object",
+        "description": "What an administrator can set. Empty: the default.",
+        "properties": {
+          "background_color": {
+            "type": "string",
+            "description": "`#rrggbb`; without one the background has the primary colour.",
+            "default": ""
+          },
+          "imprint_url": {
+            "type": "string",
+            "default": ""
+          },
+          "name": {
+            "type": "string",
+            "description": "What the apps call this server.",
+            "default": ""
+          },
+          "primary_color": {
+            "type": "string",
+            "description": "`#rrggbb`",
+            "default": ""
+          },
+          "privacy_url": {
+            "type": "string",
+            "default": ""
+          },
+          "slogan": {
+            "type": "string",
+            "default": ""
+          },
+          "url": {
+            "type": "string",
+            "description": "Where the name leads.",
+            "default": ""
+          }
+        }
+      },
+      "ThemingStateDto": {
+        "type": "object",
+        "description": "The settings and what is uploaded beside them.",
+        "required": [
+          "settings",
+          "has_logo",
+          "has_background",
+          "revision"
+        ],
+        "properties": {
+          "has_background": {
+            "type": "boolean"
+          },
+          "has_logo": {
+            "type": "boolean"
+          },
+          "revision": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Rises with every change; part of the pictures' addresses."
+          },
+          "settings": {
+            "$ref": "#/components/schemas/ThemingDto"
           }
         }
       },

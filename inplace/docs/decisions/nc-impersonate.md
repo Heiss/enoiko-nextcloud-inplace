@@ -42,7 +42,7 @@ Enoiko only.
   session (upstream's revoke, which also drops the cached session flags,
   so the token stops working at once, not at expiry) and mints the
   administrator a fresh session, if they are still an active
-  administrator. Otherwise it is a 403 and the administrator signs in
+  administrator and the session they started from still lasts. Otherwise it is a 403 and the administrator signs in
   again.
 * Upstream's ranks hold: an administrator impersonates users, only the
   server's owner impersonates administrators. Otherwise 403 "Insufficient
@@ -50,7 +50,7 @@ Enoiko only.
 * Every attempt, refusal, start and end is an audit line
   (`impersonation.requested`, `.denied` with reasons `user_not_found`,
   `self_impersonation`, `rank`, `never_logged_in`, `inactive`,
-  `impersonator_not_admin`, `.started`, `.ended`), where Nextcloud logs
+  `impersonator_not_admin`, `impersonator_signed_out`, `.started`, `.ended`), where Nextcloud logs
   a warning.
 * Web client: an "Impersonate" entry in the admin users table (disabled
   with Nextcloud's reason for oneself and never-logged-in accounts) and a

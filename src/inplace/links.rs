@@ -8,6 +8,9 @@
 //! signed in, which only the page can see to); the other forms lead there.
 //! Decision: `inplace/docs/decisions/nc-file-links.md`.
 //!
+//! **Pages.** The apps' own addresses, from bookmarks and the app menu
+//! (`apps`), lead to the page that does their job here.
+//!
 //! **Public links.** The other addresses Nextcloud gave a public link. `/s/<token>` is
 //! Enoiko's own page. Without pretty URLs Nextcloud hands out
 //! `/index.php/s/<token>`, and `…/download` is what people pass to `curl`
@@ -17,17 +20,57 @@ use std::sync::Arc;
 
 use axum::Router;
 use axum::extract::{Path, RawQuery};
-use axum::response::Redirect;
+use axum::response::{Redirect, Response};
 use axum::routing::get;
 
+use super::previews::icons;
 use crate::common::di::AppState;
 
+/// Nextcloud's address of a page, and Enoiko's page. What is below the
+/// address goes to the same page.
+const PAGES: [(&str, &str); 9] = [
+    ("/apps/activity", "/changes"),
+    ("/apps/calendar", "/calendars"),
+    ("/apps/contacts", "/contacts"),
+    ("/apps/dashboard", "/files"),
+    ("/apps/notes", "/f/dir?dir=/Notes"),
+    ("/apps/photos", "/photos"),
+    ("/settings/admin", "/admin"),
+    ("/settings/user", "/profile"),
+    ("/settings/users", "/admin/users"),
+];
+
 pub fn routes() -> Router<Arc<AppState>> {
-    Router::new()
+    let mut pages = Router::new();
+    for front in ["", "/index.php"] {
+        for (from, page) in PAGES {
+            let lead = move || async move { to(page) };
+            pages = pages
+                .route(&format!("{front}{from}"), get(lead))
+                .route(&format!("{front}{from}/"), get(lead))
+                .route(&format!("{front}{from}/{{*below}}"), get(lead));
+            // Pictures are below an app's address too.
+            if let Some(app) = from.strip_prefix("/apps/") {
+                pages = pages.route(
+                    &format!("{front}{from}/img/{{name}}"),
+                    get(move |Path(name): Path<String>| async move { icons::app_icon(app, &name) }),
+                );
+            }
+        }
+        pages = pages
+            .route(&format!("{front}/apps/notes/note/{{id}}"), get(file))
+            .route(
+                &format!("{front}/settings/user/security"),
+                get(|| async { to("/profile/app-passwords") }),
+            );
+    }
+    pages
         .route("/index.php/s/{token}", get(page))
         .route("/index.php/s/{token}/download", get(page))
         .route("/s/{token}/download", get(page))
         .route("/index.php/f/{id}", get(file))
+        .route("/apps/files/img/{name}", get(files_icon))
+        .route("/index.php/apps/files/img/{name}", get(files_icon))
         .route("/apps/files", get(files_app))
         .route("/apps/files/", get(files_app))
         .route("/apps/files/{view}", get(files_view))
@@ -47,6 +90,10 @@ fn to(path: &str) -> Redirect {
 
 async fn file(Path(id): Path<String>) -> Redirect {
     to(&place("files", Some(&id)))
+}
+
+async fn files_icon(Path(name): Path<String>) -> Response {
+    icons::app_icon("files", &name)
 }
 
 async fn files_app(RawQuery(query): RawQuery) -> Redirect {

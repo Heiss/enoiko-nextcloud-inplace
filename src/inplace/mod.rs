@@ -8,6 +8,7 @@
 pub mod account_removal;
 pub mod activity;
 mod admin_password;
+mod apps;
 pub mod avatars;
 mod bulk_upload;
 pub mod capabilities;
@@ -83,6 +84,7 @@ pub fn routes(
 ) -> axum::Router<Arc<crate::common::di::AppState>> {
     axum::Router::new()
         .merge(activity::routes(state.clone()))
+        .merge(apps::routes(state.clone()))
         .merge(flow::ocs::routes(state.clone()))
         .merge(bulk_upload::routes(state.clone()))
         .merge(dashboard::routes(state.clone()))
@@ -103,6 +105,7 @@ pub fn routes(
         .merge(provisioning::routes(state.clone()))
         .merge(shares::routes(state.clone()))
         .merge(links::routes())
+        .merge(theming::routes())
         .merge(public_dav::routes())
         .merge(avatars::routes(state))
         .merge(federation::public_routes())
@@ -133,6 +136,7 @@ pub fn declare_policies(reg: &mut crate::application::services::scope_table::Pol
     user_status::declare_policies(reg);
     password_policy::declare_policies(reg);
     provisioning::declare_policies(reg);
+    apps::declare_policies(reg);
     federation::remote_shares::declare_policies(reg);
     previews::declare_policies(reg);
     profile::ocs::declare_policies(reg);
@@ -159,6 +163,7 @@ pub fn non_spec_ops() -> Vec<crate::application::ports::scope_ports::Op> {
     ops.extend(user_status::non_spec_ops());
     ops.extend(password_policy::non_spec_ops());
     ops.extend(provisioning::non_spec_ops());
+    ops.extend(apps::non_spec_ops());
     ops.extend(federation::remote_shares::non_spec_ops());
     ops.extend(previews::non_spec_ops());
     ops.extend(profile::ocs::non_spec_ops());

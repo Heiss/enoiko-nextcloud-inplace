@@ -116,5 +116,19 @@
 	"share.link_edit_failed": "할 수 없습니다. 이미 사용 중인 이름일 수 있습니다.",
 	"share.may_share_on": "다시 공유할 수 있음. 클릭하면 금지",
 	"share.may_share_off": "다시 공유할 수 없음. 클릭하면 허용",
-	"share.not_yours": "소유자만 공유할 수 있습니다."
+	"share.not_yours": "소유자만 공유할 수 있습니다.",
+	"theming.title": "앱에 표시되는 이름과 색상",
+	"theming.hint": "휴대폰과 컴퓨터의 Nextcloud 앱이 이 서버에 대해 표시하는 내용입니다. 빈 필드는 기본값을 사용합니다.",
+	"theming.name": "이름",
+	"theming.slogan": "슬로건",
+	"theming.url": "웹사이트",
+	"theming.imprint": "법적 고지",
+	"theming.privacy": "개인정보 처리방침",
+	"theming.primary_color": "기본 색상",
+	"theming.background_color": "배경색",
+	"theming.logo": "로고",
+	"theming.background": "배경 이미지",
+	"theming.default": "기본값 사용",
+	"theming.save": "이름과 색상 저장",
+	"theming.saved": "저장했습니다. 앱이 다음에 연결할 때 표시됩니다."
 }
