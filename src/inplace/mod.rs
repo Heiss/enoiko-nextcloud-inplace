@@ -62,6 +62,7 @@ mod rich_workspace;
 pub mod schema;
 mod share_mail;
 pub mod share_mounts;
+pub mod share_numbers;
 pub mod share_web;
 pub mod sharees;
 pub mod shares;

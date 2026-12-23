@@ -107,6 +107,10 @@ pub fn routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
             state.clone(),
             crate::interfaces::middleware::policy::policy_gate_layer,
         ))
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            super::share_numbers::layer,
+        ))
         .layer(middleware::from_fn_with_state(state, basic_auth_middleware))
 }
 
@@ -1560,8 +1564,13 @@ async fn recipient_of(ctx: &Ctx, id: Uuid) -> Option<SubjectDto> {
     }
 }
 
-fn share_id(uri: &Uri, id: &str) -> Result<Uuid, Response> {
-    Uuid::parse_str(id).map_err(|_| {
+/// The share a client names, by its number or its UUID.
+async fn share_id(state: &AppState, uri: &Uri, id: &str) -> Result<Uuid, Response> {
+    let found = match state.db_pool.as_deref() {
+        Some(pool) => super::share_numbers::resolve(pool, id).await,
+        None => Uuid::parse_str(id).ok(),
+    };
+    found.ok_or_else(|| {
         ocs_error(
             uri,
             StatusCode::NOT_FOUND,
@@ -2018,7 +2027,7 @@ async fn offer_remotely(
         sender_cloud: None,
     };
     match outgoing::offer(&ctx.state, &offer, to).await {
-        Ok(()) => Ok(()),
+        Ok(_) => Ok(()),
         Err(e) => {
             tracing::warn!(target: "oxicloud::nc", "federated share to {to} not delivered: {e}");
             if let Ok(svc) = ctx.shares()
@@ -2115,7 +2124,7 @@ async fn pending(uri: Uri) -> Response {
 }
 
 /// What Nextcloud puts before the id of a share it lists as deleted.
-const DELETED_PREFIX: &str = "ocinternal:";
+use super::share_numbers::DELETED_PREFIX;
 
 /// The shares the caller took out of their tree.
 async fn deleted(
@@ -2147,7 +2156,7 @@ async fn restore(
     Path(id): Path<String>,
 ) -> Response {
     let me = session.user.id;
-    let id = Uuid::parse_str(id.strip_prefix(DELETED_PREFIX).unwrap_or(&id));
+    let id = share_id(&state, &uri, id.strip_prefix(DELETED_PREFIX).unwrap_or(&id)).await;
     let hidden = match share_mounts::hidden(&state, me).await {
         Ok(h) => h,
         Err(e) => return ocs_from(&uri, e),
@@ -2170,7 +2179,7 @@ async fn fetch(
     uri: Uri,
     Path(id): Path<String>,
 ) -> Response {
-    let id = match share_id(&uri, &id) {
+    let id = match share_id(&state, &uri, &id).await {
         Ok(id) => id,
         Err(r) => return r,
     };
@@ -2225,7 +2234,7 @@ async fn update(
     if body.len() > MAX_BODY {
         return ocs_error(&uri, StatusCode::BAD_REQUEST, "request too large");
     }
-    let id = match share_id(&uri, &id) {
+    let id = match share_id(&state, &uri, &id).await {
         Ok(id) => id,
         Err(r) => return r,
     };
@@ -2355,7 +2364,7 @@ async fn send_email(
     Path(id): Path<String>,
     body: Bytes,
 ) -> Response {
-    let id = match share_id(&uri, &id) {
+    let id = match share_id(&state, &uri, &id).await {
         Ok(id) => id,
         Err(r) => return r,
     };
@@ -2410,7 +2419,7 @@ async fn remove(
     uri: Uri,
     Path(id): Path<String>,
 ) -> Response {
-    let id = match share_id(&uri, &id) {
+    let id = match share_id(&state, &uri, &id).await {
         Ok(id) => id,
         Err(r) => return r,
     };

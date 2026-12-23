@@ -232,8 +232,16 @@ pub(in crate::inplace) async fn adopt(
 
 /// Offer the share to the recipient's server and record it. `Err` when
 /// that server cannot be found or refuses, as the reference fails then.
-pub(crate) async fn offer(state: &AppState, o: &Offer<'_>, to: &str) -> Result<(), String> {
+/// `Ok` is the `providerId` the other server now knows it by: the share's
+/// number, as Nextcloud sends its share id.
+pub(crate) async fn offer(state: &AppState, o: &Offer<'_>, to: &str) -> Result<String, String> {
     let pool = state.db_pool.as_deref().ok_or("no database")?;
+    let provider_id = crate::inplace::share_numbers::numbers(pool, &[o.share_id])
+        .await
+        .map_err(|e| e.to_string())?
+        .get(&o.share_id)
+        .ok_or("share without a number")?
+        .to_string();
     let (_, remote) = recipient(to).ok_or("not a cloud id")?;
     let endpoint = endpoint_at(&remote).await?;
     let base = super::base(state);
@@ -247,7 +255,7 @@ pub(crate) async fn offer(state: &AppState, o: &Offer<'_>, to: &str) -> Result<(
         "name": o.name,
         "resourceType": "file",
         "description": "",
-        "providerId": o.share_id.to_string(),
+        "providerId": provider_id,
         "owner": owner,
         "ownerDisplayName": o.owner_name,
         "sharedBy": sender,
@@ -267,16 +275,17 @@ pub(crate) async fn offer(state: &AppState, o: &Offer<'_>, to: &str) -> Result<(
         return Err(format!("{endpoint} answered {}", r.status()));
     }
     sqlx::query(
-        "INSERT INTO inplace.nc_federated_shares (share_id, share_with, endpoint)
-         VALUES ($1, $2, $3)",
+        "INSERT INTO inplace.nc_federated_shares (share_id, share_with, endpoint, provider_id)
+         VALUES ($1, $2, $3, $4)",
     )
     .bind(o.share_id)
     .bind(to.trim())
     .bind(&endpoint)
+    .bind(&provider_id)
     .execute(pool)
     .await
     .map_err(|e| e.to_string())?;
-    Ok(())
+    Ok(provider_id)
 }
 
 /// What taking a federated share back needs once its link is gone.

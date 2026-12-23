@@ -295,7 +295,12 @@ def test_enoikos_pages_set_and_keep_what_a_link_allows(target, alice, folder):
     base = target["base_url"]
     me, other = _signed_in(target, OWNER), _signed_in(target, BOB)
     link = _ok(alice.share(folder, kind=3))
-    url, seen = f"{base}/api/nextcloud/links/{link['id']}", f"{base}/api/public-link/{link['token']}"
+    # Enoiko's own pages name a link by its UUID; the OCS answer carries
+    # Nextcloud's number, so look the link up by its token.
+    page = me.get(f"{base}/api/shares", params={"per_page": 100}).json()
+    items = page["items"] if isinstance(page, dict) else page
+    [uid] = [i["id"] for i in items if i.get("token") == link["token"]]
+    url, seen = f"{base}/api/nextcloud/links/{uid}", f"{base}/api/public-link/{link['token']}"
     assert me.get(url).json() == {"access": "read"}
     assert other.get(url).status_code == other.put(url, json={"access": "edit"}).status_code == 404
     assert requests.get(url).status_code == 401
