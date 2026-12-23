@@ -56,6 +56,9 @@
 * [A subscribed web calendar is an Enoiko calendar the server keeps up to date](nc-calendar-subscriptions.md) - Creating calendars and webcal subscriptions over DAV; feeds are fetched from public addresses only.
 * [Shared calendars and address books keep their Nextcloud address](nc-shared-collections.md) - `<uri>_shared_by_<owner>` in the recipient's home, with their own name and colour; removing one hides it for them only.
 * [Order, visibility, transparency and time zone of a calendar are kept](nc-calendar-settings.md) - stored per account, also on calendars shared with it.
+* [Private events stay private in shared calendars](nc-event-privacy.md) - hidden from recipients and visitors; readers see confidential ones as "Busy".
+* [Calendars are published by link, and exported as one file](nc-public-calendars.md) - public-calendars, the page at the old address, `?export`.
+* [Calendar programs find people and groups by name](nc-principal-search.md) - principal-property-search, with the share sheet's search.
 * [Clients are answered in the account's language](nc-language.md) - activities, notifications, the dashboard and the names of its own collections are worded as Nextcloud words them.
 * [The OCS API answers in XML unless JSON is asked for](nc-ocs-xml.md) - for scripts and older libraries; unknown addresses answer 998.
 * [Incoming shares are mounted into the recipient's Nextcloud tree](nc-share-mounts.md) - per-recipient target paths (inplace.nc_share_targets); requests below a mount run against the owner's folder; DELETE of the mount root never reaches the owner's data.

@@ -252,6 +252,23 @@ async fn groups(state: &AppState, search: &str, limit: u32) -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// Accounts for the calendar programs' search: uid, name and address.
+pub(super) async fn accounts(
+    state: &AppState,
+    search: &str,
+    limit: usize,
+) -> Vec<(String, String, String)> {
+    people(state, search, limit as i64)
+        .await
+        .into_iter()
+        .map(|p| (p.uid, p.display, p.email))
+        .collect()
+}
+
+pub(super) async fn group_names(state: &AppState, search: &str, limit: usize) -> Vec<String> {
+    groups(state, search, limit as u32).await
+}
+
 /// The answer, split into exact and partial matches as Nextcloud does.
 fn answer(
     q: &Query,

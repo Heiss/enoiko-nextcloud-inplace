@@ -18,6 +18,7 @@ mod dashboard;
 pub mod dav;
 mod direct_editing;
 pub mod download_limit;
+pub mod event_privacy;
 pub mod federation;
 pub mod file_api;
 pub mod file_locks;
