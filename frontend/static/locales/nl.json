@@ -2220,7 +2220,7 @@
     "saved": "Profiel opgeslagen.",
     "invalid": "Dit is niet geldig: {{field}}",
     "title": "Persoonlijke gegevens",
-    "hint": "Anderen op deze server zien dit op je profielpagina. Per onderdeel bepaal je wie.",
+    "hint": "Dit staat op je profielpagina, die iedereen zonder aanmelden kan openen. Per onderdeel bepaal je wie het ziet.",
     "enabled": "Mijn profielpagina tonen",
     "view": "Mijn profielpagina bekijken",
     "visible": "Wie het ziet",

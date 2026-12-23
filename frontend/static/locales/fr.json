@@ -2227,7 +2227,7 @@
     "saved": "Profil enregistré.",
     "invalid": "Ceci n'est pas valide : {{field}}",
     "title": "Informations personnelles",
-    "hint": "Les autres personnes de ce serveur voient ceci sur votre page de profil. Vous décidez qui voit chaque information.",
+    "hint": "Ces informations figurent sur votre page de profil, que chacun peut ouvrir sans se connecter. Vous décidez qui voit chaque information.",
     "enabled": "Afficher ma page de profil",
     "view": "Voir ma page de profil",
     "visible": "Qui le voit",

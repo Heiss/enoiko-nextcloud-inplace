@@ -3,7 +3,12 @@
  * `inplace/docs/decisions/nc-profile.md`): the fields of one's own profile
  * and the page others see at `/u/<uid>`.
  */
-import { getOwnProfile, getProfile, updateOwnProfile } from '$lib/api/generated/openapi/sdk.gen';
+import {
+	getOwnProfile,
+	getProfile,
+	getPublicProfile,
+	updateOwnProfile
+} from '$lib/api/generated/openapi/sdk.gen';
 import type {
 	ChangeProfileFieldDto,
 	OwnProfileDto,
@@ -19,8 +24,10 @@ export async function saveOwnProfile(fields: ChangeProfileFieldDto[]): Promise<O
 	return updateOwnProfile({ body: { fields }, throwOnError: true });
 }
 
-export async function loadProfile(uid: string): Promise<PublicProfileDto> {
-	return getProfile({ path: { uid }, throwOnError: true });
+/** What `uid` shows: to people with an account, or to everybody. */
+export async function loadProfile(uid: string, signedIn: boolean): Promise<PublicProfileDto> {
+	const load = signedIn ? getProfile : getPublicProfile;
+	return load({ path: { uid }, throwOnError: true });
 }
 
 /** The page someone's profile is on. */

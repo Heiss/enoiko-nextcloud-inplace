@@ -43,6 +43,10 @@
 		return PUBLIC_PREFIXES.some((p) => pathname === p || pathname.startsWith(p));
 	}
 
+	// inplace seam: someone's profile page is open to visitors, but inside
+	// the app for whoever is signed in, so it waits for the session.
+	const isProfilePage = (pathname: string) => pathname.startsWith('/u/');
+
 	let ready = $state(false);
 	// Providers info fetched at boot so the guard below can enact the
 	// SSO-only server-side policy (`auto_redirect_if_standalone_oidc`) on
@@ -243,7 +247,7 @@
 		// `?redirect=%2Ffiles%2F…` instead of `?source=logged_out`).
 		if (isLogoutInProgress()) return;
 		const path = appPath(page.url.pathname);
-		if (session.isAuthenticated || isPublic(path)) return;
+		if (session.isAuthenticated || isPublic(path) || isProfilePage(path)) return;
 
 		// SSO-only auto-redirect: mirror what the server-side /login
 		// middleware does for direct HTTP loads. Full-page navigation
