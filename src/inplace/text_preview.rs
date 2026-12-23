@@ -5,26 +5,14 @@
 //! its clients then request `/index.php/core/preview` for them. Upstream's
 //! thumbnail pipeline only decodes images and answers 404, so the layer
 //! renders these itself: the first lines of the file, drawn in an 8×8 bitmap
-//! font (`font8x8`, no font file, no rasteriser) onto a white square, JPEG
-//! like every other Nextcloud preview.
+//! font (`font8x8`, no font file, no rasteriser) onto a white square.
 //!
-//! At most [`READ_LIMIT`] bytes are read, through the `_with_perms` range
-//! stream, so a huge log file costs no more than a short note. Not cached:
-//! rendering is cheaper than the blob read before it.
+//! `inplace::previews` reads the first [`READ_LIMIT`] bytes, so a huge log
+//! file costs no more than a short note, and keeps nothing: drawing is
+//! cheaper than the read before it.
 
-use std::io::Cursor;
-use std::sync::Arc;
-
-use axum::body::Body;
-use axum::http::{StatusCode, header};
-use axum::response::Response;
 use font8x8::{BASIC_FONTS, LATIN_FONTS, UnicodeFonts};
-use futures::StreamExt;
-use image::{ImageFormat, Rgb, RgbImage};
-
-use crate::application::ports::file_ports::FileRetrievalUseCase;
-use crate::common::di::AppState;
-use crate::domain::services::authorization::Subject;
+use image::{Rgb, RgbImage};
 
 /// Bytes read from the start of the file.
 pub const READ_LIMIT: u64 = 16 * 1024;
@@ -91,54 +79,6 @@ pub fn render(text: &str, side: u32) -> RgbImage {
         }
     }
     img
-}
-
-/// Render the preview of `file_id` for `user_id`; `None` when the content
-/// cannot be read (the caller answers 404, as for any missing preview).
-pub async fn respond(
-    state: &Arc<AppState>,
-    file_id: &str,
-    user_id: uuid::Uuid,
-    side: u32,
-    etag: String,
-) -> Option<Response> {
-    let mut stream = Box::into_pin(
-        state
-            .applications
-            .file_retrieval_service
-            .get_file_range_stream_with_perms(
-                file_id,
-                Subject::User(user_id),
-                0,
-                Some(READ_LIMIT - 1),
-            )
-            .await
-            .ok()?,
-    );
-    let mut bytes = Vec::new();
-    while let Some(chunk) = stream.next().await {
-        bytes.extend_from_slice(&chunk.ok()?);
-        if bytes.len() as u64 >= READ_LIMIT {
-            bytes.truncate(READ_LIMIT as usize);
-            break;
-        }
-    }
-    let text = String::from_utf8_lossy(&bytes);
-    let img = render(&text, side);
-    let mut jpeg = Cursor::new(Vec::new());
-    img.write_to(&mut jpeg, ImageFormat::Jpeg).ok()?;
-    let jpeg = jpeg.into_inner();
-    Response::builder()
-        .status(StatusCode::OK)
-        .header(header::CONTENT_TYPE, "image/jpeg")
-        .header(header::CONTENT_LENGTH, jpeg.len())
-        .header(
-            header::CACHE_CONTROL,
-            crate::interfaces::api::handlers::file_handler::FileHandler::THUMBNAIL_CACHE_CONTROL,
-        )
-        .header(header::ETAG, etag)
-        .body(Body::from(jpeg))
-        .ok()
 }
 
 #[cfg(test)]

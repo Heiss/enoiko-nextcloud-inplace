@@ -45,7 +45,7 @@ without.
 * **1904 is no date**: a trigger on `storage.content_metadata` drops it, and
   the step clears what is there.
 * **Stills of videos are upstream's**, now also for Nextcloud's clients
-  (`src/inplace/video_preview.rs`): made by ffmpeg when the server has one, or
+  ([previews](nc-previews.md)): made by ffmpeg when the server has one, or
   sent by the browser that uploaded the video. `nc:has-preview` is `true` for
   the videos that have one.
 * **The image stays without ffmpeg.** Nextcloud's own image has none either.

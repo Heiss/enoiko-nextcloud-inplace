@@ -37,7 +37,7 @@ use axum::{
     Router,
     body::Bytes,
     extract::{Path, Request, State},
-    http::{HeaderMap, StatusCode, Uri},
+    http::{HeaderMap, Method, StatusCode, Uri},
     middleware::{self, Next},
     response::{IntoResponse, Response},
     routing::{get, put},
@@ -57,6 +57,7 @@ use crate::domain::entities::user::UserRole;
 use crate::domain::errors::{DomainError, ErrorKind};
 use crate::interfaces::middleware::auth::AuthUser;
 use crate::interfaces::nextcloud::basic_auth_middleware::basic_auth_middleware;
+use crate::interfaces::nextcloud::ocs_handler;
 
 const USERS_V1: &str = "/ocs/v1.php/cloud/users";
 const USERS_V2: &str = "/ocs/v2.php/cloud/users";
@@ -276,9 +277,17 @@ fn fail(uri: &Uri, code: u16, message: &str) -> Response {
 /// credential lacks the control area: Nextcloud's words for that.
 async fn ocs_refusal(auth: AuthUser, req: Request, next: Next) -> Response {
     let uri = req.uri().clone();
+    let method = req.method().clone();
     let res = next.run(req).await;
     if res.status() == StatusCode::FORBIDDEN && res.extensions().get::<Answered>().is_none() {
-        let message = if auth.kind.role().at_least(UserRole::Admin) {
+        // Everyone may change their own account, with the login password.
+        let own = method == Method::PUT
+            && uri
+                .path()
+                .rsplit_once("/cloud/users/")
+                .and_then(|(_, uid)| urlencoding::decode(uid).ok())
+                .is_some_and(|uid| uid.eq_ignore_ascii_case(&auth.username));
+        let message = if own || auth.kind.role().at_least(UserRole::Admin) {
             NEEDS_PASSWORD
         } else {
             NOT_ADMIN
@@ -487,10 +496,34 @@ async fn search_uids(pool: &PgPool, search: Option<&String>) -> Result<Vec<Strin
     .await
 }
 
+/// `GET cloud/users/{userid}` (seam in `interfaces/nextcloud/routes.rs`):
+/// the whole account to itself and to an administrator. What anyone else
+/// may see of it stays upstream's answer.
+pub async fn one_user(
+    State(state): State<Arc<AppState>>,
+    auth: AuthUser,
+    Path(uid): Path<String>,
+    uri: Uri,
+) -> Response {
+    let pool = pool_or_500!(state, uri);
+    if let Some(a) = try_db!(account(pool, &uid).await, uri)
+        && (a.id == auth.id || auth.kind.role().at_least(UserRole::Admin))
+    {
+        return ok(&uri, try_db!(details(pool, auth.id, &a).await, uri));
+    }
+    let (state, uid) = (State(state), Path(uid));
+    if is_v1(&uri) {
+        ocs_handler::handle_user_provisioning_v1(state, uid, auth).await
+    } else {
+        ocs_handler::handle_user_provisioning_v2(state, uid, auth).await
+    }
+}
+
 /// `GET cloud/users/details`: the same search, each account in the shape
 /// of `cloud/users/{userid}`.
 async fn user_details(
     State(state): State<Arc<AppState>>,
+    auth: AuthUser,
     uri: Uri,
     headers: HeaderMap,
 ) -> Response {
@@ -503,7 +536,7 @@ async fn user_details(
     let mut users = Map::new();
     for uid in uids {
         if let Some(a) = try_db!(account(pool, &uid).await, uri) {
-            let v = try_db!(details(pool, &a).await, uri);
+            let v = try_db!(details(pool, auth.id, &a).await, uri);
             users.insert(a.uid.clone(), v);
         }
     }
@@ -523,7 +556,7 @@ struct DetailRow {
 
 /// One account in Nextcloud's shape. An unlimited quota is Nextcloud's
 /// `-3` ("unlimited") in `quota`, `total` and `free`.
-async fn details(pool: &PgPool, a: &Account) -> Result<Value, sqlx::Error> {
+async fn details(pool: &PgPool, caller: Uuid, a: &Account) -> Result<Value, sqlx::Error> {
     let r: DetailRow = sqlx::query_as(
         "SELECT u.email, u.active, coalesce(u.storage_quota_bytes, 0) AS quota,
                 coalesce(u.storage_used_bytes, 0) AS used,
@@ -568,7 +601,8 @@ async fn details(pool: &PgPool, a: &Account) -> Result<Value, sqlx::Error> {
         "quota": quota,
     });
     if let Value::Object(map) = &mut data {
-        super::ocs_user::complete(map, r.created, r.last_login);
+        let profile = super::profile::Profile::load(pool, a.id).await?;
+        super::ocs_user::complete(map, &profile, a.id == caller, r.created, r.last_login);
     }
     Ok(data)
 }
@@ -687,14 +721,7 @@ async fn set_display_name(
     uid: &str,
     name: &str,
 ) -> Result<(), sqlx::Error> {
-    sqlx::query(
-        "INSERT INTO inplace.nc_profiles (user_id, display_name) VALUES ($1, $2)
-         ON CONFLICT (user_id) DO UPDATE SET display_name = EXCLUDED.display_name, updated_at = now()",
-    )
-    .bind(id)
-    .bind(name.trim())
-    .execute(pool)
-    .await?;
+    super::nc_profile::rename(pool, id, name).await?;
     super::nc_profile::forget(id, uid);
     Ok(())
 }
@@ -771,8 +798,67 @@ async fn edit_user(
         // Enoiko changes an address only through its own confirmation
         // flow (decision nc-provisioning.md).
         "email" => fail(&uri, 101, ""),
-        _ => fail(&uri, 113, ""),
+        _ => edit_profile(&state, pool, &auth, &a, &uri, key, &value).await,
     }
+}
+
+/// The keys of the profile: `phone` and the like, and `phoneScope`.
+async fn edit_profile(
+    state: &AppState,
+    pool: &PgPool,
+    auth: &AuthUser,
+    a: &Account,
+    uri: &Uri,
+    key: &str,
+    value: &str,
+) -> Response {
+    use super::profile::{Change, cleaned, field_of, save, scope_of};
+    let (name, scope) = match key.strip_suffix("Scope") {
+        Some(name) => (name, true),
+        None => (key, false),
+    };
+    let Some(field) = field_of(name).filter(|f| {
+        if scope {
+            // How far something travels only the person decides.
+            f.name != "timezone" && auth.id == a.id
+        } else {
+            f.kept
+        }
+    }) else {
+        return fail(uri, 113, "");
+    };
+    match may_modify(state, auth.id, a.id).await {
+        Ok(true) => {}
+        Ok(false) => {
+            tracing::info!(
+                target: "audit",
+                event = "nc_provisioning.rejected",
+                reason = "rank",
+                caller_id = %auth.id,
+                target_id = %a.id,
+                "👮🏻‍♂️ profile change refused: the caller does not outrank the account",
+            );
+            return fail(uri, 403, "");
+        }
+        Err(e) => return refused(uri, &e, 101),
+    }
+    let kept;
+    let change = if scope {
+        match scope_of(name, value) {
+            Some(scope) => Change::Scope(scope),
+            None => return fail(uri, 101, "Invalid scope"),
+        }
+    } else {
+        match cleaned(name, value).filter(|v| name != "timezone" || !v.is_empty()) {
+            Some(value) => {
+                kept = value;
+                Change::Value(&kept)
+            }
+            None => return fail(uri, 101, &format!("Invalid {name}")),
+        }
+    };
+    try_db!(save(pool, a.id, field.name, change).await, *uri);
+    ok(uri, json!([]))
 }
 
 async fn delete_user(

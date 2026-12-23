@@ -51,9 +51,9 @@ use crate::common::di::AppState;
 use crate::domain::entities::presented_token::PresentedToken;
 use crate::domain::entities::user::{CallerKind, UserRole};
 use crate::inplace::photos::facts::is_dated;
+use crate::inplace::previews;
 use crate::interfaces::errors::AppError;
 use crate::interfaces::middleware::auth::{AuthUser, CurrentCaller};
-use crate::interfaces::nextcloud::preview_handler;
 use crate::interfaces::nextcloud::session::{NcSession, SharedNcSession};
 use crate::interfaces::nextcloud::webdav_handler::{
     handle_nc_webdav_own, nc_resolve_or_fallback, nc_to_internal_path,
@@ -454,7 +454,7 @@ pub async fn preview(
     user: AuthUser,
     Path(id): Path<i64>,
     Query(size): Query<Size>,
-    req: Request,
+    headers: HeaderMap,
 ) -> Result<Response, AppError> {
     let gone = || AppError::not_found("no preview");
     let nc = state.nextcloud.as_ref().ok_or_else(gone)?;
@@ -462,40 +462,32 @@ pub async fn preview(
     let file = Uuid::parse_str(&file).map_err(|_| gone())?;
     let pool = pool(&state)?;
     let albums = Albums::of(&state, &pool, user.id);
-    // Whoever it is, the preview handler authorizes them for the file.
+    // Whoever it is, the preview authorizes them for the file.
     let by = albums.contributor(file).await?.unwrap_or(user.id);
-    render_preview(state, acting_as(&user.0, by), id, &size, req).await
+    Ok(render_preview(&state, by, id, &size, &headers).await)
 }
 
+/// The whole photo, whatever its shape, as the Photos app answers.
 async fn render_preview(
-    state: Arc<AppState>,
-    by: Arc<CurrentCaller>,
+    state: &Arc<AppState>,
+    by: Uuid,
     id: i64,
     size: &Size,
-    req: Request,
-) -> Result<Response, AppError> {
-    let mut query = format!("/?fileId={id}");
-    for (name, v) in [("x", size.x), ("y", size.y)] {
-        if let Some(v) = v {
-            query.push_str(&format!("&{name}={v}"));
-        }
-    }
-    let params = query
-        .parse()
-        .ok()
-        .and_then(|uri| Query::try_from_uri(&uri).ok())
-        .ok_or_else(|| AppError::not_found("no preview"))?;
-    Ok(
-        preview_handler::handle_preview(State(state), AuthUser(by), params, req)
-            .await
-            .into_response(),
-    )
+    headers: &HeaderMap,
+) -> Response {
+    let wanted = previews::Wanted {
+        x: size.x.unwrap_or(32),
+        y: size.y.unwrap_or(32),
+        whole: true,
+        cover: false,
+    };
+    previews::by_id(state, by, id, wanted, false, headers).await
 }
 
 #[derive(Debug, serde::Deserialize)]
 pub struct Size {
-    x: Option<u32>,
-    y: Option<u32>,
+    x: Option<i64>,
+    y: Option<i64>,
 }
 
 // ─── Public links ────────────────────────────────────────────────────────
@@ -531,18 +523,14 @@ fn contributor(photo: &Photo) -> Arc<CurrentCaller> {
     })
 }
 
-/// A preview of a photo an album showed, at most `side` pixels wide or high.
+/// A preview of a photo an album showed.
 pub(in crate::inplace) async fn photo_preview(
-    state: Arc<AppState>,
+    state: &Arc<AppState>,
     photo: &Photo,
-    side: u32,
-    req: Request,
-) -> Result<Response, AppError> {
-    let size = Size {
-        x: Some(side),
-        y: Some(side),
-    };
-    render_preview(state, contributor(photo), photo.nc_id, &size, req).await
+    wanted: previews::Wanted,
+    headers: &HeaderMap,
+) -> Response {
+    previews::by_id(state, photo.by, photo.nc_id, wanted, false, headers).await
 }
 
 /// The file of a photo an album showed.
@@ -620,7 +608,7 @@ pub async fn public_preview(
     Path(id): Path<i64>,
     Query(link): Query<Link>,
     Query(size): Query<Size>,
-    req: Request,
+    headers: HeaderMap,
 ) -> Result<Response, AppError> {
     let pool = pool(&state)?;
     let photo = {
@@ -631,7 +619,7 @@ pub async fn public_preview(
             .ok_or_else(no_album)?;
         albums.photo_by_id(&album, id).await?
     };
-    render_preview(state, contributor(&photo), id, &size, req).await
+    Ok(render_preview(&state, photo.by, id, &size, &headers).await)
 }
 
 /// The photo's folder as `by`'s files tree, with the photo at its name.
@@ -835,14 +823,6 @@ fn album_response(
             _ => None,
         }
     })
-}
-
-/// The same types as below `files/` (`write_file_response`).
-pub(super) fn has_preview(mime: &str) -> bool {
-    matches!(
-        mime,
-        "image/jpeg" | "image/jpg" | "image/png" | "image/gif" | "image/webp"
-    ) || crate::inplace::text_preview::handles(mime)
 }
 
 fn photo_response(

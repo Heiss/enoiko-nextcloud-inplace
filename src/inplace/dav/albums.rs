@@ -21,7 +21,6 @@ use serde::Deserialize;
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use super::photos::has_preview;
 use crate::application::dtos::file_dto::FileDto;
 use crate::application::ports::authorization_ports::AuthorizationEngine;
 use crate::application::ports::favorites_ports::FavoritesUseCase;
@@ -29,6 +28,7 @@ use crate::common::di::AppState;
 use crate::domain::repositories::drive_repository::DriveRepository;
 use crate::domain::services::authorization::{Permission, Resource, Subject};
 use crate::inplace::photos::facts::{COLUMNS, JOINS};
+use crate::inplace::previews;
 use crate::interfaces::errors::AppError;
 use crate::interfaces::middleware::auth::CurrentCaller;
 
@@ -616,7 +616,7 @@ impl<'a> Albums<'a> {
                     favorite: favorites.contains(id),
                     taken: facts.taken(&file),
                     size: facts.size(),
-                    preview: facts.preview || has_preview(&file.mime_type),
+                    preview: facts.preview || previews::has(&file.mime_type, &file.name, file.size),
                     file,
                 })
             })
@@ -690,7 +690,8 @@ impl<'a> Albums<'a> {
                         favorite: favorites.contains(&file.id),
                         taken: e.facts.taken(&file),
                         size: e.facts.size(),
-                        preview: e.facts.preview || has_preview(&file.mime_type),
+                        preview: e.facts.preview
+                            || previews::has(&file.mime_type, &file.name, file.size),
                         file,
                     });
                     photos.insert(key, photo.clone());

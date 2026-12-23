@@ -34,6 +34,8 @@ Measured on the reference (35.0.4, files_downloadlimit 5.3.0):
 * When the limit is reached, upstream refuses further downloads and keeps
   the link; Nextcloud deletes it. For a visitor both end the same way; the
   owner still sees the link in the list. Left as upstream does it.
+* Enoiko's share dialog sets a limit while creating a link. A button in the
+  list of links now changes or removes it later, as Nextcloud's sidebar does.
 
 # Consequences
 

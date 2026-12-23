@@ -448,6 +448,10 @@ use crate::interfaces::middleware::server_status::{HeaderPayload, ProgressHeader
         crate::inplace::flow::web::create_own_tag_rule,
         crate::inplace::flow::web::update_own_tag_rule,
         crate::inplace::flow::web::delete_own_tag_rule,
+        // inplace seam: the profile (src/inplace/profile/web.rs).
+        crate::inplace::profile::web::get_own_profile,
+        crate::inplace::profile::web::update_own_profile,
+        crate::inplace::profile::web::get_profile,
     ),
     components(
         // ── DO NOT delete a registration just because a linter calls it
@@ -602,6 +606,13 @@ use crate::interfaces::middleware::server_status::{HeaderPayload, ProgressHeader
             crate::inplace::flow::web::TagRuleCheckDto,
             crate::inplace::flow::web::TagRuleCheckKind,
             crate::inplace::flow::web::SaveTagRuleDto,
+            crate::inplace::profile::Visibility,
+            crate::inplace::profile::web::OwnProfileDto,
+            crate::inplace::profile::web::ProfileFieldDto,
+            crate::inplace::profile::web::UpdateProfileFieldsDto,
+            crate::inplace::profile::web::ChangeProfileFieldDto,
+            crate::inplace::profile::web::PublicProfileDto,
+            crate::inplace::profile::web::ProfileLinkDto,
             crate::application::dtos::app_password_dto::AppPasswordInstructions,
             crate::application::dtos::app_password_dto::AppPasswordSummaryDto,
             crate::application::dtos::app_password_dto::AppPasswordListResponseDto,

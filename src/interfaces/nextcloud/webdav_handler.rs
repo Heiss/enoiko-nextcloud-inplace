@@ -2418,10 +2418,8 @@ pub fn write_file_response<W: std::io::Write>(
         .xml_err()?;
 
     // Check if file is an image that can have previews
-    let has_preview = matches!(
-        &*file.mime_type,
-        "image/jpeg" | "image/jpg" | "image/png" | "image/gif" | "image/webp"
-    ) || crate::inplace::text_preview::handles(&file.mime_type); // inplace seam
+    // inplace seam: the types Nextcloud has previews of.
+    let has_preview = crate::inplace::previews::has(&file.mime_type, &file.name, file.size);
     write_text_element(
         xml,
         "nc:has-preview",

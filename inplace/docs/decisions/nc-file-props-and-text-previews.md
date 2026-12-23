@@ -35,7 +35,8 @@ left the first eight out, reported `has-preview` only for images, and sent
   Nextcloud's default `TXT` and `MarkDown` providers make `has-preview`
   `true` for them, and claiming a preview that then 404s would be worse than
   the gap. The first 16 KiB are drawn in the 8×8 bitmap font of the
-  `font8x8` crate (MIT, no font file, no rasteriser) and served as JPEG.
+  `font8x8` crate (MIT, no font file, no rasteriser) and served as JPEG
+  (since 2026-12-23 in [Nextcloud's sizes](nc-previews.md)).
   Rejected: a TrueType rasteriser plus an embedded font (more code and
   binary size for a tile seen at icon size).
 * **`OC-ETag` mirrors `ETag`** on every Nextcloud-surface response that has

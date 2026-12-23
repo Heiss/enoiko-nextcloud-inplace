@@ -199,34 +199,6 @@ pub async fn handle_preview(
             .unwrap();
     }
 
-    // inplace seam: text and Markdown previews, as Nextcloud renders them.
-    if crate::inplace::text_preview::handles(&file.mime_type) {
-        let side = thumb_size.max_dimension();
-        return match crate::inplace::text_preview::respond(&state, &file.id, user.id, side, etag)
-            .await
-        {
-            Some(resp) => resp,
-            None => Response::builder()
-                .status(StatusCode::NOT_FOUND)
-                .body(Body::from("Preview not available"))
-                .unwrap(),
-        };
-    }
-
-    // inplace seam: the still of a video, where there is one.
-    if crate::inplace::video_preview::handles(&file.mime_type) {
-        return crate::inplace::video_preview::respond(
-            &state, &object_id, &blob_hash, thumb_size, etag,
-        )
-        .await
-        .unwrap_or_else(|| {
-            Response::builder()
-                .status(StatusCode::NOT_FOUND)
-                .body(Body::from("Preview not available"))
-                .unwrap()
-        });
-    }
-
     // Check if file is an image
     if !state
         .core

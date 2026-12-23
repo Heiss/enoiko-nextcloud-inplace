@@ -1422,6 +1422,25 @@ const STEPS: &[(i32, &str)] = &[
          UPDATE storage.content_metadata SET created_at = NULL
           WHERE created_at = '1904-01-01 00:00:00+00';",
     ),
+    // What someone says about themselves (`profile`): a row for each field
+    // that is not as Nextcloud starts it, NULL where only the rest changed.
+    (
+        206,
+        "CREATE TABLE inplace.nc_profile_fields (
+             user_id    UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+             field      TEXT NOT NULL,
+             value      TEXT,
+             scope      TEXT,
+             visibility TEXT,
+             PRIMARY KEY (user_id, field)
+         );",
+    ),
+    // A share by mail can go to several addresses at once.
+    (
+        207,
+        "ALTER TABLE inplace.nc_mail_shares
+             ADD COLUMN others TEXT[] NOT NULL DEFAULT '{}';",
+    ),
 ];
 
 /// Arbitrary, fixed: the advisory-lock key of the layer's migrator.

@@ -838,6 +838,16 @@ export type ChangePasswordDto = {
 };
 
 /**
+ * What to change of a field; what is missing stays.
+ */
+export type ChangeProfileFieldDto = {
+    name: string;
+    scope?: string | null;
+    value?: string | null;
+    visibility?: Visibility;
+};
+
+/**
  * Response returned after a single chunk is uploaded.
  */
 export type ChunkUploadResponseDto = {
@@ -4698,6 +4708,14 @@ export type OutgoingResourceItemDto = {
     resource_type: ResourceTypeDto;
 };
 
+export type OwnProfileDto = {
+    fields: Array<ProfileFieldDto>;
+    /**
+     * The name in the address of the page.
+     */
+    uid: string;
+};
+
 /**
  * A DTO to represent pagination information
  */
@@ -5211,6 +5229,42 @@ export type PreflightKindConflictDto = {
 };
 
 /**
+ * A field of one's own profile.
+ */
+export type ProfileFieldDto = {
+    /**
+     * `phone`, `address`, `website`, …; `profile_enabled` is `1` or `0`.
+     */
+    name: string;
+    /**
+     * How far it may travel: `v2-private`, `v2-local`, `v2-federated` or
+     * `v2-published`.
+     */
+    scope: string;
+    value: string;
+    /**
+     * Who sees it on the profile page; missing where the page has no such
+     * field.
+     */
+    visibility?: Visibility;
+};
+
+/**
+ * A way to reach someone.
+ */
+export type ProfileLinkDto = {
+    /**
+     * `email`, `phone`, `website`, `twitter`, `bluesky` or `fediverse`.
+     */
+    id: string;
+    target: string;
+    /**
+     * What it says there.
+     */
+    text: string;
+};
+
+/**
  * Shared progress shape used by both `migration` and `rotation`
  * header fields — same struct name, same JSON field names. Frontend
  * treats them identically at the render layer.
@@ -5220,6 +5274,32 @@ export type ProgressHeader = {
     percent: number;
     target: string;
     total: number;
+};
+
+/**
+ * What someone shows of themselves.
+ */
+export type PublicProfileDto = {
+    address?: string | null;
+    biography?: string | null;
+    /**
+     * Null when hidden.
+     */
+    display_name?: string | null;
+    headline?: string | null;
+    /**
+     * Null when there is none or it is hidden.
+     */
+    image?: string | null;
+    links: Array<ProfileLinkDto>;
+    organisation?: string | null;
+    /**
+     * Whether it is the caller's own.
+     */
+    own: boolean;
+    pronouns?: string | null;
+    role?: string | null;
+    uid: string;
 };
 
 /**
@@ -7268,89 +7348,8 @@ export type UpdatePlaylistDto = {
     name?: string | null;
 };
 
-/**
- * Partial-update body for `PATCH /api/auth/me/profile` (PR 24).
- *
- * Each field is **optional**:
- * - **absent** → no change to that field.
- * - **present** → set / claim.
- *
- * **Username is claim-once, immutable.** This endpoint accepts
- * `username` only when the caller currently has none — passing it
- * when one is already claimed is rejected with `409 UsernameImmutable`.
- * The immutability avoids the NextCloud / DAV client breakage that
- * would otherwise come from renaming (paths under
- * `/remote.php/dav/files/{user}/…` and the `verify_url_user` check
- * both bake the username in as a stable identifier). If a user really
- * typoed their handle and needs to fix it, an admin override is the
- * escape hatch.
- *
- * **Given / family name** are freely settable. Any non-empty value
- * replaces the current one. Clearing back to `None` is out of scope
- * for v1.
- *
- * **OIDC-linked users are rejected wholesale with 403** — their
- * profile fields are managed at the IdP. The IdP is the source of
- * truth; mirroring writes here would just create a divergence.
- */
 export type UpdateProfileDto = {
-    /**
-     * New last/family name. Same semantics as `given_name`.
-     */
-    family_name?: string | null;
-    /**
-     * New first/given name. Any non-empty value sets/replaces the
-     * current value. Absent → no change.
-     */
-    given_name?: string | null;
-    /**
-     * Whether to receive an email when someone shares a resource with
-     * the user. Absent → no change (existing setting preserved). Pass
-     * `true` to opt in, `false` to opt out. Honored only on the
-     * plain-notification path; magic-link first-invitations to externals
-     * always send.
-     */
-    notify_on_share?: boolean | null;
-    /**
-     * New preferred locale (BCP-47 shape, e.g. `"fr"`, `"zh-TW"`).
-     * Must resolve against the server's `LocaleRegistry` — unknown
-     * codes are rejected with 400. Pass an empty string to clear the
-     * preference back to the server default (the application layer
-     * normalises `""` → `None`).
-     */
-    preferred_locale?: string | null;
-    /**
-     * Partial patch into the opaque UI preferences bag. **Must be a
-     * JSON object.** Applied via a SHALLOW merge on the server:
-     * keys present here overwrite existing top-level keys; keys not
-     * present survive. A key value of `null` REMOVES that key from
-     * the bag (implemented via `jsonb_strip_nulls` after the merge).
-     *
-     * Example: current bag `{"a":1,"b":2}`, patch `{"b":3,"c":4}`
-     * → merged `{"a":1,"b":3,"c":4}`. Patch `{"a":null}` → `{"b":2}`.
-     *
-     * Absent → no change to the bag. This is a UI-only surface;
-     * server never inspects the keys.
-     *
-     * `#[schema(value_type = Option<Object>)]`: see
-     * `drive_dto.rs::policies` for the full rationale — tightens the
-     * emitted schema from "any JSON value" to "an object with
-     * unknown keys", so inbound-DTO TS SDK consumers get an optional
-     * `{ [key: string]: unknown }` instead of an optional `unknown`.
-     */
-    ui_preferences?: {
-        [key: string]: unknown;
-    } | null;
-    /**
-     * Handle to claim (2-64 chars, `[A-Za-z0-9._-]+`, no `@`).
-     * Accepted only when the caller currently has no username. Once
-     * claimed the handle is permanent for the lifetime of the
-     * account; subsequent attempts to set or change it via this
-     * endpoint are rejected with 409. Admin override (via the
-     * admin-create-user / admin-update-user surface, future PR) is
-     * the escape hatch for genuine typos.
-     */
-    username?: string | null;
+    fields: Array<ChangeProfileFieldDto>;
 };
 
 export type UpdateShareDto = {
@@ -7488,6 +7487,8 @@ export type UserRoleDto = 'owner' | 'admin' | 'user';
 export type VerifyPasswordRequest = {
     password: string;
 };
+
+export type Visibility = 'show' | 'show_users_only' | 'hide';
 
 /**
  * One drive that would remain laxer than the candidate default.
@@ -16441,6 +16442,65 @@ export type RemoveTrackResponses = {
 };
 
 export type RemoveTrackResponse = RemoveTrackResponses[keyof RemoveTrackResponses];
+
+export type GetOwnProfileData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/profile';
+};
+
+export type GetOwnProfileResponses = {
+    200: OwnProfileDto;
+};
+
+export type GetOwnProfileResponse = GetOwnProfileResponses[keyof GetOwnProfileResponses];
+
+export type UpdateOwnProfileData = {
+    body: UpdateProfileDto;
+    path?: never;
+    query?: never;
+    url: '/api/profile';
+};
+
+export type UpdateOwnProfileErrors = {
+    /**
+     * A field cannot say that; the message is its name
+     */
+    400: ApiErrorBody;
+};
+
+export type UpdateOwnProfileError = UpdateOwnProfileErrors[keyof UpdateOwnProfileErrors];
+
+export type UpdateOwnProfileResponses = {
+    200: OwnProfileDto;
+};
+
+export type UpdateOwnProfileResponse = UpdateOwnProfileResponses[keyof UpdateOwnProfileResponses];
+
+export type GetProfileData = {
+    body?: never;
+    path: {
+        /**
+         * The account's name
+         */
+        uid: string;
+    };
+    query?: never;
+    url: '/api/profile/{uid}';
+};
+
+export type GetProfileErrors = {
+    404: ApiErrorBody;
+};
+
+export type GetProfileError = GetProfileErrors[keyof GetProfileErrors];
+
+export type GetProfileResponses = {
+    200: PublicProfileDto;
+};
+
+export type GetProfileResponse = GetProfileResponses[keyof GetProfileResponses];
 
 export type ClearRecentItemsData = {
     body?: never;

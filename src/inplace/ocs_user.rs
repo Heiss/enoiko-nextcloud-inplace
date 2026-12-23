@@ -9,8 +9,7 @@
 //!
 //! Upstream's handler still produces the answer (its `id` and drive-marker
 //! logic stay authoritative); the layer adds what Nextcloud has and upstream
-//! does not, with the values Nextcloud gives an account whose profile fields
-//! were never filled in, and replaces the display name on the home drive
+//! does not, from the account's profile (`profile`), and replaces the display name on the home drive
 //! with the account's Nextcloud display name (`nc_profile`).
 
 use std::sync::Arc;
@@ -19,43 +18,40 @@ use axum::extract::State;
 use axum::response::{IntoResponse, Response};
 use serde_json::{Map, Value, json};
 
+use super::profile::{FIELDS, Profile};
 use crate::common::di::AppState;
 use crate::interfaces::nextcloud::ocs_handler;
 use crate::interfaces::nextcloud::session::SharedNcSession;
 
-/// Profile fields Nextcloud returns as `""` with a `<key>Scope`, for an
-/// account that never set them.
-const PROFILE_FIELDS: &[(&str, &str)] = &[
-    ("address", "v2-local"),
-    ("biography", "v2-local"),
-    ("bluesky", "v2-local"),
-    ("fediverse", "v2-local"),
-    ("headline", "v2-local"),
-    ("organisation", "v2-local"),
-    ("phone", "v2-local"),
-    ("profile_enabled", "v2-local"),
-    ("pronouns", "v2-federated"),
-    ("role", "v2-local"),
-    ("twitter", "v2-local"),
-    ("website", "v2-local"),
-];
-
 /// Fill `data` with every key Nextcloud answers that upstream left out.
-/// Keys upstream set are never overwritten.
-pub(super) fn complete(data: &mut Map<String, Value>, first_login: i64, last_login: i64) {
+/// Keys upstream set are never overwritten. The scopes only the account
+/// itself (`own`) is told.
+pub(super) fn complete(
+    data: &mut Map<String, Value>,
+    profile: &Profile,
+    own: bool,
+    first_login: i64,
+    last_login: i64,
+) {
     let mut put = |k: &str, v: Value| {
         data.entry(k.to_owned()).or_insert(v);
     };
-    for (field, scope) in PROFILE_FIELDS {
-        let value = if *field == "profile_enabled" { "1" } else { "" };
-        put(field, json!(value));
-        put(&format!("{field}Scope"), json!(scope));
+    for field in &FIELDS {
+        // Nextcloud leaves the birthday out, and a zone has no scope.
+        if matches!(field.name, "birthdate" | "timezone") {
+            continue;
+        }
+        if field.kept {
+            put(field.name, json!(profile.value(field.name)));
+        }
+        if own {
+            put(&format!("{}Scope", field.name), json!(profile.scope(field)));
+        }
     }
     put("additional_mail", json!([]));
-    put("additional_mailScope", json!([]));
-    put("avatarScope", json!("v2-federated"));
-    put("displaynameScope", json!("v2-federated"));
-    put("emailScope", json!("v2-federated"));
+    if own {
+        put("additional_mailScope", json!([]));
+    }
     put("backend", json!("Database"));
     put(
         "backendCapabilities",
@@ -65,7 +61,7 @@ pub(super) fn complete(data: &mut Map<String, Value>, first_login: i64, last_log
     put("subadmin", json!([]));
     put("language", json!("en"));
     put("locale", json!(""));
-    put("timezone", json!("UTC"));
+    put("timezone", json!(profile.value("timezone")));
     put("manager", json!(""));
     put("notify_email", Value::Null);
     put("firstLoginTimestamp", json!(first_login));
@@ -123,6 +119,10 @@ pub async fn user_info(State(state): State<Arc<AppState>>, session: SharedNcSess
         return Response::from_parts(parts, axum::body::Body::from(bytes));
     };
     let (first, last) = login_times(&state, user_id).await;
+    let profile = match state.db_pool.as_deref() {
+        Some(pool) => Profile::load(pool, user_id).await.unwrap_or_default(),
+        None => Profile::default(),
+    };
     if let Some(Value::Object(data)) = doc.pointer_mut("/ocs/data") {
         if is_home {
             let name =
@@ -130,7 +130,7 @@ pub async fn user_info(State(state): State<Arc<AppState>>, session: SharedNcSess
             data.insert("display-name".into(), json!(&*name));
             data.insert("displayname".into(), json!(&*name));
         }
-        complete(data, first, last);
+        complete(data, &profile, true, first, last);
     }
     let mut parts = parts;
     parts.headers.remove(axum::http::header::CONTENT_LENGTH);
@@ -149,7 +149,7 @@ mod tests {
             "quota": { "used": 1, "total": 10, "free": 9, "relative": 10.0 }
         });
         let map = data.as_object_mut().unwrap();
-        complete(map, 5, 7);
+        complete(map, &Profile::default(), true, 5, 7);
         assert_eq!(map["id"], "Alice");
         assert_eq!(map["display-name"], "Alice Uppercase");
         assert_eq!(map["groups"], json!([]));
@@ -158,7 +158,13 @@ mod tests {
         assert_eq!(map["quota"]["quota"], 10);
         assert_eq!(map["quota"]["relative"], json!(10));
         let mut tiny = json!({ "quota": { "total": 10, "relative": 0.0012 } });
-        complete(tiny.as_object_mut().unwrap(), 0, 0);
+        complete(
+            tiny.as_object_mut().unwrap(),
+            &Profile::default(),
+            true,
+            0,
+            0,
+        );
         assert_eq!(tiny["quota"]["relative"], json!(0));
         assert!(map["notify_email"].is_null());
     }

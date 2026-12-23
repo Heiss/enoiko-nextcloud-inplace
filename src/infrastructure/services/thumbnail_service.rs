@@ -1054,7 +1054,8 @@ impl ThumbnailService {
     /// thumbnail — and the full-resolution bitmap (the dominant time/RAM cost)
     /// is never materialised. PNG/GIF/WebP (no DCT scaling) and unusual JPEG
     /// colour spaces (CMYK / 16-bit grey) fall back to a full decode.
-    fn decode_oriented(
+    // inplace seam: `inplace::previews` decodes with it.
+    pub(crate) fn decode_oriented(
         data: &[u8],
         target_long: u32,
     ) -> Result<image::DynamicImage, ThumbnailError> {

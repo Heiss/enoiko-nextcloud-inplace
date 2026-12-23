@@ -645,6 +645,8 @@ pub fn create_api_routes(app_state: &Arc<AppState>) -> GatedRouter<Arc<AppState>
         .nest("/recent", recent_router.policy(FILES))
         // inplace seam: one's own rules that tag files (src/inplace/flow/web.rs).
         .nest("/tag-rules", crate::inplace::flow::web::routes())
+        // inplace seam: what someone says about themselves (src/inplace/profile/web.rs).
+        .nest("/profile", crate::inplace::profile::web::routes())
         .nest("/notifications", notifications_router.policy(ACCOUNT));
 
     // Photos timeline endpoint — lists all image/video files sorted by capture date.
