@@ -584,7 +584,7 @@ class Seeder:
         share("/Photos", shareType=1, shareWith="family", permissions=15)
         share("/archive.zip", shareType=3)
         share("/Music", shareType=3, password="LinkSecret1!", label="For the band",
-              expireDate="2099-12-31")
+              expireDate="2099-12-31", permissions=31)
         # One mail to two people. The database has the second in the attributes.
         both = [{"scope": "shareWith", "key": "emails", "value": ["erin@example.com", "frank@example.com"]}]
         mailed = share("/Documents/letter.odt", shareType=4, shareWith="erin@example.com", attributes=json.dumps(both))

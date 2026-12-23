@@ -340,7 +340,7 @@ def shares(base: str, want: dict):
     check("waiting" not in out, "nothing waits any more", out)
     same([lines(x) for x in Client(base, "Alice", users["Alice"]["app_passwords"][0]).recent_contacts()],
          [lines(x) for x in users["Alice"]["recent_contacts"]], "old shares are not contacts of today")
-    for note in ("only take uploads", "looking but not downloading", "let recipients delete"):
+    for note in ("looking but not downloading", "let recipients delete"):
         check(note in out, f"the report says: {note}", out)
     same(sql(GRANTS).splitlines(), sorted([
         f"bob folder {ids['/Documents']} viewer by alice",
@@ -402,7 +402,7 @@ def shares(base: str, want: dict):
 
     print("  links keep their address, password, expiry date and limit")
     for s in (s for s in made if s["type"] == 3):
-        api, opens = f"{base}/api/s/{s['token']}", {"/Music": 401, "/dup": 404}.get(s["path"], 200)
+        api, opens = f"{base}/api/s/{s['token']}", 401 if s["password"] else 200
         same(fetch(api)[0], opens, f"link to {s['path']}")
         if s["password"]:
             same(fetch(f"{api}/verify", "POST", {"password": "Wrong-1!"})[0], 401, "wrong link password")
@@ -414,7 +414,28 @@ def shares(base: str, want: dict):
              " JOIN inplace.nc_share_meta m ON m.share_id = s.id"
              " JOIN storage.role_grants r ON r.subject_id = s.id ORDER BY 1"),
          "Music|||For the band||2099-12-31 23:59:59".replace("|||", "||0|")
-         + "\narchive.zip||0|||\nletter.odt||0|||\nplan.md|3|1||Please read|", "links in detail")
+         + "\narchive.zip||0|||\ndup||0|||\nletter.odt||0|||\nplan.md|3|1||Please read|", "links in detail")
+
+    # A link that only takes uploads was left out until links could be that;
+    # as a plain link it would show the folder. Sharing on got lost, too.
+    print("  links take uploads, and recipients share on, as before")
+    for s in (s for s in made if s["path"] != "/a" and s["by"] == "Alice"):
+        _, body = Client(base, "Alice", users["Alice"]["app_passwords"][0]).request(
+            "GET", f"/ocs/v2.php/apps/files_sharing/api/v1/shares?format=json&path={q(s['path'])}")
+        got = [d["permissions"] for d in json.loads(body)["ocs"]["data"]
+               if (d["share_type"], d.get("token")) == (s["type"], s["token"] if s["type"] else d.get("token"))]
+        # Between people, roles are coarser than Nextcloud's bits (nc-share-api).
+        bits = 31 if s["type"] in (3, 4) else 16
+        same([g & bits for g in got], [s["permissions"] & bits], f"what the share of {s['path']} allows")
+    drop = next(s["token"] for s in made if s["path"] == "/dup")
+    dav = f"{base}/public.php/dav/files/{drop}"
+    same(fetch(f"{dav}/one.bin")[0], 405, "a file drop shows nothing")
+    same(sql(f"SELECT COUNT(*) FROM storage.role_grants WHERE resource_id = '{folder['/dup']}'"
+             " AND subject_type::text = 'token'"), "0", "a file drop has no grant on the folder")
+    same(fetch(f"{dav}/dropped.txt", "PUT", {"dropped": True})[0], 201, "a file drop takes uploads")
+    alice = Client(base, "Alice", users["Alice"]["app_passwords"][0])
+    check("dup/dropped.txt" in alice.tree(), "Alice has what was dropped", "")
+    alice.delete_file("dup/dropped.txt")
 
     comments(base, want)
 
@@ -553,7 +574,7 @@ def scenario(server: Server, want: dict):
          "", "rules about groups wait for the groups")
     code, out = cli("shares", *FROM)
     same(code, 0, "shares with only Alice")
-    check("4 public links" in out and "waiting" in out and "bob" in out, "links come, bob's shares wait", out)
+    check("5 public links" in out and "waiting" in out and "bob" in out, "links come, bob's shares wait", out)
 
     print("a second import is refused; --replace starts over from stored content")
     c = Client(base, "Alice", users["Alice"]["app_passwords"][0])
