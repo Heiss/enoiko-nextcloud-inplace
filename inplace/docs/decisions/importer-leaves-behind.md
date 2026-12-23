@@ -34,7 +34,7 @@ The rest stays behind. A line below is the place to look before adding it.
 | `preferences` `activity/*`, `notifications_settings` | mails about activities stop | Enoiko sends mails of its own and has one switch for them |
 | `appconfig` `theming` `logoheader`, `favicon`, `disable-user-theming` | separate pictures for header and browser tab are gone | the apps are never told of them ([theming](nc-theming.md)) |
 | `preferences` `theming/*`, `files/grid_view`, sorting | the web pages start in Enoiko's look | Enoiko keeps look, view and order in the browser |
-| `preferences` `photos/*` | uploads into an album go to `/Photos` | the layer has no other folder for them |
+| `preferences` `photos/photosLocation` | uploads into an album go to `/Photos` | the layer has no other folder for them |
 | `reactions` | thumbs under a comment | the clients that show them are Talk and the web page |
 | `systemtag_group` | a tag that only some groups may assign can be assigned by admins only | the layer knows no groups on tags; this is the stricter reading |
 | `group_admin` | a group's administrator cannot manage it | Enoiko only has administrators of the whole server |

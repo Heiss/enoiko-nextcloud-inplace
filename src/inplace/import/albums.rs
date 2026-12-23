@@ -14,6 +14,7 @@ use super::report::Report;
 use super::source::{Arg, Source};
 use super::tags::Item;
 use super::target::Target;
+use crate::inplace::photos::library;
 
 /// One photo in one of the account's albums.
 pub struct Photo {
@@ -87,6 +88,49 @@ pub async fn photos(src: &Source, uid: &str, own: bool) -> Result<Vec<Photo>, St
             owner: r.opt("owner"),
         })
         .collect())
+}
+
+/// The folders the account chose for its photo page. Nobody's choice, where
+/// Nextcloud shows `/Photos` only, stays none: Enoiko then shows them all
+/// (decision `inplace/docs/decisions/photo-library.md`).
+pub async fn source_folders(
+    src: &Source,
+    dst: &Target,
+    uid: &str,
+    user: Uuid,
+    items: &HashMap<i64, Item>,
+    rep: &mut Report,
+) -> Result<(), String> {
+    let Some(stored) = src.preference(uid, "photos", "photosSourceFolders").await? else {
+        return Ok(());
+    };
+    let paths: Vec<String> = serde_json::from_str(&stored).unwrap_or_default();
+    let mut chosen = Vec::new();
+    for path in &paths {
+        let path = path.trim_matches('/');
+        if path.is_empty() {
+            return Ok(()); // everything
+        }
+        let found = src
+            .rows(
+                "SELECT int(f.fileid) AS fileid FROM {filecache} f \
+                 JOIN {storages} s ON s.numeric_id = f.storage WHERE s.id = ? AND f.path = ?",
+                &[
+                    Arg::S(&src.storage_key(uid)),
+                    Arg::S(&format!("files/{path}")),
+                ],
+            )
+            .await?;
+        match found.first().and_then(|f| items.get(&f.int("fileid"))) {
+            Some(Item::Folder(id)) => chosen.push(*id),
+            _ => rep.note(format!(
+                "the photo page does not look in '{path}', which is not a folder of the account's own"
+            )),
+        }
+    }
+    library::store_folders(&dst.pool, user, &chosen)
+        .await
+        .map_err(|e| format!("Enoiko database: {e}"))
 }
 
 /// `items`: Nextcloud fileid → what it became.

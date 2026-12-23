@@ -330,6 +330,9 @@ class Seeder:
             c.arrange("bare", hidden="")
         if uid == "Alice":
             c.set_picture((FIXTURES / "green-image.png").read_bytes())
+            c.request("PUT", "/index.php/apps/photos/api/v1/config/photosSourceFolders", ok=(200,),
+                      headers={"Content-Type": "application/json"},
+                      body=json.dumps({"value": json.dumps(["/Photos/2020", "/Documents"])}).encode())
             extras["lock"] = ["Documents/letter.odt", c.lock("Documents/letter.odt",
                                                              tree["Documents/letter.odt"]["fileid"])]
         if uid in ("Alice", "bob"):
