@@ -286,6 +286,9 @@ def own_settings(c: Client, user: dict, want: dict):
     same(user["language"], want["language"], f"{uid}: language")
     same(sql(f"SELECT ui_preferences ->> 'hide_dotfiles' {row}"), "false" if want["shows_hidden"] else "true",
          f"{uid}: hidden files")
+    same(sql("SELECT string_agg(fo.name, ',' ORDER BY fo.name) FROM inplace.photo_folders pf"
+             f" JOIN storage.folders fo ON fo.id = pf.folder_id WHERE pf.user_id = (SELECT id {row})"),
+         "2020,Documents" if uid == "Alice" else "", f"{uid}: folders the photo page looks in")
     paper = want["paperless"]
     same(sql(f"SELECT url, token FROM inplace.nc_paperless WHERE user_id = (SELECT id {row})"),
          f"{paper['url']}|{paper['token']}" if paper else "", f"{uid}: address and token of Paperless")

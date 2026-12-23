@@ -273,6 +273,7 @@ pub async fn import(
     reminders::import(src, dst, uid, user, &items, rep).await?;
     locks::import(src, dst, uid, user, &items, rep).await?;
     albums::import(src, dst, uid, user, &items, rep).await?;
+    albums::source_folders(src, dst, uid, user, &items, rep).await?;
 
     rep.bytes = run.bytes.load(Ordering::Relaxed);
     rep.reused = run.reused.load(Ordering::Relaxed);
