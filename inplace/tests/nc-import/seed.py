@@ -594,7 +594,7 @@ class Seeder:
                                     body=data, ok=(200,),
                                     headers={"Content-Type": "application/x-www-form-urlencoded"})
             d = json.loads(body)["ocs"]["data"]
-            self.expected["shares"].append({"path": path, "by": by.uid, "type": d["share_type"],
+            self.expected["shares"].append({"path": path, "by": by.uid, "type": d["share_type"], "id": d["id"],
                                             "fileid": d["file_source"],
                                             "with": d.get("share_with"), "token": d.get("token"),
                                             "permissions": d["permissions"], "label": d.get("label"),

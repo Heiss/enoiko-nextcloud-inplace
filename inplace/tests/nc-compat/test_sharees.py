@@ -17,9 +17,9 @@ OCS = {"OCS-APIRequest": "true"}
 API = "/ocs/v2.php/apps/files_sharing/api/v1/sharees"
 
 
-def _search(target, **params):
+def _search(target, api=API, **params):
     cred = target["users"]["bob"]
-    return requests.get(f"{target['base_url']}{API}", headers=OCS,
+    return requests.get(f"{target['base_url']}{api}", headers=OCS,
                         auth=(cred["login"], cred["app_password"]),
                         params={"format": "json", **params})
 
@@ -39,6 +39,16 @@ def test_users_by_name_with_their_nextcloud_uid(target):
     r = _search(target, search=alice[:3].lower(), itemType="file")
     d = r.json()["ocs"]["data"]
     assert alice in [u["value"]["shareWith"] for u in d["users"] + d["exact"]["users"]]
+
+
+def test_v1_answers_the_same(target):
+    """Scripts and Nextcloud's own Behat suites ask v1; Enoiko served only
+    v2 and answered v1 with 998, which failed nearly every sharees row."""
+    alice = target["users"]["Alice"]["login"]
+    r = _search(target, api=API.replace("/v2.php/", "/v1.php/"), search=alice.lower(), itemType="file")
+    assert r.status_code == 200 and r.json()["ocs"]["meta"]["statuscode"] == 100, r.text
+    exact = r.json()["ocs"]["data"]["exact"]["users"]
+    assert [u["value"] for u in exact] == [{"shareType": 0, "shareWith": alice}]
 
 
 def test_the_caller_is_not_offered(target):

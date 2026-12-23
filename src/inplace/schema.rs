@@ -993,6 +993,18 @@ const STEPS: &[(i32, &str)] = &[
             share_id UUID NOT NULL UNIQUE
          );",
     ),
+    (
+        33,
+        // nc_appconfig: Nextcloud's app config, the settings an
+        // administrator changes, by Nextcloud's own app ids and keys
+        // (src/inplace/app_config.rs). Strings, as in `oc_appconfig`.
+        "CREATE TABLE inplace.nc_appconfig (
+            appid       TEXT NOT NULL,
+            configkey   TEXT NOT NULL,
+            configvalue TEXT NOT NULL,
+            PRIMARY KEY (appid, configkey)
+         );",
+    ),
     // 100-199: the Nextcloud importer (src/inplace/import/).
     (
         100,

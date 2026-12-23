@@ -37,6 +37,7 @@ use crate::inplace::federation::outgoing;
 use crate::inplace::federation::reshare::{self as passed_on, PassedOn};
 use crate::inplace::link_rights;
 use crate::inplace::share_mail::{self, Sent};
+use crate::inplace::share_numbers;
 use crate::inplace::shares::{Meta, role_for, write_meta};
 use crate::inplace::{grant_rights, reshare};
 
@@ -60,6 +61,9 @@ const SHARE: i64 = 16;
 
 /// `oc_share.accepted`: the recipient declined.
 const REJECTED: i64 = 2;
+
+/// Room for the shares Nextcloud still makes while accounts move.
+const NUMBER_GAP: i64 = 1_000_000;
 
 /// Nextcloud's administrators; a role in Enoiko, not a group.
 const ADMIN_GROUP: &str = "admin";
@@ -143,6 +147,19 @@ impl Shared {
         }
         list("PROBLEM", &self.problems);
     }
+}
+
+/// Keep the numbers Enoiko gives shares above all of Nextcloud's. From the
+/// first account on: it may share before the shares come over. What was
+/// shared here before keeps its number, which other servers may know.
+pub async fn reserve_numbers(src: &Source, dst: &Target) -> Result<(), String> {
+    let highest = src
+        .rows("SELECT int(MAX(id)) AS n FROM {share}", &[])
+        .await?
+        .first()
+        .map_or(0, |r| r.int("n"));
+    dst.reserve_ids("inplace.nc_share_ids", "id", highest, NUMBER_GAP, &[])
+        .await
 }
 
 /// Why one item is not imported now.
@@ -542,16 +559,15 @@ impl Run<'_> {
             .set(by, subject, role_for(bits).into(), bits, resource, expires)
             .await?;
         if let Some(grant) = grant {
+            self.keep_number(grant, r).await?;
             grant_rights::write(&self.dst.pool, grant, bits)
                 .await
                 .map_err(|e| e.to_string())?;
-        }
-        if bits & SHARE != 0
-            && let Some(grant) = grant
-        {
-            reshare::allow(&self.dst.pool, grant, true)
-                .await
-                .map_err(|e| e.to_string())?;
+            if bits & SHARE != 0 {
+                reshare::allow(&self.dst.pool, grant, true)
+                    .await
+                    .map_err(|e| e.to_string())?;
+            }
         }
         if let Some(user) = recipient {
             self.place(user, resource, r.opt("file_target")).await?;
@@ -559,6 +575,13 @@ impl Run<'_> {
         self.record("share", id, by, recipient, Some(resource.id()))
             .await?;
         Ok(())
+    }
+
+    /// Clients name a share by its number, which stays.
+    async fn keep_number(&self, share: Uuid, r: &Rec) -> Result<(), String> {
+        share_numbers::adopt(&self.dst.pool, share, r.int("id"))
+            .await
+            .map_err(db)
     }
 
     /// Where one member has a group share. The share itself is reported with
@@ -693,12 +716,13 @@ impl Run<'_> {
             permissions: r.int("permissions"),
             created_at: DateTime::from_timestamp(r.int("stime"), 0).unwrap_or_default(),
         };
-        if !passed_on::adopt(&self.dst.pool, user, &kept)
+        let Some(share) = passed_on::adopt(&self.dst.pool, user, &kept)
             .await
             .map_err(db)?
-        {
+        else {
             return Err(GONE);
-        }
+        };
+        self.keep_number(share, r).await?;
         self.record("share", id, user, None, None).await?;
         Ok(())
     }
@@ -778,6 +802,7 @@ impl Run<'_> {
             note: r.text("note"),
             hide_download: r.int("hide_download") != 0,
         };
+        self.keep_number(share.id(), r).await?;
         write_meta(&self.dst.pool, share.id(), &meta)
             .await
             .map_err(db)?;

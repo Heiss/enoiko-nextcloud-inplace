@@ -230,6 +230,7 @@ async fn import(
     remember_instance(src, &dst).await?;
     oauth::clients(src, &dst).await?;
     sso::remember(src, &dst).await?;
+    shares::reserve_numbers(src, &dst).await?;
     if let Some(notes) = theming::import(src, &dst).await? {
         println!("name, colours and logo of the instance: taken over");
         report::list("note", &notes);

@@ -250,6 +250,96 @@ fn format_expire(t: DateTime<Utc>) -> String {
     format!("{} 23:59:59", day.format("%Y-%m-%d"))
 }
 
+/// Which of Nextcloud's expiry settings a new share falls under.
+#[derive(Clone, Copy)]
+pub(crate) enum Expiry {
+    /// Shares with people and groups.
+    Internal,
+    /// Links and shares by mail.
+    Link,
+}
+
+impl Expiry {
+    /// `(default on, enforced, days, the days a user chose)` in `core`.
+    fn keys(self) -> (&'static str, &'static str, &'static str, &'static str) {
+        match self {
+            Expiry::Internal => (
+                "shareapi_default_internal_expire_date",
+                "shareapi_enforce_internal_expire_date",
+                "shareapi_internal_expire_after_n_days",
+                "internal_defaultExpDays",
+            ),
+            Expiry::Link => (
+                "shareapi_default_expire_date",
+                "shareapi_enforce_expire_date",
+                "shareapi_expire_after_n_days",
+                "link_defaultExpDays",
+            ),
+        }
+    }
+}
+
+/// The expiry of a new share, as Nextcloud's share manager decides it
+/// from `expireDate` and the administrator's settings (app config): an
+/// empty `expireDate` asks for none, a missing one gets the default when
+/// one is configured, an enforced expiry must be there and within the
+/// days allowed. Stored as the first moment the share no longer works.
+pub(crate) async fn new_expiry(
+    state: &AppState,
+    kind: Expiry,
+    given: Option<&String>,
+) -> Result<Option<DateTime<Utc>>, (StatusCode, String)> {
+    let mut date = match given.map(|s| s.trim()).filter(|s| !s.is_empty()) {
+        Some(s) => Some(parse_expire(s).ok_or_else(|| {
+            (
+                StatusCode::NOT_FOUND,
+                "Invalid date. Format must be YYYY-MM-DD".to_owned(),
+            )
+        })?),
+        None => None,
+    };
+    let (default_key, enforce_key, days_key, chosen_key) = kind.keys();
+    let default_on = super::app_config::flag(state, "core", default_key, false).await;
+    let enforced = default_on && super::app_config::flag(state, "core", enforce_key, false).await;
+    let none_asked = given.is_some_and(|s| s.trim().is_empty());
+    if none_asked && !enforced {
+        return Ok(None);
+    }
+    let max_days = super::app_config::number(state, "core", days_key, 7).await;
+    let today = Utc::now().date_naive();
+    let start_of = |d: NaiveDate| d.and_hms_opt(0, 0, 0).map(|t| t.and_utc());
+    if let Some(t) = date
+        && start_of(today).is_some_and(|start| t <= start)
+    {
+        return Err((
+            StatusCode::NOT_FOUND,
+            "Expiration date is in the past".to_owned(),
+        ));
+    }
+    if date.is_none() && default_on {
+        let days = super::app_config::number(state, "core", chosen_key, max_days)
+            .await
+            .min(max_days);
+        date = start_of(today + chrono::Duration::days(days + 1));
+    }
+    if enforced {
+        let Some(t) = date else {
+            return Err((
+                StatusCode::FORBIDDEN,
+                "Expiration date is enforced".to_owned(),
+            ));
+        };
+        if start_of(today + chrono::Duration::days(max_days + 1)).is_some_and(|max| t > max) {
+            let unit = if max_days == 1 { "day" } else { "days" };
+            return Err((
+                StatusCode::NOT_FOUND,
+                format!("Cannot set expiration date more than {max_days} {unit} in the future"),
+            ));
+        }
+    }
+    Ok(date)
+}
+
 // ───────────────────────────── extra metadata ──────────────────────
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -1314,6 +1404,10 @@ async fn create_group_share(
     let Some(group) = ctx.group_named(with).await else {
         return invalid();
     };
+    let to = super::share_rules::To::Group(with);
+    if let Err(message) = super::share_rules::may_share(&ctx.state, ctx.session.user.id, to).await {
+        return ocs_error(uri, StatusCode::FORBIDDEN, message);
+    }
     grant_share(
         ctx,
         auth,
@@ -1371,6 +1465,10 @@ async fn create_user_share(
     if recipient == ctx.session.user.id {
         return ocs_error(uri, StatusCode::BAD_REQUEST, "You cannot share to yourself");
     }
+    let to = super::share_rules::To::User(recipient);
+    if let Err(message) = super::share_rules::may_share(&ctx.state, ctx.session.user.id, to).await {
+        return ocs_error(uri, StatusCode::FORBIDDEN, message);
+    }
     grant_share(
         ctx,
         auth,
@@ -1399,18 +1497,9 @@ async fn grant_share(
         Ok(bits) => bits,
         Err(why) => return ocs_error(uri, StatusCode::FORBIDDEN, why),
     };
-    let expires_at = match p.get("expireDate").filter(|s| !s.is_empty()) {
-        Some(s) => match parse_expire(s) {
-            Some(t) => Some(t),
-            None => {
-                return ocs_error(
-                    uri,
-                    StatusCode::NOT_FOUND,
-                    "Invalid date. Format must be YYYY-MM-DD",
-                );
-            }
-        },
-        None => None,
+    let expires_at = match new_expiry(&ctx.state, Expiry::Internal, p.get("expireDate")).await {
+        Ok(t) => t,
+        Err((status, message)) => return ocs_error(uri, status, &message),
     };
     let Ok(resource_id) = Uuid::parse_str(item_id) else {
         return ocs_error(
@@ -1803,6 +1892,15 @@ async fn create(
             "Only user, group, link and mail shares are supported on this server",
         );
     }
+    if let Err(message) = super::share_rules::may_share(
+        &ctx.state,
+        ctx.session.user.id,
+        super::share_rules::To::Anyone,
+    )
+    .await
+    {
+        return ocs_error(&uri, StatusCode::FORBIDDEN, message);
+    }
     if share_type == outgoing::SHARE_TYPE_REMOTE
         && let Some(m) = federated_reshare::mount_root(&ctx.state, ctx.session.user.id, path).await
     {
@@ -1872,18 +1970,9 @@ async fn create(
     } else {
         None
     };
-    let expires_at = match p.get("expireDate").filter(|s| !s.is_empty()) {
-        Some(s) => match parse_expire(s) {
-            Some(t) => Some(t),
-            None => {
-                return ocs_error(
-                    &uri,
-                    StatusCode::NOT_FOUND,
-                    "Invalid date. Format must be YYYY-MM-DD",
-                );
-            }
-        },
-        None => None,
+    let expires_at = match new_expiry(&ctx.state, Expiry::Link, p.get("expireDate")).await {
+        Ok(t) => t,
+        Err((status, message)) => return ocs_error(&uri, status, &message),
     };
     let dto = CreateShareDto {
         item_id,

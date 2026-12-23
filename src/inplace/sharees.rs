@@ -30,7 +30,39 @@ use super::federation::outgoing;
 use super::language::Language;
 use super::share_mail;
 use super::shares::{ocs, ocs_error};
+use crate::application::ports::scope_ports::{Access, Condition, Op, Scope};
+use crate::application::services::scope_table::{PolicyRegistry, Site};
 use crate::common::di::AppState;
+use crate::interfaces::nextcloud::basic_auth_middleware::basic_auth_middleware;
+
+/// v2 is upstream's route (seam in `interfaces/nextcloud/routes.rs`); v1,
+/// which scripts and Nextcloud's own suites use, is served here.
+const V1: &str = "/ocs/v1.php/apps/files_sharing/api/v1/sharees";
+
+pub fn routes(state: Arc<AppState>) -> axum::Router<Arc<AppState>> {
+    axum::Router::new()
+        .route(V1, axum::routing::get(search))
+        .route_layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            crate::interfaces::middleware::policy::policy_gate_layer,
+        ))
+        .layer(axum::middleware::from_fn_with_state(
+            state,
+            basic_auth_middleware,
+        ))
+}
+
+/// The same area as upstream declares for v2.
+pub fn declare_policies(reg: &mut PolicyRegistry) {
+    reg.declare(
+        Site::Exact(Op::Rest("GET", V1)),
+        vec![Condition::scope(Scope::Sharing, Access::ReadOnly)],
+    );
+}
+
+pub fn non_spec_ops() -> Vec<Op> {
+    vec![Op::Rest("GET", V1)]
+}
 use crate::interfaces::middleware::auth::AuthUser;
 
 const USER: i64 = 0;
@@ -85,12 +117,6 @@ struct Person {
 }
 
 impl Person {
-    fn exact(&self, search: &str) -> bool {
-        [&self.uid, &self.display, &self.email]
-            .iter()
-            .any(|v| v.eq_ignore_ascii_case(search))
-    }
-
     /// What tells two people of the same name apart.
     fn unique(&self) -> &str {
         if self.email.is_empty() {
@@ -253,33 +279,119 @@ async fn groups(state: &AppState, search: &str, limit: u32) -> Vec<String> {
 }
 
 /// The answer, split into exact and partial matches as Nextcloud does.
-fn answer(
-    q: &Query,
+/// People and groups the share sheet offers for `search`, exact matches
+/// apart, under Nextcloud's sharing settings (`share_rules`): nobody when
+/// the caller may not share; partial matches only while enumeration is on
+/// (only people sharing a group when so restricted); exact matches by the
+/// full-match switches; only group members and the caller's own groups
+/// when sharing is limited to them. Never the caller.
+#[derive(Default)]
+struct Found {
+    exact: Vec<Person>,
+    wide: Vec<Person>,
+    exact_groups: Vec<String>,
+    groups: Vec<String>,
+}
+
+async fn find(
+    state: &AppState,
     caller: Uuid,
-    people: &[Person],
-    groups: &[String],
-    contacts: &[Contact],
-) -> Value {
-    let (mut exact_users, mut users) = (Vec::new(), Vec::new());
-    if q.wants(USER) {
-        for p in people.iter().filter(|p| p.id != caller) {
-            if p.exact(&q.search) {
-                exact_users.push(p.entry());
-            } else {
-                users.push(p.entry());
+    search: &str,
+    limit: i64,
+    users: bool,
+    groups: bool,
+) -> Found {
+    let mut found = Found {
+        exact: Vec::new(),
+        wide: Vec::new(),
+        exact_groups: Vec::new(),
+        groups: Vec::new(),
+    };
+    if super::share_rules::sharing_disabled(state, caller).await {
+        return found;
+    }
+    let rules = super::share_rules::Enumeration::load(state).await;
+    let candidates = if users {
+        // One more than a page: the caller is dropped afterwards.
+        people(state, search, limit + 1).await
+    } else {
+        Vec::new()
+    };
+    let group_names = if groups && rules.group_sharing {
+        self::groups(state, search, limit as u32).await
+    } else {
+        Vec::new()
+    };
+    let needs_groups = rules.group_only || rules.to_group;
+    let memberships = match (needs_groups, state.db_pool.as_deref()) {
+        (true, Some(pool)) => {
+            let mut ids: Vec<Uuid> = candidates.iter().map(|p| p.id).collect();
+            ids.push(caller);
+            match super::share_rules::groups_of(pool, &ids).await {
+                Ok(m) => m,
+                // Without the groups, nobody is offered rather than everybody.
+                Err(e) => {
+                    tracing::warn!(target: "oxicloud::inplace", error = %e, "sharee groups failed");
+                    return found;
+                }
             }
         }
-    }
-    let (mut exact_groups, mut partial_groups) = (Vec::new(), Vec::new());
-    if q.wants(GROUP) {
-        for g in groups {
-            if g.eq_ignore_ascii_case(&q.search) {
-                exact_groups.push(group_entry(g));
+        _ => Default::default(),
+    };
+    let none = Default::default();
+    let mine = memberships.get(&caller).unwrap_or(&none);
+    let allowed: std::collections::HashSet<&String> = mine
+        .iter()
+        .filter(|g| !rules.group_only_except.contains(*g))
+        .collect();
+    let shares_group = |id: &Uuid, with: &std::collections::HashSet<&String>| {
+        memberships
+            .get(id)
+            .is_some_and(|gs| gs.iter().any(|g| with.contains(g)))
+    };
+    let lower = search.to_lowercase();
+    for p in candidates {
+        if p.id == caller || (rules.group_only && !shares_group(&p.id, &allowed)) {
+            continue;
+        }
+        let exact = rules.full_match
+            && !search.is_empty()
+            && ((rules.full_match_display && rules.display_matches(&p.display, search))
+                || (rules.full_match_uid && p.uid.to_lowercase() == lower)
+                || (rules.full_match_email && p.email.to_lowercase() == lower));
+        let wide = rules.enumerate
+            && if rules.to_group || rules.to_phone {
+                rules.to_group && shares_group(&p.id, &allowed)
             } else {
-                partial_groups.push(group_entry(g));
-            }
+                true
+            };
+        if exact {
+            found.exact.push(p);
+        } else if wide {
+            found.wide.push(p);
         }
     }
+    let own_only = rules.group_only || rules.to_group;
+    for g in group_names {
+        if own_only
+            && !(mine.contains(&g) && !(rules.group_only && rules.group_only_except.contains(&g)))
+        {
+            continue;
+        }
+        if g.to_lowercase() == lower {
+            found.exact_groups.push(g);
+        } else {
+            found.groups.push(g);
+        }
+    }
+    found
+}
+
+fn answer(q: &Query, found: &Found, contacts: &[Contact]) -> Value {
+    let exact_users: Vec<Value> = found.exact.iter().map(Person::entry).collect();
+    let users: Vec<Value> = found.wide.iter().map(Person::entry).collect();
+    let exact_groups: Vec<Value> = found.exact_groups.iter().map(|g| group_entry(g)).collect();
+    let partial_groups: Vec<Value> = found.groups.iter().map(|g| group_entry(g)).collect();
     let (mut exact_emails, mut emails) = (Vec::new(), Vec::new());
     if q.wants(share_mail::SHARE_TYPE_MAIL) {
         for c in contacts {
@@ -346,9 +458,17 @@ pub async fn complete(
         COMPLETE_LIMIT
     };
     let mut out = Vec::new();
+    let all = find(
+        &state,
+        user.id,
+        &q.search,
+        limit,
+        q.wants(USER),
+        q.wants(GROUP),
+    )
+    .await;
     if q.wants(USER) {
-        let mut found = people(&state, &q.search, limit + 1).await;
-        found.retain(|p| p.id != user.id);
+        let mut found: Vec<&Person> = all.exact.iter().chain(&all.wide).collect();
         found.truncate(limit as usize);
         let ids: Vec<Uuid> = found.iter().map(|p| p.id).collect();
         let statuses = match state.db_pool.as_deref() {
@@ -368,22 +488,17 @@ pub async fn complete(
         }));
     }
     if q.wants(GROUP) {
-        out.extend(
-            groups(&state, &q.search, limit as u32)
-                .await
-                .iter()
-                .map(|g| {
-                    json!({
-                        "id": g,
-                        "label": g,
-                        "icon": "",
-                        "source": "groups",
-                        "status": "",
-                        "subline": "",
-                        "shareWithDisplayNameUnique": "",
-                    })
-                }),
-        );
+        out.extend(all.exact_groups.iter().chain(&all.groups).map(|g| {
+            json!({
+                "id": g,
+                "label": g,
+                "icon": "",
+                "source": "groups",
+                "status": "",
+                "subline": "",
+                "shareWithDisplayNameUnique": "",
+            })
+        }));
     }
     if q.wants(share_mail::SHARE_TYPE_MAIL) {
         let same = |email: &str| email.eq_ignore_ascii_case(&q.search);
@@ -424,28 +539,23 @@ pub async fn search(State(state): State<Arc<AppState>>, user: AuthUser, uri: Uri
     if q.item_type.is_none() {
         return ocs_error(&uri, StatusCode::BAD_REQUEST, "Missing itemType");
     }
-    let people = if q.wants(USER) {
-        // One more than a page: the caller is dropped afterwards.
-        people(&state, &q.search, q.per_page + 1).await
-    } else {
-        Vec::new()
-    };
-    let groups = if q.wants(GROUP) {
-        groups(&state, &q.search, q.per_page as u32).await
-    } else {
-        Vec::new()
-    };
-    let contacts = if q.wants(share_mail::SHARE_TYPE_MAIL) {
+    let found = find(
+        &state,
+        user.id,
+        &q.search,
+        q.per_page,
+        q.wants(USER),
+        q.wants(GROUP),
+    )
+    .await;
+    let contacts = if q.wants(share_mail::SHARE_TYPE_MAIL)
+        && !super::share_rules::sharing_disabled(&state, user.id).await
+    {
         contacts(&state, user.id, &q.search, q.per_page).await
     } else {
         Vec::new()
     };
-    ocs(
-        &uri,
-        StatusCode::OK,
-        "",
-        answer(&q, user.id, &people, &groups, &contacts),
-    )
+    ocs(&uri, StatusCode::OK, "", answer(&q, &found, &contacts))
 }
 
 #[cfg(test)]
@@ -485,20 +595,19 @@ mod tests {
     fn nextcloud_uids_and_exact_matches() {
         let alice = person("Alice", "Alice Uppercase", "alice@example.com");
         let admin = person("admin", "admin", "admin@example.com");
-        let me = person("bob", "bob", "bob@example.com");
         let q = Query {
             search: "alice".into(),
             item_type: Some("file".into()),
             share_types: vec![],
             per_page: 200,
         };
-        let v = answer(
-            &q,
-            me.id,
-            &[alice, admin, me.clone()],
-            &["admins".into()],
-            &[],
-        );
+        let found = Found {
+            exact: vec![alice],
+            wide: vec![admin],
+            exact_groups: vec![],
+            groups: vec!["admins".into()],
+        };
+        let v = answer(&q, &found, &[]);
         assert_eq!(v["exact"]["users"][0]["value"]["shareWith"], "Alice");
         assert_eq!(v["exact"]["users"][0]["label"], "Alice Uppercase");
         assert_eq!(
@@ -511,21 +620,16 @@ mod tests {
             json!({"shareType": 1, "shareWith": "admins"})
         );
         assert!(v["exact"]["emails"].as_array().unwrap().is_empty());
-        let all = v.to_string();
-        assert!(
-            !all.contains("\"bob\""),
-            "the caller is never offered: {all}"
-        );
     }
 
     #[test]
     fn a_typed_cloud_id_is_a_remote() {
         let q = Query::parse(&"/x?search=bob@peer.example&shareType[]=6".parse().unwrap());
-        let v = answer(&q, Uuid::new_v4(), &[], &[], &[]);
+        let v = answer(&q, &Found::default(), &[]);
         assert_eq!(v["exact"]["remotes"][0]["value"]["shareType"], 6);
         assert_eq!(v["exact"]["remotes"][0]["label"], "bob (peer.example)");
         let q = Query::parse(&"/x?search=bob@peer.example&shareType[]=0".parse().unwrap());
-        let v = answer(&q, Uuid::new_v4(), &[], &[], &[]);
+        let v = answer(&q, &Found::default(), &[]);
         assert!(v["exact"]["remotes"].as_array().unwrap().is_empty());
     }
 
@@ -537,7 +641,7 @@ mod tests {
             share_types: vec![],
             per_page: 200,
         };
-        let v = answer(&q, Uuid::new_v4(), &[], &[], &[]);
+        let v = answer(&q, &Found::default(), &[]);
         assert_eq!(
             v["exact"]["emails"][0]["value"],
             json!({"shareType": 4, "shareWith": "carol@example.com"})
@@ -547,7 +651,7 @@ mod tests {
             ..q
         };
         assert!(
-            answer(&q, Uuid::new_v4(), &[], &[], &[])["exact"]["emails"]
+            answer(&q, &Found::default(), &[])["exact"]["emails"]
                 .as_array()
                 .unwrap()
                 .is_empty()
@@ -569,20 +673,14 @@ mod tests {
             share_types: vec![],
             per_page: 200,
         };
-        let v = answer(
-            &q("leon"),
-            Uuid::new_v4(),
-            &[],
-            &[],
-            std::slice::from_ref(&leon),
-        );
+        let v = answer(&q("leon"), &Found::default(), std::slice::from_ref(&leon));
         assert_eq!(v["emails"][0]["label"], "Leon Green (leon@example.com)");
         assert_eq!(v["emails"][0]["uuid"], "c1");
         assert_eq!(
             v["emails"][0]["value"],
             json!({"shareType": 4, "shareWith": "leon@example.com"})
         );
-        let v = answer(&q("leon@example.com"), Uuid::new_v4(), &[], &[], &[leon]);
+        let v = answer(&q("leon@example.com"), &Found::default(), &[leon]);
         assert_eq!(v["exact"]["emails"].as_array().unwrap().len(), 1);
         assert_eq!(v["exact"]["emails"][0]["name"], "Leon Green");
         assert!(v["emails"].as_array().unwrap().is_empty());

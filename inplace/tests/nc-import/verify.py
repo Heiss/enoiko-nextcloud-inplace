@@ -428,13 +428,16 @@ def shares(base: str, want: dict):
 
     # A link that only takes uploads was left out until links could be that;
     # as a plain link it would show the folder. Sharing on got lost, too.
-    print("  links take uploads, and recipients share on, as before")
+    # Clients and scripts name a share by it; Enoiko's own ids are not numbers.
+    print("  links take uploads, and recipients share on, as before, under the same numbers")
     for s in (s for s in made if s["path"] != "/a" and s["by"] == "Alice"):
         _, body = Client(base, "Alice", users["Alice"]["app_passwords"][0]).request(
             "GET", f"/ocs/v2.php/apps/files_sharing/api/v1/shares?format=json&path={q(s['path'])}")
         got = [d["permissions"] for d in json.loads(body)["ocs"]["data"]
                if (d["share_type"], d.get("token")) == (s["type"], s["token"] if s["type"] else d.get("token"))]
         same(got, [s["permissions"]], f"what the share of {s['path']} allows")
+        check(s["id"] in [d["id"] for d in json.loads(body)["ocs"]["data"]], f"the share of {s['path']} keeps its number",
+              body.decode())
     drop = next(s["token"] for s in made if s["path"] == "/dup")
     dav = f"{base}/public.php/dav/files/{drop}"
     same(fetch(f"{dav}/one.bin")[0], 405, "a file drop shows nothing")
@@ -459,7 +462,9 @@ def shares(base: str, want: dict):
                             headers={"Content-Type": "application/x-www-form-urlencoded"})
     same(s, 200, "an imported app password may share")
     if s == 200:
-        alice.request("DELETE", f"{api}/{json.loads(body)['ocs']['data']['id']}", ok=(200,))
+        new = json.loads(body)["ocs"]["data"]["id"]
+        check(int(new) > 1_000_000, "new shares have numbers Nextcloud never gave", new)
+        alice.request("DELETE", f"{api}/{new}", ok=(200,))
 
     print("  a second run changes nothing, also not what was changed in Enoiko")
     sql(f"DELETE FROM storage.role_grants WHERE resource_id = '{folder['/Documents']}'")
@@ -484,8 +489,8 @@ def federated(base: str, want: dict):
             _, body = by.request("GET", f"{api}/shares?format=json&reshares={reshares}&path={q(path)}")
             return {s["share_with"]: s for s in json.loads(body)["ocs"]["data"] if s["share_type"] == 6}
         shares = sent()
-        same({w: (s["token"], s["permissions"]) for w, s in shares.items()},
-             {s["with"]: (s["token"], 19) for s in want["federated"]["sent"]}, "shares with another server")
+        same({w: (s["id"], s["token"], s["permissions"]) for w, s in shares.items()},
+             {s["with"]: (s["id"], s["token"], 19) for s in want["federated"]["sent"]}, "shares with another server")
         carla, dora = want["federated"]["sent"]
         same(fetch(f"{base}/public.php/webdav/", "PROPFIND", headers={
             "Depth": "0", "Authorization": "Basic " + base64.b64encode(f"{carla['token']}:".encode()).decode()})[0],
@@ -497,7 +502,8 @@ def federated(base: str, want: dict):
         # Three servers: Carla passed Alice's file on, gina what came from there.
         erik, fritz, henry, ida = (want["federated"]["passed_on"][w] for w in ("erik", "fritz", "henry", "ida"))
         passed = sent(reshares="true")
-        same({w: s["token"] for w, s in passed.items()}, {s["with"]: s["token"] for s in (carla, erik, fritz)},
+        same({w: (s["id"], s["token"]) for w, s in passed.items()},
+             {s["with"]: (s["id"], s["token"]) for s in (carla, erik, fritz)},
              "what an account elsewhere passed on is Alice's to see")
         same(other.tell(base, "RESHARE_UNDO", erik["id"], erik["token"]), 201, "they take it back")
         alice.request("DELETE", f"{api}/shares/{passed[fritz['with']]['id']}", ok=(200,))
@@ -512,7 +518,8 @@ def federated(base: str, want: dict):
         _, body = gina.request("GET", f"{gina.files}/From%20afar/hello.txt")
         same(body, FILE, "a file on another server")
         mine = sent(gina, "/From afar")
-        same({w: s["token"] for w, s in mine.items()}, {s["with"]: s["token"] for s in (henry, ida)},
+        same({w: (s["id"], s["token"]) for w, s in mine.items()},
+             {s["with"]: (s["id"], s["token"]) for s in (henry, ida)},
              "what gina passed on")
         gina.request("DELETE", f"{api}/shares/{mine[ida['with']]['id']}", ok=(200,))
         same(other.tell(base, "RESHARE_UNDO", henry["id"], henry["token"]), 201, "the owner's server takes it back")

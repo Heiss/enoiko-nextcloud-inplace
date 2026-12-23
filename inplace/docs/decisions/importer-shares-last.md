@@ -35,6 +35,11 @@ shared with it.
 [share API](nc-share-api.md) gives the same permission bits, made by whoever
 made them there, with their expiry date. Recipients are not notified.
 
+**Every share keeps its number**, by which clients and scripts name it
+(`inplace.nc_share_ids`). Numbers Enoiko gives itself start a million above
+Nextcloud's highest, from the first account on. Where two of Nextcloud's
+shares became one grant, the first one's number counts.
+
 **Public links keep their address**: the token, password (Argon2 hash),
 expiry date, label, note and download limit with its count, and what
 visitors may do, up to only uploading
