@@ -45,9 +45,15 @@ pub async fn groups_of(
     Ok(out)
 }
 
+/// The settings that are lists of groups.
+pub(in crate::inplace) const GROUP_LISTS: [&str; 2] = [
+    "shareapi_exclude_groups_list",
+    "shareapi_only_share_with_group_members_exclude_group_list",
+];
+
 /// A list of group names as Nextcloud stores one: a JSON array, or a
 /// comma list as older versions (and scripts) wrote it.
-fn group_list(raw: &str) -> HashSet<String> {
+pub(in crate::inplace) fn group_list(raw: &str) -> HashSet<String> {
     if let Ok(list) = serde_json::from_str::<Vec<String>>(raw) {
         return list.into_iter().collect();
     }

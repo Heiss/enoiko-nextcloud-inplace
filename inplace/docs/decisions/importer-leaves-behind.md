@@ -33,6 +33,7 @@ The rest stays behind. A line below is the place to look before adding it.
 | `notifications`, `notifications_webpush` | the list in the apps starts empty | nearly all are about events the activity stream has too; their buttons lead to Nextcloud's own API |
 | `preferences` `activity/*`, `notifications_settings` | mails about activities stop | Enoiko sends mails of its own and has one switch for them |
 | `appconfig` `theming` `logoheader`, `favicon`, `disable-user-theming` | separate pictures for header and browser tab are gone | the apps are never told of them ([theming](nc-theming.md)) |
+| `appconfig` `core` `shareapi_*` not in [`ACTED_ON`](nc-app-config.md) | a rule such as a required password for links is no longer enforced | Enoiko does not act on it yet; stored, it would look as if it did |
 | `preferences` `theming/*`, `files/grid_view`, sorting | the web pages start in Enoiko's look | Enoiko keeps look, view and order in the browser |
 | `preferences` `photos/photosLocation` | uploads into an album go to `/Photos` | the layer has no other folder for them |
 | `reactions` | thumbs under a comment | the clients that show them are Talk and the web page |

@@ -14,6 +14,7 @@ use uuid::Uuid;
 
 use super::account;
 use super::activity;
+use super::admin_settings;
 use super::albums::{self, Collaborator, Photo};
 use super::comments;
 use super::favorites;
@@ -314,11 +315,11 @@ impl Run<'_> {
             .iter()
             .map(|r| r.text("share_with"))
             .collect();
+        let listed = admin_settings::listed_groups(&self.dst.pool).await?;
+        let admin = shared_with.contains(ADMIN_GROUP) || listed.contains(ADMIN_GROUP);
         for r in rows {
             let gid = r.text("gid");
-            if self.groups.contains_key(&gid)
-                || (gid == ADMIN_GROUP && !shared_with.contains(ADMIN_GROUP))
-            {
+            if self.groups.contains_key(&gid) || (gid == ADMIN_GROUP && !admin) {
                 continue;
             }
             let made = self.group(&gid, r.opt("displayname")).await;
@@ -360,6 +361,9 @@ impl Run<'_> {
             .create(&group)
             .await
             .map_err(|e| e.to_string())?;
+        if name != gid {
+            admin_settings::rename_group(&self.dst.pool, gid, &name).await?;
+        }
         sqlx::query("INSERT INTO inplace.nc_import_groups (gid, group_id) VALUES ($1, $2)")
             .bind(gid)
             .bind(group.id)
