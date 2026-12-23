@@ -925,6 +925,20 @@ const STEPS: &[(i32, &str)] = &[
          );
          CREATE INDEX nc_remote_shares_user ON inplace.nc_remote_shares (user_id, accepted);",
     ),
+    (
+        29,
+        // nc_federated_shares: shares made here with an account on another
+        // server (src/inplace/federation/outgoing.rs). Each is a link (its
+        // token is the shared secret) plus whom it went to and where that
+        // server's OCM endpoint is; gone with the link.
+        "CREATE TABLE inplace.nc_federated_shares (
+            share_id   UUID PRIMARY KEY REFERENCES storage.shares (id) ON DELETE CASCADE,
+            share_with TEXT NOT NULL,
+            endpoint   TEXT NOT NULL,
+            accepted   BOOLEAN NOT NULL DEFAULT false,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+         );",
+    ),
     // 100-199: the Nextcloud importer (src/inplace/import/).
     (
         100,

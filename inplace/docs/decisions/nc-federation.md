@@ -90,8 +90,8 @@ the capability turning true only at the end:
    carries the base URL's own scheme, so a peer reaching an http test
    instance can fetch it. The switches are
    `ENOIKO_NEXTCLOUD_FEDERATION_INCOMING` / `_OUTGOING` (default on, as in
-   Nextcloud), but each direction stays off until its step is built, and
-   answers as the reference does when switched off.
+   Nextcloud); switched off, each direction answers as the reference
+   does.
 2. **Incoming** (built:
    `src/inplace/federation/incoming.rs`, `remote_shares.rs`, layer schema
    step 28): `POST /ocm/shares` checks the signature against the key the
@@ -118,12 +118,25 @@ the capability turning true only at the end:
    is on from this step. Outbound calls go through
    `src/inplace/outbound.rs` (public addresses only unless
    `ENOIKO_NEXTCLOUD_ALLOW_LOCAL_REMOTE_SERVERS`, no redirects).
-3. **Outgoing**: shareType 6 creates a link-like grant with its own
-   token, sent to the remote `/ocm/shares`; `public.php/webdav` must be
-   served for the token (shared with the link-upload work of the photo
-   thread, decision `nc-resharing-and-link-uploads.md`).
-4. **Lifecycle**: unshare, permission change and decline notifications
-   both ways (`/ocm/notifications`), reshares of remote shares.
+3. **Outgoing** (built, `src/inplace/federation/outgoing.rs`,
+   `shareinfo.rs`, layer schema step 29): `shareType=6` makes a link
+   (its token is the shared secret, its rights 31 on a folder and 19 on a
+   file unless asked otherwise) and offers it to the server the cloud id
+   names, at the endpoint that server's discovery publishes, which must be
+   on the same host; a server that cannot be found or does not take it
+   withdraws the share (403 `Failed to create share.`). Deleting the share
+   sends `SHARE_UNSHARED`; the other server's `SHARE_ACCEPTED` is recorded
+   and its `SHARE_DECLINED` removes the share, each accepted only from the
+   host the share went to, with the token. The sharee search offers a
+   typed cloud id under `exact.remotes` (also while switched off, as the
+   reference does). `POST /index.php/apps/files_sharing/shareinfo?t=`
+   answers from the link's `/public.php/webdav`, so a password, an expiry
+   and the visitor rate limit hold; unknown tokens are 404, wrong
+   passwords 403, at most 5000 entries. Measured: the reference sends
+   nothing on a permission change, and neither does this.
+4. **Lifecycle**: what is left of it after steps 2 and 3 is resharing a
+   share received from another server (`REQUEST_RESHARE` to its owner)
+   and moving folders across a mount's edge.
 
 Security: incoming requests are accepted only when signed by the key the
 sender's discovery publishes; the trusted-servers list (`federation` app)

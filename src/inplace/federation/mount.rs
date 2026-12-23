@@ -43,7 +43,7 @@ const OCS: &str = "http://open-collaboration-services.org/ns";
 
 /// What is asked of the sender for every entry: enough to answer any
 /// property the reference answers on a remote mount.
-const ASK: &str = r#"<?xml version="1.0"?><d:propfind xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns" xmlns:ocs="http://open-collaboration-services.org/ns"><d:prop><d:getetag/><d:resourcetype/><d:getlastmodified/><d:getcontentlength/><d:getcontenttype/><oc:size/><oc:permissions/><ocs:share-permissions/></d:prop></d:propfind>"#;
+pub(super) const ASK: &str = r#"<?xml version="1.0"?><d:propfind xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns" xmlns:ocs="http://open-collaboration-services.org/ns"><d:prop><d:displayname/><oc:fileid/><d:getetag/><d:resourcetype/><d:getlastmodified/><d:getcontentlength/><d:getcontenttype/><oc:size/><oc:permissions/><ocs:share-permissions/></d:prop></d:propfind>"#;
 
 /// How long a PROPFIND at the sender may take before the mount counts as
 /// unreachable (a listing of the folder holding it must still answer).
@@ -125,21 +125,24 @@ fn find<'a>(mounts: &'a [Mount], path: &'a str) -> Option<(&'a Mount, &'a str)> 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub(super) struct Entry {
     /// The path inside the share, decoded, without slashes at either end.
-    path: String,
-    etag: Option<String>,
-    is_dir: bool,
-    modified: Option<String>,
-    length: Option<String>,
-    content_type: Option<String>,
-    size: Option<String>,
-    permissions: Option<String>,
-    share_permissions: Option<String>,
+    pub(super) path: String,
+    pub(super) etag: Option<String>,
+    pub(super) is_dir: bool,
+    pub(super) modified: Option<String>,
+    pub(super) length: Option<String>,
+    pub(super) content_type: Option<String>,
+    pub(super) size: Option<String>,
+    pub(super) permissions: Option<String>,
+    pub(super) share_permissions: Option<String>,
+    /// The sender's own number for it.
+    pub(super) fileid: Option<String>,
+    pub(super) name: Option<String>,
 }
 
 impl Entry {
     /// The share's permissions as the sender grants them (Nextcloud's
     /// bits: read 1, update 2, create 4, delete 8, share 16).
-    fn granted(&self) -> u32 {
+    pub(super) fn granted(&self) -> u32 {
         if let Some(p) = self
             .share_permissions
             .as_deref()
@@ -304,6 +307,8 @@ pub(super) fn parse(body: &[u8], prefix: &str) -> Vec<Entry> {
                                     (DAV, "getcontenttype") => &mut en.content_type,
                                     (OC, "size") => &mut en.size,
                                     (OC, "permissions") => &mut en.permissions,
+                                    (OC, "fileid") => &mut en.fileid,
+                                    (DAV, "displayname") => &mut en.name,
                                     (OCS, "share-permissions") => &mut en.share_permissions,
                                     (DAV, "resourcetype") => {
                                         en.is_dir = v == "collection";

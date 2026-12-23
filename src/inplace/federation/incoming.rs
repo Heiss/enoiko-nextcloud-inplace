@@ -88,12 +88,30 @@ fn origin(url: &str) -> Option<(String, String)> {
 /// origin of `key_id`. The key must be published under that very id.
 async fn published(key_id: &str) -> Option<(RsaPublicKey, String, String)> {
     let (base, host) = origin(key_id)?;
+    let d = discovery(&base).await?;
+    let key = &d["publicKey"];
+    if key["keyId"].as_str() != Some(key_id) {
+        return None;
+    }
+    let pem = key["publicKeyPem"].as_str()?;
+    let public = RsaPublicKey::from_public_key_pem(pem).ok()?;
+    let endpoint = d["endPoint"].as_str()?.trim_end_matches('/').to_owned();
+    Some((public, endpoint, host))
+}
+
+/// A server's OCM discovery document (`base` is `scheme://host[/path]`),
+/// from `/.well-known/ocm` or the older `/ocm-provider/`, as the reference
+/// looks for it.
+pub(super) async fn discovery(base: &str) -> Option<Value> {
+    let base = base.trim_end_matches('/');
     for path in ["/.well-known/ocm", "/ocm-provider/"] {
         let url = reqwest::Url::parse(&format!("{base}{path}")).ok()?;
-        if !crate::inplace::outbound::host_permitted(
-            &url,
-            crate::inplace::outbound::allow_local_remote_servers(),
-        ) {
+        if !matches!(url.scheme(), "http" | "https")
+            || !crate::inplace::outbound::host_permitted(
+                &url,
+                crate::inplace::outbound::allow_local_remote_servers(),
+            )
+        {
             return None;
         }
         let Ok(answer) = crate::inplace::outbound::REMOTE_SERVERS
@@ -104,17 +122,11 @@ async fn published(key_id: &str) -> Option<(RsaPublicKey, String, String)> {
         else {
             continue;
         };
-        let Ok(d) = answer.json::<Value>().await else {
-            continue;
-        };
-        let key = &d["publicKey"];
-        if key["keyId"].as_str() != Some(key_id) {
-            return None;
+        if let Ok(d) = answer.json::<Value>().await
+            && d["endPoint"].is_string()
+        {
+            return Some(d);
         }
-        let pem = key["publicKeyPem"].as_str()?;
-        let public = RsaPublicKey::from_public_key_pem(pem).ok()?;
-        let endpoint = d["endPoint"].as_str()?.trim_end_matches('/').to_owned();
-        return Some((public, endpoint, host));
     }
     None
 }
@@ -173,7 +185,7 @@ fn cloud_host(cloud_id: &str) -> Option<&str> {
 
 /// The server of a cloud id, as Nextcloud stores `remote`: with scheme
 /// (https unless the id says http) and a trailing slash.
-fn remote_of(cloud_id: &str) -> Option<String> {
+pub(super) fn remote_of(cloud_id: &str) -> Option<String> {
     let (_, host) = cloud_id.rsplit_once('@')?;
     let base = if host.starts_with("http://") || host.starts_with("https://") {
         host.trim_end_matches('/').to_owned()
@@ -396,6 +408,27 @@ pub(super) async fn receive_notification(state: Arc<AppState>, req: Request) -> 
                 ),
                 Err(e) => {
                     tracing::error!(target: "oxicloud::nc", "federation unshare: {e}");
+                    internal_error()
+                }
+            }
+        }
+        Some(kind @ ("SHARE_ACCEPTED" | "SHARE_DECLINED")) => {
+            let (Some(provider_id), Some(secret)) = (
+                text(&n, "providerId"),
+                text(&n["notification"], "sharedSecret"),
+            ) else {
+                return validation("Missing arguments");
+            };
+            match super::outgoing::answered(&state, &pool, &peer, provider_id, secret, kind).await {
+                Ok(true) => (StatusCode::CREATED, Json(json!([]))).into_response(),
+                Ok(false) => refuse(
+                    "federation.notification_rejected",
+                    "unknown_share",
+                    &peer.host,
+                    &format!("Internal error at {base}"),
+                ),
+                Err(e) => {
+                    tracing::error!(target: "oxicloud::nc", "federation {kind}: {e}");
                     internal_error()
                 }
             }

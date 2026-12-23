@@ -1,8 +1,6 @@
 //! Federated sharing with other Nextcloud servers (federatedfilesharing,
 //! cloud_federation_api), built in steps (decision `nc-federation.md`).
 //!
-//! This first step gives the server its federation identity:
-//!
 //! * OCM discovery at `/.well-known/ocm` and `/ocm-provider`, as the
 //!   reference answers it, with the server's public key
 //!   ([`keys`]) for the draft-cavage signatures peers check
@@ -10,18 +8,19 @@
 //!   say; so does this layer.
 //! * Nextcloud's two switches, `incoming_server2server_share_enabled` and
 //!   `outgoing_server2server_share_enabled`, here
-//!   `ENOIKO_NEXTCLOUD_FEDERATION_INCOMING` / `_OUTGOING`. Until the
-//!   steps that build each direction land they stay off whatever the
-//!   environment says, and the endpoints answer exactly what the reference
-//!   answers with the switch off. `ENOIKO_NEXTCLOUD_FEDERATION_UNFINISHED=1`
-//!   treats the unfinished directions as built: for the test suite only.
-//!
-//! Step 2 (incoming shares) is in [`incoming`] and [`remote_shares`].
+//!   `ENOIKO_NEXTCLOUD_FEDERATION_INCOMING` / `_OUTGOING`, on unless set
+//!   to `no`, `false` or `0`, as in Nextcloud; switched off, the endpoints
+//!   answer exactly what the reference answers.
+//! * Shares from other servers: [`incoming`], [`remote_shares`], mounted
+//!   by [`mount`].
+//! * Shares with other servers: [`outgoing`], read back by [`shareinfo`].
 
 pub mod incoming;
 pub mod keys;
 pub mod mount;
+pub mod outgoing;
 pub mod remote_shares;
+pub mod shareinfo;
 pub mod signature;
 
 use std::sync::Arc;
@@ -37,14 +36,6 @@ use serde_json::{Value, json};
 
 use crate::common::di::AppState;
 
-/// Whether each direction is built yet. Flipped by the step that builds it.
-const INCOMING_BUILT: bool = true;
-const OUTGOING_BUILT: bool = false;
-
-fn unfinished_allowed() -> bool {
-    std::env::var("ENOIKO_NEXTCLOUD_FEDERATION_UNFINISHED").is_ok_and(|v| v == "1")
-}
-
 fn switch(name: &str) -> bool {
     // Nextcloud's default for both is on.
     std::env::var(name).map_or(true, |v| !matches!(v.as_str(), "no" | "false" | "0"))
@@ -52,12 +43,12 @@ fn switch(name: &str) -> bool {
 
 /// Nextcloud's `incoming_server2server_share_enabled`.
 pub fn incoming() -> bool {
-    (INCOMING_BUILT || unfinished_allowed()) && switch("ENOIKO_NEXTCLOUD_FEDERATION_INCOMING")
+    switch("ENOIKO_NEXTCLOUD_FEDERATION_INCOMING")
 }
 
 /// Nextcloud's `outgoing_server2server_share_enabled`.
 pub fn outgoing() -> bool {
-    (OUTGOING_BUILT || unfinished_allowed()) && switch("ENOIKO_NEXTCLOUD_FEDERATION_OUTGOING")
+    switch("ENOIKO_NEXTCLOUD_FEDERATION_OUTGOING")
 }
 
 /// `uid@host`, Nextcloud's cloud id: the host without `https://`, an
@@ -84,6 +75,7 @@ pub fn public_routes() -> Router<Arc<AppState>> {
         .route("/index.php/ocm/shares", post(receive_share))
         .route("/ocm/notifications", post(receive_notification))
         .route("/index.php/ocm/notifications", post(receive_notification))
+        .merge(shareinfo::public_routes())
 }
 
 fn base(state: &AppState) -> String {
@@ -209,11 +201,5 @@ mod tests {
             .filter_map(Value::as_str)
             .collect();
         assert!(!caps.contains(&"http-sig") && !caps.contains(&"exchange-token"));
-    }
-
-    #[test]
-    fn unbuilt_directions_stay_off() {
-        assert!(!incoming() || INCOMING_BUILT || unfinished_allowed());
-        assert!(!outgoing() || OUTGOING_BUILT || unfinished_allowed());
     }
 }

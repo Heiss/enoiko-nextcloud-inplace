@@ -97,8 +97,6 @@ ENOIKO_NEXTCLOUD_ALLOW_LOCAL_REMOTE_SERVERS=true
 OXICLOUD_TRUST_PROXY_CIDR=127.0.0.1/32
 # Rules may run commands; test_flow_scripts.py has some.
 ENOIKO_NEXTCLOUD_FLOW_SCRIPTS=true
-# Federation directions still being built are tested before they ship.
-ENOIKO_NEXTCLOUD_FEDERATION_UNFINISHED=1
 set +a
 
 # shellcheck source=../../../tests/common/wipe-storage.sh
