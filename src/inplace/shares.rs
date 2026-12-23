@@ -254,6 +254,8 @@ fn format_expire(t: DateTime<Utc>) -> String {
 pub(crate) enum Expiry {
     /// Shares with people and groups.
     Internal,
+    /// Shares with another server.
+    Remote,
     /// Links and shares by mail.
     Link,
 }
@@ -267,6 +269,12 @@ impl Expiry {
                 "shareapi_enforce_internal_expire_date",
                 "shareapi_internal_expire_after_n_days",
                 "internal_defaultExpDays",
+            ),
+            Expiry::Remote => (
+                "shareapi_default_remote_expire_date",
+                "shareapi_enforce_remote_expire_date",
+                "shareapi_remote_expire_after_n_days",
+                "remote_defaultExpDays",
             ),
             Expiry::Link => (
                 "shareapi_default_expire_date",
@@ -1908,10 +1916,23 @@ async fn create(
     } else {
         None
     };
-    let expires_at = match new_expiry(&ctx.state, Expiry::Link, p.get("expireDate")).await {
+    let kind = if remote { Expiry::Remote } else { Expiry::Link };
+    let expires_at = match new_expiry(&ctx.state, kind, p.get("expireDate")).await {
         Ok(t) => t,
         Err((status, message)) => return ocs_error(&uri, status, &message),
     };
+    // Links and shares by mail, as Nextcloud enforces it.
+    if !remote
+        && p.get("password").is_none_or(|s| s.is_empty())
+        && super::app_config::flag(&ctx.state, "core", "shareapi_enforce_links_password", false)
+            .await
+    {
+        return ocs_error(
+            &uri,
+            StatusCode::FORBIDDEN,
+            "Passwords are enforced for link and mail shares",
+        );
+    }
     let dto = CreateShareDto {
         item_id,
         item_name: Some(item.name.clone()),
@@ -2389,6 +2410,13 @@ async fn update(
         },
         None => None,
     };
+    // Removing the password of a link while passwords are enforced.
+    if p.get("password").is_some_and(|s| s.is_empty())
+        && super::app_config::flag(&ctx.state, "core", "shareapi_enforce_links_password", false)
+            .await
+    {
+        return ocs_error(&uri, StatusCode::BAD_REQUEST, "Failed to update share.");
+    }
     let share = if p.contains_key("password") || expires_at.is_some() {
         let dto = UpdateShareDto {
             password: p.get("password").cloned(),

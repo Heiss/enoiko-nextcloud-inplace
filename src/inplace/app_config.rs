@@ -42,6 +42,10 @@ pub const ACTED_ON: &[(&str, &str)] = &[
     ("core", "shareapi_enforce_expire_date"),
     ("core", "shareapi_expire_after_n_days"),
     ("core", "link_defaultExpDays"),
+    ("core", "shareapi_default_remote_expire_date"),
+    ("core", "shareapi_enforce_remote_expire_date"),
+    ("core", "shareapi_remote_expire_after_n_days"),
+    ("core", "remote_defaultExpDays"),
     ("core", "shareapi_exclude_groups"),
     ("core", "shareapi_exclude_groups_list"),
     ("core", "shareapi_allow_share_dialog_user_enumeration"),
@@ -70,6 +74,7 @@ pub const ACTED_ON: &[(&str, &str)] = &[
         "shareapi_only_share_with_group_members_exclude_group_list",
     ),
     ("core", "shareapi_allow_group_sharing"),
+    ("core", "shareapi_enforce_links_password"),
 ];
 
 /// What an app id may look like: Nextcloud's `cleanAppId` leaves it as it is.
@@ -285,7 +290,12 @@ mod tests {
     /// Every key the layer reads is one the importer takes over.
     #[test]
     fn shares_reads_only_listed_keys() {
-        let src = [include_str!("shares.rs"), include_str!("share_rules.rs")].concat();
+        let src = [
+            include_str!("shares.rs"),
+            include_str!("share_rules.rs"),
+            include_str!("capabilities.rs"),
+        ]
+        .concat();
         for (start, _) in src.match_indices("\"shareapi_") {
             let key = &src[start + 1..];
             let key = &key[..key.find('"').unwrap()];

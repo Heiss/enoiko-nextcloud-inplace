@@ -76,6 +76,8 @@ async fn capabilities_response(state: &AppState, ocs_version: u8) -> Response {
     let body = bodies[usize::from(ocs_version != 1)].clone();
     // inplace seam: the instance's own name, colours and logo (src/inplace/theming.rs).
     let body = crate::inplace::theming::themed(state, body, ocs_version).await;
+    // inplace seam: sharing capabilities from the administrator's settings.
+    let body = crate::inplace::capabilities::configured(state, body).await;
     (
         [(axum::http::header::CONTENT_TYPE, "application/json")],
         body,

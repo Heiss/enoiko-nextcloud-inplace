@@ -49,6 +49,11 @@ every rule that depends on one acted as the default.
   accounts never counts as a shared group. The phone-book restriction
   lists nobody, since no phone book is kept.
 
+* Links and shares by mail need a password when
+  `shareapi_enforce_links_password` is on, and keep it. The capabilities'
+  sharing block (password, expiry, group sharing) is filled in from the
+  settings on each answer (`capabilities::configured`).
+
 # Consequences
 
 Settings that exist as environment variables (the federation switches)
