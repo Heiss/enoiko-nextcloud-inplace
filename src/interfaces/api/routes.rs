@@ -261,6 +261,11 @@ pub fn create_public_api_routes(app_state: &Arc<AppState>) -> GatedRouter<Arc<Ap
         "/public-profile",
         crate::inplace::profile::web::public_routes(app_state),
     );
+    // inplace seam: what the visitors of a link may do (src/inplace/link_web.rs).
+    router = router.nest(
+        "/public-link",
+        crate::inplace::link_web::public_routes().with_state(app_state.clone()),
+    );
 
     router
 }

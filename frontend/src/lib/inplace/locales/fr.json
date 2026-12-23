@@ -104,5 +104,14 @@
 	"tag_rules.command": "Commande",
 	"tag_rules.command_hint": "Elle s'exécute sur le serveur. %f est une copie du fichier, %n son chemin, %x son ancien chemin, %i son numéro, %a qui l'a fait, %o le propriétaire, %e l'événement. Ne les mettez pas entre guillemets.",
 	"tag_rules.commands_off": "Sans effet, car ce serveur n'autorise pas les commandes (ENOIKO_NEXTCLOUD_FLOW_SCRIPTS).",
-	"auth.login_error_nextcloud_account_not_moved": "Votre compte n'a pas encore été transféré sur ce serveur. Votre administrateur vous préviendra dès qu'il sera prêt."
+	"auth.login_error_nextcloud_account_not_moved": "Votre compte n'a pas encore été transféré sur ce serveur. Votre administrateur vous préviendra dès qu'il sera prêt.",
+	"share.drop_hint": "Seul le propriétaire du dossier voit ce que vous envoyez.",
+	"share.drop_name": "Votre nom (facultatif)",
+	"share.drop_title": "Envoyer des fichiers vers « {{name}} »",
+	"share.link_access": "Ce que peuvent faire les visiteurs de ce lien",
+	"share.link_access_custom": "Défini par une autre application",
+	"share.link_access_drop": "Envoyer uniquement, sans rien voir",
+	"share.link_access_edit": "Consulter, envoyer et modifier",
+	"share.link_access_read": "Consulter uniquement",
+	"share.link_edit_failed": "Impossible. Le nom est peut-être déjà pris."
 }

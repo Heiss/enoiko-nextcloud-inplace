@@ -104,5 +104,14 @@
 	"tag_rules.command": "Polecenie",
 	"tag_rules.command_hint": "Działa na serwerze. %f to kopia pliku, %n jego ścieżka, %x poprzednia ścieżka, %i numer, %a kto to zrobił, %o właściciel, %e zdarzenie. Nie ujmuj ich w cudzysłowy.",
 	"tag_rules.commands_off": "Nie działa, ponieważ ten serwer nie zezwala na polecenia (ENOIKO_NEXTCLOUD_FLOW_SCRIPTS).",
-	"auth.login_error_nextcloud_account_not_moved": "Twoje konto nie zostało jeszcze przeniesione na ten serwer. Administrator da znać, gdy będzie gotowe."
+	"auth.login_error_nextcloud_account_not_moved": "Twoje konto nie zostało jeszcze przeniesione na ten serwer. Administrator da znać, gdy będzie gotowe.",
+	"share.drop_hint": "Tylko właściciel folderu widzi, co przesyłasz.",
+	"share.drop_name": "Twoje imię (opcjonalnie)",
+	"share.drop_title": "Prześlij pliki do „{{name}}”",
+	"share.link_access": "Co mogą robić odwiedzający ten link",
+	"share.link_access_custom": "Ustawione przez inną aplikację",
+	"share.link_access_drop": "Tylko przesyłać, nic nie widzieć",
+	"share.link_access_edit": "Przeglądać, przesyłać i edytować",
+	"share.link_access_read": "Tylko przeglądać",
+	"share.link_edit_failed": "Nie udało się. Być może nazwa jest już zajęta."
 }

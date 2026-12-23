@@ -104,5 +104,14 @@
 	"tag_rules.command": "コマンド",
 	"tag_rules.command_hint": "サーバー上で実行されます。%f はファイルのコピー、%n はパス、%x は以前のパス、%i は番号、%a は操作した人、%o は所有者、%e はイベントです。引用符で囲まないでください。",
 	"tag_rules.commands_off": "このサーバーではコマンドが許可されていないため機能しません (ENOIKO_NEXTCLOUD_FLOW_SCRIPTS)。",
-	"auth.login_error_nextcloud_account_not_moved": "アカウントはまだこのサーバーに移行されていません。準備ができ次第、管理者からお知らせします。"
+	"auth.login_error_nextcloud_account_not_moved": "アカウントはまだこのサーバーに移行されていません。準備ができ次第、管理者からお知らせします。",
+	"share.drop_hint": "アップロードしたものはフォルダーの所有者だけが見られます。",
+	"share.drop_name": "お名前（任意）",
+	"share.drop_title": "「{{name}}」にファイルをアップロード",
+	"share.link_access": "このリンクの訪問者ができること",
+	"share.link_access_custom": "別のアプリで設定",
+	"share.link_access_drop": "アップロードのみ（中身は見えません）",
+	"share.link_access_edit": "閲覧、アップロード、編集",
+	"share.link_access_read": "閲覧のみ",
+	"share.link_edit_failed": "実行できませんでした。名前が既に使われている可能性があります。"
 }

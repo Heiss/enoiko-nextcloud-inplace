@@ -26,6 +26,8 @@ pub mod impersonate;
 pub mod import;
 mod language;
 pub mod legacy_webdav;
+pub mod link_rights;
+pub mod link_web;
 pub mod links;
 pub mod mount_transfer;
 pub mod multistatus;
@@ -46,8 +48,10 @@ pub mod previews;
 pub mod profile;
 pub mod props;
 pub mod provisioning;
+mod public_dav;
 pub mod push;
 pub mod reminders;
+pub mod reshare;
 pub mod schema;
 mod share_mail;
 pub mod share_mounts;
@@ -93,6 +97,7 @@ pub fn routes(
         .merge(provisioning::routes(state.clone()))
         .merge(shares::routes(state.clone()))
         .merge(links::routes())
+        .merge(public_dav::routes())
         .merge(avatars::routes(state))
         .merge(previews::public_routes())
         .merge(profile::ocs::public_routes())

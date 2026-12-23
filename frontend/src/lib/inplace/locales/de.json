@@ -104,5 +104,14 @@
 	"tag_rules.event_tagged": "Datei verschlagwortet",
 	"tag_rules.command": "Befehl",
 	"tag_rules.command_hint": "Er läuft auf dem Server. %f ist eine Kopie der Datei, %n ihr Pfad, %x ihr alter Pfad, %i ihre Nummer, %a wer es getan hat, %o der Eigentümer, %e das Ereignis. Setzen Sie keine Anführungszeichen darum.",
-	"tag_rules.commands_off": "Tut nichts, weil dieser Server keine Befehle erlaubt (ENOIKO_NEXTCLOUD_FLOW_SCRIPTS)."
+	"tag_rules.commands_off": "Tut nichts, weil dieser Server keine Befehle erlaubt (ENOIKO_NEXTCLOUD_FLOW_SCRIPTS).",
+	"share.drop_hint": "Nur wem der Ordner gehört, sieht, was du hochlädst.",
+	"share.drop_name": "Dein Name (optional)",
+	"share.drop_title": "Dateien in „{{name}}“ hochladen",
+	"share.link_access": "Was Besucher dieses Links dürfen",
+	"share.link_access_custom": "Von einer anderen App eingestellt",
+	"share.link_access_drop": "Nur hochladen",
+	"share.link_access_edit": "Ansehen und bearbeiten",
+	"share.link_access_read": "Nur ansehen",
+	"share.link_edit_failed": "Das hat nicht geklappt. Vielleicht ist der Name schon vergeben."
 }

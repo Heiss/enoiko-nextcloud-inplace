@@ -356,13 +356,14 @@ impl ShareUseCase for ShareService {
             ShareItemType::File => Resource::File(item_uuid_for_authz),
             ShareItemType::Folder => Resource::Folder(item_uuid_for_authz),
         };
-        self.authorization
-            .require(
-                Subject::User(user_id),
-                Permission::Share,
-                resource_for_authz,
-            )
-            .await?;
+        // inplace seam: whoever may pass a share on may link it too.
+        crate::inplace::reshare::require(
+            &self.authorization,
+            user_id,
+            resource_for_authz,
+            crate::inplace::reshare::Give::Link(Role::Viewer),
+        )
+        .await?;
 
         // D5: `forbid_public_links` policy gate. The drive owner can
         // disable anonymous-link creation on every resource in their

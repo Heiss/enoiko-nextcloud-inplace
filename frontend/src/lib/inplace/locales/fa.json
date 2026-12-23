@@ -104,5 +104,14 @@
 	"tag_rules.command": "فرمان",
 	"tag_rules.command_hint": "روی سرور اجرا می‌شود. %f کپی فایل، %n مسیر آن، %x مسیر پیشین، %i شمارهٔ آن، %a انجام‌دهنده، %o مالک و %e رویداد است. آن‌ها را در نقل‌قول نگذارید.",
 	"tag_rules.commands_off": "کاری نمی‌کند، چون این سرور اجازهٔ فرمان نمی‌دهد (ENOIKO_NEXTCLOUD_FLOW_SCRIPTS).",
-	"auth.login_error_nextcloud_account_not_moved": "حساب شما هنوز به این سرور منتقل نشده است. مدیر به محض آماده شدن به شما خبر می‌دهد."
+	"auth.login_error_nextcloud_account_not_moved": "حساب شما هنوز به این سرور منتقل نشده است. مدیر به محض آماده شدن به شما خبر می‌دهد.",
+	"share.drop_hint": "فقط مالک پوشه آنچه را بارگذاری می‌کنید می‌بیند.",
+	"share.drop_name": "نام شما (اختیاری)",
+	"share.drop_title": "بارگذاری فایل در «{{name}}»",
+	"share.link_access": "بازدیدکنندگان این پیوند چه کاری می‌توانند بکنند",
+	"share.link_access_custom": "تنظیم‌شده توسط برنامه‌ای دیگر",
+	"share.link_access_drop": "فقط بارگذاری، بدون دیدن چیزی",
+	"share.link_access_edit": "مشاهده، بارگذاری و ویرایش",
+	"share.link_access_read": "فقط مشاهده",
+	"share.link_edit_failed": "انجام نشد. شاید این نام قبلاً استفاده شده باشد."
 }

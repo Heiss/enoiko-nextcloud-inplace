@@ -15565,6 +15565,164 @@
         }
       }
     },
+    "/api/nextcloud/links/{id}": {
+      "get": {
+        "tags": [
+          "shares"
+        ],
+        "summary": "GET /api/nextcloud/links/{id} — what a public link allows.",
+        "operationId": "get_link_access",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The share's id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "What it allows",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LinkAccessDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No link of the caller's",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-enoiko-policy": {
+          "principal": "user",
+          "role": null,
+          "scope": [
+            "sharing:ro"
+          ]
+        }
+      },
+      "put": {
+        "tags": [
+          "shares"
+        ],
+        "summary": "PUT /api/nextcloud/links/{id} — change what a public link allows.",
+        "operationId": "set_link_access",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The share's id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LinkAccessDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "What it allows now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LinkAccessDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not possible for this item",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "More than the caller may do",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No link of the caller's",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-enoiko-policy": {
+          "principal": "user",
+          "role": null,
+          "scope": [
+            "sharing:rw"
+          ]
+        }
+      }
+    },
     "/api/nextcloud/reminders/{kind}/{id}": {
       "get": {
         "tags": [
@@ -18476,6 +18634,55 @@
           "scope": [
             "sharing:ro"
           ]
+        }
+      }
+    },
+    "/api/public-link/{token}": {
+      "get": {
+        "tags": [
+          "shares"
+        ],
+        "summary": "GET /api/public-link/{token} — what its visitors may do. Whether they may\nsee anything at all, its password included, is `/api/s/{token}`'s to say.",
+        "description": "Reachable with NO credential at all.",
+        "operationId": "get_public_link_rights",
+        "parameters": [
+          {
+            "name": "token",
+            "in": "path",
+            "description": "The link's token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "What visitors may do",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicLinkRightsDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such link",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [],
+        "x-enoiko-policy": {
+          "principal": "public",
+          "role": null,
+          "scope": "none"
         }
       }
     },
@@ -26098,6 +26305,28 @@
           }
         }
       },
+      "LinkAccess": {
+        "type": "string",
+        "description": "What the owner of a link chooses for it in Enoiko's own pages.",
+        "enum": [
+          "read",
+          "edit",
+          "drop",
+          "custom"
+        ]
+      },
+      "LinkAccessDto": {
+        "type": "object",
+        "required": [
+          "access"
+        ],
+        "properties": {
+          "access": {
+            "$ref": "#/components/schemas/LinkAccess",
+            "description": "`custom` is an answer only."
+          }
+        }
+      },
       "LocaleDto": {
         "type": "object",
         "description": "DTO for locale information",
@@ -28001,6 +28230,30 @@
             "type": "integer",
             "format": "int64",
             "minimum": 0
+          }
+        }
+      },
+      "PublicLinkRightsDto": {
+        "type": "object",
+        "description": "What the visitors of a link may do with what is behind it.",
+        "required": [
+          "read",
+          "create",
+          "update",
+          "delete"
+        ],
+        "properties": {
+          "create": {
+            "type": "boolean"
+          },
+          "delete": {
+            "type": "boolean"
+          },
+          "read": {
+            "type": "boolean"
+          },
+          "update": {
+            "type": "boolean"
           }
         }
       },

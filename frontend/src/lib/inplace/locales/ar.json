@@ -104,5 +104,14 @@
 	"tag_rules.command": "الأمر",
 	"tag_rules.command_hint": "يعمل على الخادم. %f نسخة من الملف، %n مساره، %x مساره القديم، %i رقمه، %a من فعل ذلك، %o المالك، %e الحدث. لا تضعها بين علامات اقتباس.",
 	"tag_rules.commands_off": "لا تعمل لأن هذا الخادم لا يسمح بالأوامر (ENOIKO_NEXTCLOUD_FLOW_SCRIPTS).",
-	"auth.login_error_nextcloud_account_not_moved": "لم يُنقل حسابك إلى هذا الخادم بعد. سيخبرك المسؤول عندما يصبح جاهزًا."
+	"auth.login_error_nextcloud_account_not_moved": "لم يُنقل حسابك إلى هذا الخادم بعد. سيخبرك المسؤول عندما يصبح جاهزًا.",
+	"share.drop_hint": "لا يرى ما ترفعه إلا مالك المجلد.",
+	"share.drop_name": "اسمك (اختياري)",
+	"share.drop_title": "رفع الملفات إلى «{{name}}»",
+	"share.link_access": "ما يمكن لزوار هذا الرابط فعله",
+	"share.link_access_custom": "حدّده تطبيق آخر",
+	"share.link_access_drop": "الرفع فقط دون رؤية أي شيء",
+	"share.link_access_edit": "العرض والرفع والتعديل",
+	"share.link_access_read": "العرض فقط",
+	"share.link_edit_failed": "تعذّر ذلك. ربما الاسم مستخدم بالفعل."
 }

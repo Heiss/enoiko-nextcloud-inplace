@@ -104,5 +104,14 @@
 	"tag_rules.event_tagged": "File tagged",
 	"tag_rules.command": "Command",
 	"tag_rules.command_hint": "It runs on the server. %f is a copy of the file, %n its path, %x its old path, %i its number, %a who did it, %o the owner, %e the event. Do not put quotes around them.",
-	"tag_rules.commands_off": "Does nothing, because this server does not allow commands (ENOIKO_NEXTCLOUD_FLOW_SCRIPTS)."
+	"tag_rules.commands_off": "Does nothing, because this server does not allow commands (ENOIKO_NEXTCLOUD_FLOW_SCRIPTS).",
+	"share.drop_hint": "Only the owner of the folder sees what you upload.",
+	"share.drop_name": "Your name (optional)",
+	"share.drop_title": "Upload files to “{{name}}”",
+	"share.link_access": "What visitors of this link may do",
+	"share.link_access_custom": "Set by another app",
+	"share.link_access_drop": "Upload only",
+	"share.link_access_edit": "View and edit",
+	"share.link_access_read": "View only",
+	"share.link_edit_failed": "Could not be done. Perhaps the name is taken."
 }

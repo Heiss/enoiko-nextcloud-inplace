@@ -104,5 +104,14 @@
 	"tag_rules.command": "命令",
 	"tag_rules.command_hint": "在伺服器上執行。%f 是檔案的副本，%n 是路徑，%x 是舊路徑，%i 是編號，%a 是操作者，%o 是擁有者，%e 是事件。不要為它們加上引號。",
 	"tag_rules.commands_off": "沒有作用，因為此伺服器不允許命令 (ENOIKO_NEXTCLOUD_FLOW_SCRIPTS)。",
-	"auth.login_error_nextcloud_account_not_moved": "您的帳號尚未移轉到此伺服器。準備就緒後，管理員會通知您。"
+	"auth.login_error_nextcloud_account_not_moved": "您的帳號尚未移轉到此伺服器。準備就緒後，管理員會通知您。",
+	"share.drop_hint": "只有資料夾的擁有者看得到你上傳的內容。",
+	"share.drop_name": "你的名字（選填）",
+	"share.drop_title": "上傳檔案到「{{name}}」",
+	"share.link_access": "此連結的訪客可以做什麼",
+	"share.link_access_custom": "由其他應用程式設定",
+	"share.link_access_drop": "僅上傳，看不到任何內容",
+	"share.link_access_edit": "檢視、上傳和編輯",
+	"share.link_access_read": "僅檢視",
+	"share.link_edit_failed": "無法完成，名稱可能已被使用。"
 }

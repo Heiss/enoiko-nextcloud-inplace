@@ -104,5 +104,14 @@
 	"tag_rules.command": "명령",
 	"tag_rules.command_hint": "서버에서 실행됩니다. %f는 파일의 사본, %n은 경로, %x는 이전 경로, %i는 번호, %a는 작업한 사람, %o는 소유자, %e는 이벤트입니다. 따옴표로 감싸지 마세요.",
 	"tag_rules.commands_off": "이 서버가 명령을 허용하지 않아 작동하지 않습니다 (ENOIKO_NEXTCLOUD_FLOW_SCRIPTS).",
-	"auth.login_error_nextcloud_account_not_moved": "계정이 아직 이 서버로 이전되지 않았습니다. 준비되면 관리자가 알려 드립니다."
+	"auth.login_error_nextcloud_account_not_moved": "계정이 아직 이 서버로 이전되지 않았습니다. 준비되면 관리자가 알려 드립니다.",
+	"share.drop_hint": "업로드한 파일은 폴더 소유자만 볼 수 있습니다.",
+	"share.drop_name": "이름(선택 사항)",
+	"share.drop_title": "“{{name}}”에 파일 업로드",
+	"share.link_access": "이 링크의 방문자가 할 수 있는 일",
+	"share.link_access_custom": "다른 앱에서 설정함",
+	"share.link_access_drop": "업로드만, 내용은 볼 수 없음",
+	"share.link_access_edit": "보기, 업로드 및 편집",
+	"share.link_access_read": "보기만",
+	"share.link_edit_failed": "할 수 없습니다. 이미 사용 중인 이름일 수 있습니다."
 }

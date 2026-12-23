@@ -104,5 +104,14 @@
 	"tag_rules.command": "Opdracht",
 	"tag_rules.command_hint": "Draait op de server. %f is een kopie van het bestand, %n het pad, %x het oude pad, %i het nummer, %a wie het deed, %o de eigenaar, %e de gebeurtenis. Zet er geen aanhalingstekens omheen.",
 	"tag_rules.commands_off": "Doet niets, omdat deze server geen opdrachten toestaat (ENOIKO_NEXTCLOUD_FLOW_SCRIPTS).",
-	"auth.login_error_nextcloud_account_not_moved": "Je account is nog niet naar deze server verhuisd. Je beheerder laat het weten zodra het klaar is."
+	"auth.login_error_nextcloud_account_not_moved": "Je account is nog niet naar deze server verhuisd. Je beheerder laat het weten zodra het klaar is.",
+	"share.drop_hint": "Alleen de eigenaar van de map ziet wat je uploadt.",
+	"share.drop_name": "Je naam (optioneel)",
+	"share.drop_title": "Bestanden uploaden naar ‘{{name}}’",
+	"share.link_access": "Wat bezoekers van deze link mogen",
+	"share.link_access_custom": "Ingesteld door een andere app",
+	"share.link_access_drop": "Alleen uploaden, niets zien",
+	"share.link_access_edit": "Bekijken, uploaden en bewerken",
+	"share.link_access_read": "Alleen bekijken",
+	"share.link_edit_failed": "Dat is niet gelukt. Misschien is de naam al in gebruik."
 }

@@ -104,5 +104,14 @@
 	"tag_rules.command": "कमांड",
 	"tag_rules.command_hint": "यह सर्वर पर चलता है। %f फ़ाइल की प्रति, %n उसका पथ, %x पुराना पथ, %i उसकी संख्या, %a करने वाला, %o स्वामी और %e घटना है। इन्हें उद्धरण चिह्नों में न रखें।",
 	"tag_rules.commands_off": "काम नहीं करता, क्योंकि यह सर्वर कमांड की अनुमति नहीं देता (ENOIKO_NEXTCLOUD_FLOW_SCRIPTS)।",
-	"auth.login_error_nextcloud_account_not_moved": "आपका खाता अभी इस सर्वर पर नहीं लाया गया है। तैयार होते ही आपका व्यवस्थापक आपको बताएगा।"
+	"auth.login_error_nextcloud_account_not_moved": "आपका खाता अभी इस सर्वर पर नहीं लाया गया है। तैयार होते ही आपका व्यवस्थापक आपको बताएगा।",
+	"share.drop_hint": "आप जो अपलोड करते हैं उसे केवल फ़ोल्डर का मालिक देखता है।",
+	"share.drop_name": "आपका नाम (वैकल्पिक)",
+	"share.drop_title": "“{{name}}” में फ़ाइलें अपलोड करें",
+	"share.link_access": "इस लिंक के आगंतुक क्या कर सकते हैं",
+	"share.link_access_custom": "किसी अन्य ऐप ने सेट किया",
+	"share.link_access_drop": "केवल अपलोड, कुछ न देखना",
+	"share.link_access_edit": "देखना, अपलोड और संपादन",
+	"share.link_access_read": "केवल देखना",
+	"share.link_edit_failed": "नहीं हो सका। शायद यह नाम पहले से है।"
 }

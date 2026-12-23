@@ -104,5 +104,14 @@
 	"tag_rules.command": "Comando",
 	"tag_rules.command_hint": "Viene eseguito sul server. %f è una copia del file, %n il suo percorso, %x il percorso precedente, %i il suo numero, %a chi l'ha fatto, %o il proprietario, %e l'evento. Non metterli tra virgolette.",
 	"tag_rules.commands_off": "Non fa nulla perché questo server non permette comandi (ENOIKO_NEXTCLOUD_FLOW_SCRIPTS).",
-	"auth.login_error_nextcloud_account_not_moved": "Il tuo account non è ancora stato trasferito su questo server. L'amministratore ti avviserà appena sarà pronto."
+	"auth.login_error_nextcloud_account_not_moved": "Il tuo account non è ancora stato trasferito su questo server. L'amministratore ti avviserà appena sarà pronto.",
+	"share.drop_hint": "Solo il proprietario della cartella vede ciò che carichi.",
+	"share.drop_name": "Il tuo nome (facoltativo)",
+	"share.drop_title": "Carica file in “{{name}}”",
+	"share.link_access": "Cosa possono fare i visitatori di questo link",
+	"share.link_access_custom": "Impostato da un’altra app",
+	"share.link_access_drop": "Solo caricare, senza vedere nulla",
+	"share.link_access_edit": "Visualizzare, caricare e modificare",
+	"share.link_access_read": "Solo visualizzare",
+	"share.link_edit_failed": "Operazione non riuscita. Forse il nome è già in uso."
 }
