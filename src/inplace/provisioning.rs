@@ -77,6 +77,16 @@ const GROUP_V1: &str = "/ocs/v1.php/cloud/groups/{groupid}";
 const GROUP_V2: &str = "/ocs/v2.php/cloud/groups/{groupid}";
 const GROUP_USERS_V1: &str = "/ocs/v1.php/cloud/groups/{groupid}/users";
 const GROUP_USERS_V2: &str = "/ocs/v2.php/cloud/groups/{groupid}/users";
+const APPS_V1: &str = "/ocs/v1.php/cloud/apps";
+const APP_V1: &str = "/ocs/v1.php/cloud/apps/{app}";
+const OWN_APPS_V1: &str = "/ocs/v1.php/cloud/user/apps";
+const USER_SUBADMINS_V1: &str = "/ocs/v1.php/cloud/users/{userid}/subadmins";
+const GROUP_SUBADMINS_V1: &str = "/ocs/v1.php/cloud/groups/{groupid}/subadmins";
+const APPS_V2: &str = "/ocs/v2.php/cloud/apps";
+const APP_V2: &str = "/ocs/v2.php/cloud/apps/{app}";
+const OWN_APPS_V2: &str = "/ocs/v2.php/cloud/user/apps";
+const USER_SUBADMINS_V2: &str = "/ocs/v2.php/cloud/users/{userid}/subadmins";
+const GROUP_SUBADMINS_V2: &str = "/ocs/v2.php/cloud/groups/{groupid}/subadmins";
 
 /// Who may call an operation.
 #[derive(Clone, Copy)]
@@ -89,7 +99,7 @@ enum Who {
     Roster,
 }
 
-const POLICIES: [(&str, &str, Who); 30] = [
+const POLICIES: [(&str, &str, Who); 40] = [
     ("GET", USERS_V1, Who::AdminRead),
     ("GET", USERS_V2, Who::AdminRead),
     ("POST", USERS_V1, Who::AdminWrite),
@@ -120,6 +130,16 @@ const POLICIES: [(&str, &str, Who); 30] = [
     ("DELETE", GROUP_V2, Who::AdminWrite),
     ("GET", GROUP_USERS_V1, Who::AdminRead),
     ("GET", GROUP_USERS_V2, Who::AdminRead),
+    ("GET", APPS_V1, Who::AdminRead),
+    ("GET", APPS_V2, Who::AdminRead),
+    ("GET", APP_V1, Who::AdminRead),
+    ("GET", APP_V2, Who::AdminRead),
+    ("GET", OWN_APPS_V1, Who::Roster),
+    ("GET", OWN_APPS_V2, Who::Roster),
+    ("GET", USER_SUBADMINS_V1, Who::AdminRead),
+    ("GET", USER_SUBADMINS_V2, Who::AdminRead),
+    ("GET", GROUP_SUBADMINS_V1, Who::AdminRead),
+    ("GET", GROUP_SUBADMINS_V2, Who::AdminRead),
 ];
 
 /// Nextcloud's administrators, a role here.
@@ -170,6 +190,16 @@ pub fn routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
             .route(group_users, get(group_members));
     }
     inner
+        .route(APPS_V1, get(super::apps::list))
+        .route(APPS_V2, get(super::apps::list))
+        .route(APP_V1, get(super::apps::one))
+        .route(APP_V2, get(super::apps::one))
+        .route(OWN_APPS_V1, get(super::apps::list))
+        .route(OWN_APPS_V2, get(super::apps::list))
+        .route(USER_SUBADMINS_V1, get(subadmin_groups))
+        .route(USER_SUBADMINS_V2, get(subadmin_groups))
+        .route(GROUP_SUBADMINS_V1, get(group_subadmins))
+        .route(GROUP_SUBADMINS_V2, get(group_subadmins))
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
             crate::interfaces::middleware::policy::policy_gate_layer,
@@ -262,7 +292,7 @@ fn ok(uri: &Uri, data: Value) -> Response {
 
 /// A failure with Nextcloud's statuscode: v2 answers 403 and 404 as
 /// themselves, 998 as 404, every other code as 400.
-fn fail(uri: &Uri, code: u16, message: &str) -> Response {
+pub(super) fn fail(uri: &Uri, code: u16, message: &str) -> Response {
     let http = match code {
         403 => StatusCode::FORBIDDEN,
         404 | 998 => StatusCode::NOT_FOUND,
@@ -944,6 +974,37 @@ async fn groups_of(
     };
     let names = try_db!(groups_of_account(pool, &a).await, uri);
     ok(&uri, json!({ "groups": names }))
+}
+
+/// The groups an account administers: none, Enoiko has no group
+/// administrators.
+async fn subadmin_groups(
+    State(state): State<Arc<AppState>>,
+    Path(uid): Path<String>,
+    uri: Uri,
+) -> Response {
+    let pool = pool_or_500!(state, uri);
+    match try_db!(account(pool, &uid).await, uri) {
+        Some(_) => ok(&uri, json!([])),
+        None => fail(&uri, 404, "User does not exist"),
+    }
+}
+
+/// The administrators of one group: none either.
+async fn group_subadmins(
+    State(state): State<Arc<AppState>>,
+    Path(gid): Path<String>,
+    uri: Uri,
+) -> Response {
+    let pool = pool_or_500!(state, uri);
+    if gid != ADMIN_GROUP && try_db!(group_id(pool, &gid).await, uri).is_none() {
+        return fail(&uri, 101, "Group does not exist");
+    }
+    ok(&uri, json!([]))
+}
+
+pub(super) fn unknown_app(uri: &Uri) -> Response {
+    fail(uri, 998, "The request app was not found")
 }
 
 /// Adding to (`add`) or removing from a group by `groupid`.

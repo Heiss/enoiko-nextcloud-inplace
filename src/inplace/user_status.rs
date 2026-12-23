@@ -576,6 +576,35 @@ const LISTED: &str = "SELECT coalesce(n.nc_uid, u.username) AS uid, s.user_id, s
    LEFT JOIN inplace.nc_uids n ON n.user_id = s.user_id
   WHERE u.active AND u.is_external = FALSE";
 
+/// What the people picker says of `accounts`: only those that ever had a
+/// status.
+pub(super) async fn beside(
+    pool: &PgPool,
+    accounts: &[Uuid],
+    language: &str,
+) -> std::collections::HashMap<Uuid, Value> {
+    let rows: Result<Vec<Listed>, sqlx::Error> =
+        sqlx::query_as(&format!("{LISTED} AND s.user_id = ANY($1)"))
+            .bind(accounts)
+            .fetch_all(pool)
+            .await;
+    let now = Utc::now().timestamp();
+    rows.unwrap_or_else(|e| {
+        tracing::warn!(target: "oxicloud::inplace", error = %e, "status lookup failed");
+        Vec::new()
+    })
+    .into_iter()
+    .map(|mut l| {
+        l.row.expire_message(now);
+        let mut v = l.row.public(&l.uid, now, language);
+        if let Some(v) = v.as_object_mut() {
+            v.remove("userId");
+        }
+        (l.row.user_id, v)
+    })
+    .collect()
+}
+
 /// One entry of the dashboard's "Recent statuses".
 pub(super) struct Recent {
     pub user_id: Uuid,

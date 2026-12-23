@@ -43,6 +43,7 @@
 * [File reminders end in an Enoiko notification that Nextcloud clients read too](nc-file-reminders.md) - The files_reminders API, how due reminders are sent, and the Nextcloud notification list.
 * [Reminders are set in Enoiko's web interface as in Nextcloud's](nc-reminders-web.md) - "Set reminder" with Nextcloud's presets, on the same table as the apps.
 * [Nextcloud's links to files lead to Enoiko's pages](nc-file-links.md) - /f/<file id> as a page, /apps/files/… redirected to it.
+* [The app menu, the app lists and the apps' own addresses](nc-apps.md) - core/navigation, cloud/apps, core/autocomplete, app pictures; /apps/calendar and the like lead to Enoiko's pages.
 * [A subscribed web calendar is an Enoiko calendar the server keeps up to date](nc-calendar-subscriptions.md) - Creating calendars and webcal subscriptions over DAV; feeds are fetched from public addresses only.
 * [Shared calendars and address books keep their Nextcloud address](nc-shared-collections.md) - `<uri>_shared_by_<owner>` in the recipient's home, with their own name and colour; removing one hides it for them only.
 * [Order, visibility, transparency and time zone of a calendar are kept](nc-calendar-settings.md) - stored per account, also on calendars shared with it.
