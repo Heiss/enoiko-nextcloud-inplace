@@ -31,6 +31,9 @@ generated: { by: claude-code/claude-opus-5-6, at: "2026-12-22T00:20:00Z" }
    password it has: no new sign-in, and desktop clients download nothing
    again. What people changed offline during the switch is uploaded then.
 
+To see beforehand that phones and computers go on without noticing, make a
+[trial run](trial-run-with-devices.md) with a test account.
+
 Nextcloud is only read, so until people have worked in Enoiko, going back
 means starting it again.
 
@@ -51,6 +54,7 @@ both servers has to send them to the right one
    `sqlite://…`).
    From a container: mount Nextcloud's volume read-only and run as a member of
    its web server's group (33 in Nextcloud's image).
+   A database account that may only `SELECT` is enough.
 4. Files are copied, never moved or used in place: Enoiko stores content in
    its own form, each content once, so old versions and duplicates share
    space. Plan room for about as much as Nextcloud's data directory holds.

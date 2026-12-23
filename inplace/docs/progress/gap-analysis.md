@@ -42,7 +42,7 @@ differences that stay.
 |---|---|
 | Sharing on what another server shared | in work, last step of federation |
 | Pictures in HEIC and AVIF | waits for a decision ([draft](../decisions/heic-and-avif.md)); until then they have no preview and are not in the catalogue |
-| Trial run with unchanged clients on real devices | needs the devices ([roadmap](roadmap.md), item 4) |
+| Trial run with unchanged clients on real devices | needs the devices ([how to](../playbooks/trial-run-with-devices.md); [roadmap](roadmap.md), item 4) |
 
 # Left out on purpose
 
