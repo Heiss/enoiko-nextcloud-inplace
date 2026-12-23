@@ -235,6 +235,41 @@ struct Row {
     visibility: Option<String>,
 }
 
+/// The row that holds an account's further addresses, one per line. They are
+/// shown, and nothing else: nobody has confirmed them.
+const ADDITIONAL_MAIL: &str = "additional_mail";
+
+/// Add an address to an account's further ones; `false`: it has it.
+pub async fn add_mail(pool: &PgPool, user: Uuid, email: &str) -> Result<bool, sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO inplace.nc_profile_fields AS f (user_id, field, value) VALUES ($1, $2, $3)
+         ON CONFLICT (user_id, field) DO UPDATE
+            SET value = concat_ws(E'\\n', nullif(f.value, ''), EXCLUDED.value)
+          WHERE EXCLUDED.value <> ALL (string_to_array(coalesce(f.value, ''), E'\\n'))",
+    )
+    .bind(user)
+    .bind(ADDITIONAL_MAIL)
+    .bind(email)
+    .execute(pool)
+    .await
+    .map(|done| done.rows_affected() > 0)
+}
+
+pub async fn remove_mail(pool: &PgPool, user: Uuid, email: &str) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE inplace.nc_profile_fields
+            SET value = array_to_string(
+                    array_remove(string_to_array(value, E'\\n'), $3), E'\\n')
+          WHERE user_id = $1 AND field = $2",
+    )
+    .bind(user)
+    .bind(ADDITIONAL_MAIL)
+    .bind(email)
+    .execute(pool)
+    .await
+    .map(|_| ())
+}
+
 /// What an account says about itself.
 #[derive(Default)]
 pub struct Profile(HashMap<String, Row>);
@@ -263,6 +298,11 @@ impl Profile {
             .get(field)
             .and_then(|r| r.value.as_deref())
             .unwrap_or(otherwise)
+    }
+
+    /// Further addresses, in the order they were given.
+    pub fn additional_mails(&self) -> impl Iterator<Item = &str> {
+        self.value(ADDITIONAL_MAIL).lines()
     }
 
     pub fn scope<'a>(&'a self, field: &'a Field) -> &'a str {
@@ -306,7 +346,7 @@ impl Profile {
         })
     }
 
-    fn zone(&self) -> Tz {
+    pub fn zone(&self) -> Tz {
         self.value("timezone").parse().unwrap_or(Tz::UTC)
     }
 

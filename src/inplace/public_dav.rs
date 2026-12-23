@@ -130,6 +130,8 @@ pub(super) struct Link {
     pub share: ShareDto,
     pub id: Uuid,
     bits: i64,
+    /// Whoever uploads has to say who they are.
+    request: bool,
     pub maker: Arc<CurrentCaller>,
 }
 
@@ -221,11 +223,13 @@ async fn open(state: &Arc<AppState>, token: &str, parts: &Parts) -> Result<Link,
         .as_ref()
         .ok_or(No::Unknown)?;
     let pool = state.db_pool.as_deref().ok_or(No::Unknown)?;
-    let found: Option<(Uuid, Option<String>, Uuid, String, i32)> = sqlx::query_as(
-        "SELECT s.id, s.password_hash, u.id, u.username, COALESCE(r.bits, $2)
+    let found: Option<(Uuid, Option<String>, Uuid, String, i32, bool)> = sqlx::query_as(
+        "SELECT s.id, s.password_hash, u.id, u.username, COALESCE(r.bits, $2),
+                COALESCE(m.file_request, false)
            FROM storage.shares s
            JOIN auth.users u ON u.id = s.created_by
            LEFT JOIN inplace.nc_link_rights r ON r.share_id = s.id
+           LEFT JOIN inplace.nc_share_meta m ON m.share_id = s.id
           WHERE s.token = $1",
     )
     .bind(token)
@@ -233,7 +237,7 @@ async fn open(state: &Arc<AppState>, token: &str, parts: &Parts) -> Result<Link,
     .fetch_optional(pool)
     .await
     .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    let Some((id, stored, maker, username, bits)) = found else {
+    let Some((id, stored, maker, username, bits, request)) = found else {
         return Err(No::Unknown);
     };
     let unlocked = match stored {
@@ -288,6 +292,7 @@ async fn open(state: &Arc<AppState>, token: &str, parts: &Parts) -> Result<Link,
         share,
         id,
         bits: bits.into(),
+        request,
         maker: Arc::new(CurrentCaller {
             id: maker,
             username: username.into(),
@@ -534,9 +539,9 @@ impl Jail<'_> {
         path: &str,
     ) -> Result<Place, No> {
         if link.is_drop() {
-            let path = dropped(headers, path)?;
-            if let Some((dir, _)) = path.rsplit_once('/') {
-                self.folder(dir).await?;
+            let mut path = dropped(link, headers, path)?;
+            if let Some((dir, name)) = path.rsplit_once('/') {
+                path = join(&self.folder(dir).await?, name);
             }
             let (path, writing) = free_name(self, &path).await?;
             return Ok(Place {
@@ -564,29 +569,36 @@ impl Jail<'_> {
     }
 
     /// The folder `path`, made with those above it where it is missing.
-    async fn folder(&self, path: &str) -> Result<(), No> {
+    async fn folder(&self, path: &str) -> Result<String, No> {
         let mut at = String::new();
         for name in path.split('/').filter(|s| !s.is_empty()) {
-            if !at.is_empty() {
-                at.push('/');
-            }
-            at.push_str(name);
-            match self.at(&at).await? {
-                Some(ResolvedResource::Folder(_)) => {}
-                Some(ResolvedResource::File(_)) => return Err(StatusCode::CONFLICT.into()),
-                None => {
-                    let method = Method::from_bytes(b"MKCOL").expect("a method");
-                    let made = self.run(method, HeaderMap::new(), Body::empty(), &at).await;
-                    // Someone else's upload may have made it meanwhile.
-                    if !matches!(&made, Ok(r) if r.status().is_success())
-                        && !matches!(self.at(&at).await?, Some(ResolvedResource::Folder(_)))
-                    {
-                        return Err(made.err().unwrap_or(No::Status(StatusCode::CONFLICT)));
-                    }
+            let wanted = join(&at, name);
+            at = wanted.clone();
+            let mut n = 1;
+            // A file that is called so stays; the folder gets a number.
+            while let Some(found) = self.at(&at).await? {
+                if matches!(found, ResolvedResource::Folder(_)) {
+                    break;
                 }
+                n += 1;
+                if n > 1000 {
+                    return Err(StatusCode::CONFLICT.into());
+                }
+                at = numbered(&wanted, n);
+            }
+            if self.at(&at).await?.is_some() {
+                continue;
+            }
+            let method = Method::from_bytes(b"MKCOL").expect("a method");
+            let made = self.run(method, HeaderMap::new(), Body::empty(), &at).await;
+            // Someone else's upload may have made it meanwhile.
+            if !matches!(&made, Ok(r) if r.status().is_success())
+                && !matches!(self.at(&at).await?, Some(ResolvedResource::Folder(_)))
+            {
+                return Err(made.err().unwrap_or(No::Status(StatusCode::CONFLICT)));
             }
         }
-        Ok(())
+        Ok(at)
     }
 }
 
@@ -631,8 +643,12 @@ fn numbered(path: &str, n: u32) -> String {
         Some((stem, ext)) if !stem.is_empty() => format!("{stem} ({n}).{ext}"),
         _ => format!("{name} ({n})"),
     };
+    join(dir, &name)
+}
+
+fn join(dir: &str, name: &str) -> String {
     if dir.is_empty() {
-        name
+        name.to_owned()
     } else {
         format!("{dir}/{name}")
     }
@@ -879,7 +895,7 @@ async fn drop_in(
 ) -> Result<Response, No> {
     match parts.method.as_str() {
         "MKCOL" => {
-            jail.folder(&dropped(&parts.headers, path)?).await?;
+            jail.folder(&dropped(link, &parts.headers, path)?).await?;
             Ok(plain(StatusCode::CREATED))
         }
         "PUT" if path.is_empty() => Err(StatusCode::FORBIDDEN.into()),
@@ -894,11 +910,13 @@ async fn drop_in(
     }
 }
 
-/// Where an upload to `path` goes: into the folder of whoever says a name.
-fn dropped(headers: &HeaderMap, path: &str) -> Result<String, No> {
+/// Where an upload to `path` goes: into the folder of whoever says a name,
+/// which a file request insists on.
+fn dropped(link: &Link, headers: &HeaderMap, path: &str) -> Result<String, No> {
     Ok(match nickname(headers)? {
         Some(who) if path.is_empty() => who,
         Some(who) => format!("{who}/{path}"),
+        None if link.request => return Err(StatusCode::BAD_REQUEST.into()),
         None => path.to_owned(),
     })
 }

@@ -49,6 +49,8 @@ pub struct PublicLinkRightsDto {
     pub create: bool,
     pub update: bool,
     pub delete: bool,
+    /// Uploads need the visitor's name (`X-NC-Nickname`).
+    pub asks_name: bool,
     /// Larger files go to `public.php/dav/uploads` in parts of this many bytes.
     pub part_size: u64,
 }
@@ -95,9 +97,11 @@ pub async fn get_link_access(
     Path(id): Path<Uuid>,
 ) -> Result<Json<LinkAccessDto>, AppError> {
     let resource = link(&state, user.id, id).await?;
-    let bits = link_rights::of(state.authorization.pool(), id).await?;
+    let pool = state.authorization.pool();
+    let bits = link_rights::of(pool, id).await?;
+    let request = link_rights::is_request(pool, id).await?;
     Ok(Json(LinkAccessDto {
-        access: LinkAccess::of(bits, matches!(resource, Resource::Folder(_))),
+        access: LinkAccess::of(bits, matches!(resource, Resource::Folder(_)), request),
     }))
 }
 
@@ -127,6 +131,8 @@ pub async fn set_link_access(
         .bits(matches!(resource, Resource::Folder(_)))
         .ok_or_else(|| AppError::bad_request("This link cannot be given that access"))?;
     link_rights::change(&state.authorization, user.id, id, resource, bits).await?;
+    let request = access == LinkAccess::Request;
+    link_rights::set_request(state.authorization.pool(), id, request).await?;
     Ok(Json(LinkAccessDto { access }))
 }
 
@@ -158,6 +164,8 @@ pub async fn get_public_link_rights(
         create: bits & CREATE != 0,
         update: bits & UPDATE != 0,
         delete: bits & DELETE != 0,
+        asks_name: bits & READ == 0
+            && link_rights::is_request(state.authorization.pool(), id).await?,
         part_size: part_size(&state.core.config.storage),
     }))
 }

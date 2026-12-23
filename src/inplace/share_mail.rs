@@ -25,7 +25,8 @@ pub(super) const MOST: usize = 50;
 /// Whom a share by mail was sent to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Sent {
-    /// The recipient a client shows.
+    /// The recipient a client shows; empty in a file request, whose
+    /// recipients are all in `others`.
     pub email: String,
     /// The others of a share sent to several at once; they do not see each
     /// other.
@@ -37,6 +38,7 @@ impl Sent {
         std::iter::once(&self.email)
             .chain(&self.others)
             .map(String::as_str)
+            .filter(|a| !a.is_empty())
     }
 
     /// From `shareWith` and the attribute `shareWith`/`emails`, which has
@@ -179,8 +181,15 @@ pub(super) fn mark(v: &mut Value, sent: &Sent) {
         m.insert("password_expiration_time".into(), Value::Null);
         if !sent.others.is_empty() {
             let all: Vec<&str> = sent.addresses().collect();
-            let list = json!([{ "scope": "shareWith", "key": "emails", "value": all }]);
-            m.insert("attributes".into(), list.to_string().into());
+            let mut list = vec![json!({ "scope": "shareWith", "key": "emails", "value": all })];
+            let before = m.get("attributes").and_then(Value::as_str);
+            list.extend(
+                before
+                    .and_then(|a| serde_json::from_str::<Vec<Value>>(a).ok())
+                    .into_iter()
+                    .flatten(),
+            );
+            m.insert("attributes".into(), Value::from(list).to_string().into());
         }
         m.remove("url");
     }

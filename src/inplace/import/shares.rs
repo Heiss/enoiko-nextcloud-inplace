@@ -38,7 +38,7 @@ use crate::inplace::federation::reshare::{self as passed_on, PassedOn};
 use crate::inplace::link_rights;
 use crate::inplace::share_mail::{self, Sent};
 use crate::inplace::share_numbers;
-use crate::inplace::shares::{Meta, role_for, write_meta};
+use crate::inplace::shares::{Meta, asks_for_files, role_for, write_meta};
 use crate::inplace::{grant_rights, reshare};
 
 /// Nextcloud's share types (`OCP\Share\IShare`).
@@ -237,6 +237,7 @@ pub async fn import(src: &Source, dst: &Target) -> Result<u8, String> {
         out: Shared::default(),
     };
     run.groups().await?;
+    run.tag_groups().await?;
     run.files().await?;
     run.dav().await?;
     run.own_names().await?;
@@ -347,6 +348,59 @@ impl Run<'_> {
             });
         }
         Ok(())
+    }
+
+    /// The groups that may assign a restricted tag, once per tag: what an
+    /// administrator changes in Enoiko afterwards stays.
+    async fn tag_groups(&mut self) -> Result<(), String> {
+        let open: HashMap<i64, i64> = sqlx::query_as(
+            "SELECT nc_id, tag_id FROM inplace.nc_import_tags
+              WHERE tag_id IS NOT NULL AND NOT groups_done",
+        )
+        .fetch_all(self.dst.pool.as_ref())
+        .await
+        .map_err(db)?
+        .into_iter()
+        .collect();
+        if open.is_empty() {
+            return Ok(());
+        }
+        let rows = self
+            .src
+            .rows(
+                "SELECT int(systemtagid) AS tag, gid FROM {systemtag_group}",
+                &[],
+            )
+            .await?;
+        let (mut tags, mut groups) = (Vec::new(), Vec::new());
+        for r in rows {
+            // By number: Enoiko's group can have another name.
+            if let (Some(tag), Some(Some(group))) =
+                (open.get(&r.int("tag")), self.groups.get(&r.text("gid")))
+            {
+                tags.push(*tag);
+                groups.push(*group);
+            }
+        }
+        let mut tx = self.dst.pool.begin().await.map_err(db)?;
+        sqlx::query(
+            "INSERT INTO inplace.nc_systemtag_groups (tag_id, group_name)
+             SELECT i.tag, g.name::text
+               FROM UNNEST($1::bigint[], $2::uuid[]) AS i (tag, group_id)
+               JOIN auth.subject_groups g ON g.id = i.group_id
+             ON CONFLICT DO NOTHING",
+        )
+        .bind(&tags)
+        .bind(&groups)
+        .execute(&mut *tx)
+        .await
+        .map_err(db)?;
+        sqlx::query("UPDATE inplace.nc_import_tags SET groups_done = true WHERE nc_id = ANY($1)")
+            .bind(open.keys().copied().collect::<Vec<_>>())
+            .execute(&mut *tx)
+            .await
+            .map_err(db)?;
+        tx.commit().await.map_err(db)
     }
 
     async fn group(&mut self, gid: &str, display_name: Option<String>) -> Result<(), Skip> {
@@ -801,15 +855,17 @@ impl Run<'_> {
             label: r.opt("label").unwrap_or_default(),
             note: r.text("note"),
             hide_download: r.int("hide_download") != 0,
+            file_request: asks_for_files(&as_the_api_says(&r.text("attributes")))
+                .unwrap_or_default(),
         };
         self.keep_number(share.id(), r).await?;
         write_meta(&self.dst.pool, share.id(), &meta)
             .await
             .map_err(db)?;
         // A link sent by mail stays a share by mail, to the same addresses.
-        if r.int("share_type") == kind::EMAIL
-            && let Some(to) = r.opt("share_with")
-        {
+        if r.int("share_type") == kind::EMAIL {
+            // Empty for a file request, whose recipients are attributes.
+            let to = r.text("share_with");
             let sent = Sent::read(&to, Some(&as_the_api_says(&r.text("attributes"))));
             let pool = &self.dst.pool;
             match sent {

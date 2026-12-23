@@ -361,6 +361,9 @@ def shares(base: str, want: dict):
              " FROM auth.subject_groups g JOIN auth.subject_group_members m ON m.group_id = g.id"
              " JOIN auth.users u ON u.id = m.member_user_id GROUP BY 1, 2 ORDER BY 1"),
          "Buero-2.-OG|Büro 2. OG|alice,bob\nfamily||bob,carol.smith", "groups and their members")
+    same(sql("SELECT t.name, string_agg(g.group_name, ',') FROM inplace.nc_systemtag_groups g"
+             " JOIN inplace.nc_systemtags t ON t.id = g.tag_id GROUP BY 1"),
+         "Wichtig 📌 (2)|Buero-2.-OG", "the group that may assign a restricted tag")
     same(sql("SELECT u.username, o.id, t.target FROM inplace.nc_share_targets t"
              " JOIN auth.users u ON u.id = t.recipient_id"
              " JOIN storage.nextcloud_object_ids o ON o.object_id = t.resource_id ORDER BY 1, 2").splitlines(),

@@ -30,6 +30,7 @@ use crate::application::ports::authorization_ports::AuthorizationEngine;
 use crate::common::di::AppState;
 use crate::domain::services::authorization::{Permission, Resource, Subject};
 use crate::infrastructure::services::path_resolver_service::ResolvedResource;
+use crate::infrastructure::services::tree_etag_flush_service::TreeEtagFlushService;
 use crate::infrastructure::services::webdav_dead_property_store::ResourceRef;
 use crate::interfaces::errors::AppError;
 use crate::interfaces::nextcloud::session::{NcSession, SharedNcSession};
@@ -660,12 +661,18 @@ pub async fn set_date(
         .db_pool
         .as_deref()
         .ok_or_else(|| AppError::internal_error("no database"))?;
+    let failed = |e: sqlx::Error| AppError::internal_error(format!("setting a date: {e}"));
+    if matches!(resource, Resource::Folder(_)) {
+        // Uploads into the folder move its date a moment later. Those before
+        // this request must not do so after it.
+        TreeEtagFlushService::flush(pool).await.map_err(failed)?;
+    }
     sqlx::query(sql)
         .bind(id)
         .bind(secs as f64)
         .execute(pool)
         .await
-        .map_err(|e| AppError::internal_error(format!("setting a date: {e}")))?;
+        .map_err(failed)?;
     Ok(())
 }
 

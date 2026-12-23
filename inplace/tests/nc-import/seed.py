@@ -427,6 +427,9 @@ class Seeder:
         self.occ("tag:add", "Hidden", "invisible")
         self.sql("UPDATE oc_systemtag SET color = 'ff7a66' WHERE name = 'Wichtig 📌'")
         self.sql("INSERT INTO oc_systemtag (name, visibility, editable) VALUES ('Wichtig 📌', 1, 0)")
+        # Only this group may assign the second one; it gets another name in Enoiko.
+        self.sql("INSERT INTO oc_systemtag_group (systemtagid, gid) SELECT id, 'Büro 2. OG' FROM oc_systemtag"
+                 " WHERE name = 'Wichtig 📌' AND editable = 0")
 
     def php(self, code: str, *args: str) -> str:
         """Run PHP inside Nextcloud, for what neither occ nor an API offers."""

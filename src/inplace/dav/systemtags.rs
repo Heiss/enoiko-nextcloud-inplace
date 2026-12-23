@@ -58,10 +58,20 @@ pub struct Tag {
     pub user_assignable: bool,
     pub color: String,
     pub etag: String,
+    /// The groups that may assign it although others may not, `|` between.
+    pub groups: String,
+    /// Whether the caller may assign it, an administrator aside.
+    pub open: bool,
 }
 
+/// `$1` is the caller.
 const TAG_COLUMNS: &str = "t.id, t.name, t.user_visible, t.user_assignable, t.color,
-        md5(t.id::text || ':' || t.revision::text) AS etag
+        md5(t.id::text || ':' || t.revision::text) AS etag,
+        inplace.nc_may_assign_tag(t.id, $1) AS open,
+        CASE WHEN t.user_visible AND NOT t.user_assignable THEN
+             COALESCE((SELECT string_agg(g.group_name, '|' ORDER BY g.group_name COLLATE \"C\")
+                         FROM inplace.nc_systemtag_groups g WHERE g.tag_id = t.id), '')
+             ELSE '' END AS groups
    FROM inplace.nc_systemtags t";
 
 /// A file or folder, as a tag assignment names it.
@@ -110,6 +120,7 @@ struct TagChanges {
     user_visible: Option<bool>,
     user_assignable: Option<bool>,
     color: Option<String>,
+    groups: Option<Vec<String>>,
 }
 
 /// The file or folder with Nextcloud id `nc_id`, if `caller` may read it.
@@ -172,7 +183,7 @@ impl SystemTags<'_> {
     }
 
     fn can_assign(&self, t: &Tag) -> bool {
-        self.is_admin() || (t.user_visible && t.user_assignable)
+        self.is_admin() || t.open
     }
 
     fn deny(&self, reason: &'static str, tag_id: Option<i64>, message: &str) -> AppError {
@@ -187,10 +198,23 @@ impl SystemTags<'_> {
         AppError::forbidden(message.to_owned())
     }
 
+    /// Nextcloud refuses the whole request when somebody else than an
+    /// administrator asks which groups a tag is for.
+    fn may_ask(&self, props: &PropFindType) -> Result<(), AppError> {
+        let groups = |n: &QualifiedName| n.namespace == OC && n.name == "groups";
+        match props {
+            PropFindType::Prop(names) if !self.is_admin() && names.iter().any(groups) => {
+                Err(self.deny("groups_need_admin", None, ""))
+            }
+            _ => Ok(()),
+        }
+    }
+
     async fn list(&self) -> Result<Vec<Tag>, AppError> {
         let tags = sqlx::query_as::<_, Tag>(&format!(
-            "SELECT {TAG_COLUMNS} WHERE t.user_visible OR $1 ORDER BY LOWER(t.name), t.id"
+            "SELECT {TAG_COLUMNS} WHERE t.user_visible OR $2 ORDER BY LOWER(t.name), t.id"
         ))
+        .bind(self.caller.id)
         .bind(self.is_admin())
         .fetch_all(self.pool)
         .await
@@ -200,7 +224,8 @@ impl SystemTags<'_> {
 
     /// The tag, if it exists and the caller may see it.
     async fn find(&self, id: i64) -> Result<Option<Tag>, AppError> {
-        let tag = sqlx::query_as::<_, Tag>(&format!("SELECT {TAG_COLUMNS} WHERE t.id = $1"))
+        let tag = sqlx::query_as::<_, Tag>(&format!("SELECT {TAG_COLUMNS} WHERE t.id = $2"))
+            .bind(self.caller.id)
             .bind(id)
             .fetch_optional(self.pool)
             .await
@@ -214,7 +239,8 @@ impl SystemTags<'_> {
             .ok_or_else(|| AppError::not_found(format!("Tag with id {id} not found")))
     }
 
-    async fn create(&self, name: &str, visible: bool, assignable: bool) -> Result<i64, AppError> {
+    async fn create(&self, new: &NewTag) -> Result<i64, AppError> {
+        let (visible, assignable) = (new.visible, new.assignable);
         // Nextcloud refuses a guest-made restricted tag in these words and
         // with 400, not 403; an external is refused the same way.
         if !self.is_admin() && (!visible || !assignable || !self.caller.kind.is_internal()) {
@@ -232,20 +258,25 @@ impl SystemTags<'_> {
             );
             return Err(AppError::bad_request("Not sufficient permissions"));
         }
-        let row: Option<(i64,)> = sqlx::query_as(
+        let mut tx = self.pool.begin().await.map_err(db_error)?;
+        let id: Option<i64> = sqlx::query_scalar(
             "INSERT INTO inplace.nc_systemtags (name, user_visible, user_assignable)
              VALUES ($1, $2, $3)
              ON CONFLICT (LOWER(name)) DO NOTHING
              RETURNING id",
         )
-        .bind(name)
+        .bind(&new.name)
         .bind(visible)
         .bind(assignable)
-        .fetch_optional(self.pool)
+        .fetch_optional(&mut *tx)
         .await
         .map_err(db_error)?;
-        row.map(|(id,)| id)
-            .ok_or_else(|| AppError::conflict("Tag already exists"))
+        let id = id.ok_or_else(|| AppError::conflict("Tag already exists"))?;
+        set_groups(&mut tx, id, &new.groups)
+            .await
+            .map_err(db_error)?;
+        tx.commit().await.map_err(db_error)?;
+        Ok(id)
     }
 
     async fn update(&self, tag: &Tag, changes: &TagChanges) -> Result<(), AppError> {
@@ -253,6 +284,7 @@ impl SystemTags<'_> {
             let message = format!("No permission to update tag {}", tag.id);
             return Err(self.deny("not_admin", Some(tag.id), &message));
         }
+        let mut tx = self.pool.begin().await.map_err(db_error)?;
         let r = sqlx::query(
             "UPDATE inplace.nc_systemtags SET
                  name            = COALESCE($2, name),
@@ -266,15 +298,21 @@ impl SystemTags<'_> {
         .bind(changes.user_visible)
         .bind(changes.user_assignable)
         .bind(changes.color.as_deref())
-        .execute(self.pool)
+        .execute(&mut *tx)
         .await;
         match r {
-            Ok(_) => Ok(()),
+            Ok(_) => {}
             Err(sqlx::Error::Database(e)) if e.is_unique_violation() => {
-                Err(AppError::conflict("Tag already exists"))
+                return Err(AppError::conflict("Tag already exists"));
             }
-            Err(e) => Err(db_error(e)),
+            Err(e) => return Err(db_error(e)),
         }
+        if let Some(groups) = &changes.groups {
+            set_groups(&mut tx, tag.id, groups)
+                .await
+                .map_err(db_error)?;
+        }
+        tx.commit().await.map_err(db_error)
     }
 
     async fn delete(&self, tag: &Tag) -> Result<(), AppError> {
@@ -306,10 +344,11 @@ impl SystemTags<'_> {
         sqlx::query_as::<_, Tag>(&format!(
             "SELECT {TAG_COLUMNS}
                JOIN inplace.nc_systemtag_objects o ON o.tag_id = t.id
-              WHERE (o.file_id = $1 OR o.folder_id = $2)
-                AND (t.user_visible OR $3)
+              WHERE (o.file_id = $2 OR o.folder_id = $3)
+                AND (t.user_visible OR $4)
               ORDER BY LOWER(t.name), t.id"
         ))
+        .bind(self.caller.id)
         .bind(file)
         .bind(folder)
         .bind(self.is_admin())
@@ -394,6 +433,28 @@ impl SystemTags<'_> {
         touch(&mut tx, &[tag.id]).await.map_err(db_error)?;
         tx.commit().await.map_err(db_error)
     }
+}
+
+/// Let the groups named, and no others, assign a tag that is not for all.
+pub(in crate::inplace) async fn set_groups(
+    tx: &mut sqlx::PgConnection,
+    tag: i64,
+    groups: &[String],
+) -> sqlx::Result<()> {
+    sqlx::query("DELETE FROM inplace.nc_systemtag_groups WHERE tag_id = $1")
+        .bind(tag)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query(
+        "INSERT INTO inplace.nc_systemtag_groups (tag_id, group_name)
+         SELECT $1, g FROM unnest($2::text[]) AS g WHERE g <> ''
+         ON CONFLICT DO NOTHING",
+    )
+    .bind(tag)
+    .bind(groups)
+    .execute(tx)
+    .await?;
+    Ok(())
 }
 
 /// Put tags on a file or folder; returns the ones it did not have yet. A
@@ -522,6 +583,9 @@ async fn tags_dispatch(state: &Arc<AppState>, req: Request) -> Result<Response, 
             let props = super::read_propfind(req)
                 .await
                 .map_err(|_| AppError::bad_request("invalid PROPFIND body"))?;
+            if depth > 0 {
+                svc.may_ask(&props)?;
+            }
             let tags = if depth == 0 {
                 Vec::new()
             } else {
@@ -550,8 +614,7 @@ async fn tags_dispatch(state: &Arc<AppState>, req: Request) -> Result<Response, 
             let body = axum::body::to_bytes(req.into_body(), MAX_BODY)
                 .await
                 .map_err(|_| AppError::bad_request("body too large"))?;
-            let (name, visible, assignable) = parse_create(&body)?;
-            let id = svc.create(&name, visible, assignable).await?;
+            let id = svc.create(&parse_create(&body)?).await?;
             let mut r = StatusCode::CREATED.into_response();
             if let Ok(v) = HeaderValue::from_str(&format!("{}{TAGS_PREFIX}/{id}", base())) {
                 r.headers_mut().insert(header::CONTENT_LOCATION, v);
@@ -563,6 +626,7 @@ async fn tags_dispatch(state: &Arc<AppState>, req: Request) -> Result<Response, 
                 .await
                 .map_err(|_| AppError::bad_request("invalid PROPFIND body"))?;
             let tag = svc.get(parse_id(id).unwrap_or(0)).await?;
+            svc.may_ask(&props)?;
             let names = requested(props, true);
             let r = tag_response(tag_href(tag.id), &tag, &names, svc.can_assign(&tag), false);
             Ok(super::multistatus_response(xml::multistatus(&[r])))
@@ -615,6 +679,9 @@ async fn relations_dispatch(state: &Arc<AppState>, req: Request) -> Result<Respo
             let props = super::read_propfind(req)
                 .await
                 .map_err(|_| AppError::bad_request("invalid PROPFIND body"))?;
+            if depth > 0 {
+                svc.may_ask(&props)?;
+            }
             let tags = if depth == 0 {
                 Vec::new()
             } else {
@@ -643,6 +710,7 @@ async fn relations_dispatch(state: &Arc<AppState>, req: Request) -> Result<Respo
                 .into_iter()
                 .find(|t| t.id == tag_id)
                 .ok_or_else(|| AppError::not_found("not found"))?;
+            svc.may_ask(&props)?;
             let names = requested(props, true);
             let r = tag_response(
                 relations_href(nc_id, Some(tag_id)),
@@ -665,9 +733,22 @@ async fn relations_dispatch(state: &Arc<AppState>, req: Request) -> Result<Respo
     }
 }
 
+/// A tag to be made.
+#[derive(Debug, PartialEq, Eq)]
+struct NewTag {
+    name: String,
+    visible: bool,
+    assignable: bool,
+    groups: Vec<String>,
+}
+
+fn group_names(list: &str) -> Vec<String> {
+    list.split('|').map(str::to_owned).collect()
+}
+
 /// The body of `POST systemtags/`: `name` is required and trimmed;
 /// visibility and assignability default to true, as in Nextcloud.
-fn parse_create(body: &[u8]) -> Result<(String, bool, bool), AppError> {
+fn parse_create(body: &[u8]) -> Result<NewTag, AppError> {
     let v: serde_json::Value =
         serde_json::from_slice(body).map_err(|_| AppError::bad_request("Invalid JSON"))?;
     let name = v
@@ -684,11 +765,26 @@ fn parse_create(body: &[u8]) -> Result<(String, bool, bool), AppError> {
             .and_then(serde_json::Value::as_bool)
             .unwrap_or(true)
     };
-    Ok((name.to_owned(), flag("userVisible"), flag("userAssignable")))
+    // One string with `|` between the names, or a list of them.
+    let groups = match v.get("groups") {
+        Some(serde_json::Value::String(s)) => group_names(s),
+        Some(serde_json::Value::Array(a)) => a
+            .iter()
+            .filter_map(serde_json::Value::as_str)
+            .map(str::to_owned)
+            .collect(),
+        _ => Vec::new(),
+    };
+    Ok(NewTag {
+        name: name.to_owned(),
+        visible: flag("userVisible"),
+        assignable: flag("userAssignable"),
+        groups,
+    })
 }
 
 /// PROPPATCH on a tag. Nextcloud's writable properties are the name, the
-/// two flags and the colour; any other makes the whole request fail
+/// two flags, the groups and the colour; any other makes the whole request fail
 /// (403 for it, 424 for the rest) and nothing is changed.
 async fn proppatch(
     svc: &SystemTags<'_>,
@@ -733,6 +829,7 @@ fn tag_changes(updates: &[xml::PropUpdate]) -> (TagChanges, Vec<QualifiedName>) 
             },
             (OC, "user-visible") => c.user_visible = Some(flag(v)),
             (OC, "user-assignable") => c.user_assignable = Some(flag(v)),
+            (OC, "groups") => c.groups = Some(group_names(v.as_deref().unwrap_or_default())),
             (NC, "color") => c.color = Some(v.clone().unwrap_or_default()),
             _ => unknown.push(n.clone()),
         }
@@ -798,7 +895,7 @@ fn tag_response(
             (OC, "user-visible") => Some(bool_text(t.user_visible)),
             (OC, "user-assignable") => Some(bool_text(t.user_assignable)),
             (OC, "can-assign") => Some(bool_text(can_assign)),
-            (OC, "groups") => Some(Value::Text(String::new())),
+            (OC, "groups") => Some(Value::Text(t.groups.clone())),
             (NC, "color") => Some(Value::Text(t.color.clone())),
             _ => None,
         };
@@ -816,14 +913,27 @@ mod tests {
 
     #[test]
     fn create_body_follows_nextcloud() {
+        let new = |name: &str, visible, assignable, groups: &[&str]| NewTag {
+            name: name.to_owned(),
+            visible,
+            assignable,
+            groups: groups.iter().map(|g| (*g).to_owned()).collect(),
+        };
         assert_eq!(
             parse_create(br#"{"name":"  a b  "}"#).unwrap(),
-            ("a b".to_owned(), true, true)
+            new("a b", true, true, &[])
         );
         assert_eq!(
             parse_create(br#"{"name":"x","userVisible":false,"userAssignable":false}"#).unwrap(),
-            ("x".to_owned(), false, false)
+            new("x", false, false, &[])
         );
+        for groups in [r#""a|b""#, r#"["a","b"]"#] {
+            let body = format!(r#"{{"name":"x","userAssignable":false,"groups":{groups}}}"#);
+            assert_eq!(
+                parse_create(body.as_bytes()).unwrap(),
+                new("x", true, false, &["a", "b"])
+            );
+        }
         assert!(parse_create(br#"{"userVisible":true}"#).is_err());
         assert!(parse_create(br#"{"name":"   "}"#).is_err());
         assert!(parse_create(b"not json").is_err());
@@ -837,6 +947,7 @@ mod tests {
             (qn(OC, "user-visible"), Some("false".to_owned())),
             (qn(OC, "user-assignable"), Some("1".to_owned())),
             (qn(NC, "color"), None),
+            (qn(OC, "groups"), Some("a|b".to_owned())),
         ];
         let (c, unknown) = tag_changes(&updates);
         assert!(unknown.is_empty());
@@ -847,6 +958,7 @@ mod tests {
                 user_visible: Some(false),
                 user_assignable: Some(true),
                 color: Some(String::new()),
+                groups: Some(vec!["a".into(), "b".into()]),
             }
         );
         let (_, unknown) = tag_changes(&[
@@ -865,6 +977,8 @@ mod tests {
             user_assignable: false,
             color: String::new(),
             etag: "e".into(),
+            groups: String::new(),
+            open: false,
         };
         let names = requested(PropFindType::AllProp, true);
         let tag = xml::multistatus(&[tag_response(tag_href(3), &t, &names, false, false)]);
