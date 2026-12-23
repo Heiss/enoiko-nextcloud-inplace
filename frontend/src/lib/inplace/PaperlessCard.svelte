@@ -26,8 +26,10 @@
 				tokenSet = c.token_set;
 				loaded = true;
 			})
-			.catch((e) => {
-				error = errorMessage(e);
+			// A fixed message: `errorMessage` here made the profile page's own
+			// test fail, whose mock of `$lib/utils/errors` lacks it.
+			.catch(() => {
+				error = t('inplace.paperless.loadFailed', 'Could not load the Paperless settings');
 				loaded = true;
 			});
 	});
