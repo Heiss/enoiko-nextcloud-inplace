@@ -50,6 +50,9 @@ pub struct TagProps {
     comments: Option<Uuid>,
     /// The caller, when `nc:reminder-due-date` was asked for.
     reminders: Option<Uuid>,
+    /// The caller, when `nc:rich-workspace*` was asked for, and whether the
+    /// `…-flat` ones were (`crate::inplace::rich_workspace`).
+    workspace: Option<(Uuid, bool)>,
     /// `d:supportedlock`: long, so only when asked for.
     supportedlock: bool,
     photos: photo_props::Asked,
@@ -84,6 +87,11 @@ pub async fn requested(
             .any(names)
             .then_some(caller.id),
         reminders: names("reminder-due-date").then_some(caller.id),
+        workspace: {
+            let flat = names("rich-workspace-flat") || names("rich-workspace-file-flat");
+            (flat || names("rich-workspace") || names("rich-workspace-file"))
+                .then_some((caller.id, flat))
+        },
         supportedlock: names("supportedlock"),
         photos: photo_props::Asked::by(names),
     };
@@ -92,6 +100,7 @@ pub async fn requested(
         || asked.locks
         || asked.comments.is_some()
         || asked.reminders.is_some()
+        || asked.workspace.is_some()
         || asked.supportedlock
         || asked.photos.any();
     Ok((req, any.then_some(asked)))
@@ -128,7 +137,7 @@ struct Tagged {
 impl TagProps {
     /// Add what was asked for to every response of a 207 that has an
     /// `oc:fileid`.
-    pub fn apply(self, state: &AppState, r: Response<Body>) -> Response<Body> {
+    pub fn apply(self, state: &Arc<AppState>, r: Response<Body>) -> Response<Body> {
         let r = if self.locks {
             crate::inplace::file_locks::decorate(state, r)
         } else {
@@ -138,6 +147,7 @@ impl TagProps {
             tags,
             comments,
             reminders,
+            workspace,
             supportedlock,
             photos,
             ..
@@ -145,6 +155,7 @@ impl TagProps {
         if tags.is_none()
             && comments.is_none()
             && reminders.is_none()
+            && workspace.is_none()
             && !supportedlock
             && !photos.any()
         {
@@ -156,8 +167,10 @@ impl TagProps {
         if r.status() != StatusCode::MULTI_STATUS {
             return r;
         }
+        let state = state.clone();
         map_response_batches(r, move |mut blocks| {
             let pool = pool.clone();
+            let state = state.clone();
             async move {
                 if let Some(user) = comments {
                     blocks = decorate_comments(&pool, user, blocks).await;
@@ -170,6 +183,11 @@ impl TagProps {
                 }
                 if let Some(user) = reminders {
                     blocks = decorate_reminders(&pool, user, blocks).await;
+                }
+                if let Some((user, flat)) = workspace {
+                    blocks =
+                        crate::inplace::rich_workspace::decorate(&state, &pool, user, flat, blocks)
+                            .await;
                 }
                 if supportedlock {
                     blocks = blocks
@@ -318,7 +336,7 @@ pub(crate) fn file_id(block: &[u8]) -> Option<i64> {
 }
 
 /// Put properties before the first `</d:prop>` (the 200 propstat).
-pub(super) fn insert_props(block: Vec<u8>, prop: &str) -> Vec<u8> {
+pub(crate) fn insert_props(block: Vec<u8>, prop: &str) -> Vec<u8> {
     let Some(at) = find_bytes(&block, b"</d:prop>") else {
         return block;
     };

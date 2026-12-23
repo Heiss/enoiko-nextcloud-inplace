@@ -1863,6 +1863,12 @@ const STEPS: &[(i32, &str)] = &[
          );
          CREATE INDEX ON inplace.photo_folders (folder_id);",
     ),
+    // The files changed last, newest first (recommendations.rs).
+    (
+        213,
+        "CREATE INDEX inplace_files_newest ON storage.files (drive_id, content_modified_at DESC)
+             WHERE NOT is_trashed;",
+    ),
 ];
 
 /// Arbitrary, fixed: the advisory-lock key of the layer's migrator.

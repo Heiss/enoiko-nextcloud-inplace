@@ -42,6 +42,7 @@ pub mod notes;
 pub mod notifications;
 pub mod oauth2;
 pub mod oauth2_api;
+pub mod ocs_format;
 pub mod ocs_user;
 mod outbound;
 pub mod paperless;
@@ -54,8 +55,10 @@ pub mod provisioning;
 mod public_dav;
 mod public_uploads;
 pub mod push;
+pub mod recommendations;
 pub mod reminders;
 pub mod reshare;
+mod rich_workspace;
 pub mod schema;
 mod share_mail;
 pub mod share_mounts;
@@ -99,7 +102,9 @@ pub fn routes(
         .merge(federation::remote_shares::routes(state.clone()))
         .merge(previews::routes(state.clone()))
         .merge(profile::ocs::routes(state.clone()))
+        .merge(recommendations::routes(state.clone()))
         .merge(reminders::routes(state.clone()))
+        .merge(rich_workspace::routes(state.clone()))
         .merge(user_status::routes(state.clone()))
         .merge(password_policy::routes(state.clone()))
         .merge(provisioning::routes(state.clone()))
@@ -131,7 +136,9 @@ pub fn declare_policies(reg: &mut crate::application::services::scope_table::Pol
     notifications::declare_policies(reg);
     paperless::declare_policies(reg);
     avatars::declare_policies(reg);
+    recommendations::declare_policies(reg);
     reminders::declare_policies(reg);
+    rich_workspace::declare_policies(reg);
     shares::declare_policies(reg);
     user_status::declare_policies(reg);
     password_policy::declare_policies(reg);
@@ -158,7 +165,9 @@ pub fn non_spec_ops() -> Vec<crate::application::ports::scope_ports::Op> {
     ops.extend(notifications::non_spec_ops());
     ops.extend(paperless::non_spec_ops());
     ops.extend(avatars::non_spec_ops());
+    ops.extend(recommendations::non_spec_ops());
     ops.extend(reminders::non_spec_ops());
+    ops.extend(rich_workspace::non_spec_ops());
     ops.extend(shares::non_spec_ops());
     ops.extend(user_status::non_spec_ops());
     ops.extend(password_policy::non_spec_ops());

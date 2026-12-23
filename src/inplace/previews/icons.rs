@@ -48,13 +48,14 @@ fn of_type(mime: &str) -> &'static str {
     }
 }
 
+/// The address of the picture of the type, on the server at `base`.
+pub fn address(base: &str, mime: &str) -> String {
+    format!("{base}/core/img/filetypes/{}.svg", of_type(mime))
+}
+
 /// To the picture of the type, as `mimeFallback` asks.
 pub fn redirect(mime: &str) -> Response {
-    let to = format!(
-        "{}/core/img/filetypes/{}.svg",
-        crate::common::config::server_base_path(),
-        of_type(mime)
-    );
+    let to = address(crate::common::config::server_base_path(), mime);
     (
         StatusCode::SEE_OTHER,
         [
