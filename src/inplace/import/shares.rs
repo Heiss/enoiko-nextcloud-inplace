@@ -32,6 +32,7 @@ use crate::domain::services::authorization::{Resource, Role, Subject};
 use crate::inplace::dav::calendar_settings;
 use crate::inplace::dav::shared as collections;
 use crate::inplace::dav::systemtags::Object;
+use crate::inplace::share_mail::{self, Sent};
 use crate::inplace::shares::{Meta, role_for, write_meta};
 
 /// Nextcloud's share types (`OCP\Share\IShare`).
@@ -626,7 +627,19 @@ impl Run<'_> {
                 .fetch_optional(self.dst.pool.as_ref())
                 .await
                 .map_err(db)?;
-        let name = r.text("file_target").trim_start_matches('/').to_owned();
+        // Nextcloud writes no path for a share by mail.
+        let mut name = r.text("file_target").trim_start_matches('/').to_owned();
+        if name.is_empty() {
+            name = sqlx::query_scalar(
+                "SELECT name FROM storage.files WHERE id = $1
+                 UNION ALL SELECT name FROM storage.folders WHERE id = $1",
+            )
+            .bind(item)
+            .fetch_optional(self.dst.pool.as_ref())
+            .await
+            .map_err(db)?
+            .unwrap_or_default();
+        }
         let share = Share::from_raw(
             known.unwrap_or_else(Uuid::new_v4),
             item.to_string(),
@@ -655,13 +668,18 @@ impl Run<'_> {
         write_meta(&self.dst.pool, share.id(), &meta)
             .await
             .map_err(db)?;
-        // A link sent by mail stays a share by mail, to the same address.
+        // A link sent by mail stays a share by mail, to the same addresses.
         if r.int("share_type") == kind::EMAIL
             && let Some(to) = r.opt("share_with")
         {
-            crate::inplace::share_mail::write(&self.dst.pool, share.id(), &to)
-                .await
-                .map_err(db)?;
+            let sent = Sent::read(&to, Some(&as_the_api_says(&r.text("attributes"))));
+            let pool = &self.dst.pool;
+            match sent {
+                Some(sent) => share_mail::write_all(pool, share.id(), &sent).await,
+                // One Enoiko would not send to; it was sent long ago.
+                None => share_mail::write(pool, share.id(), &to).await,
+            }
+            .map_err(db)?;
         }
         self.dst
             .authz
@@ -1129,6 +1147,16 @@ fn download_forbidden(attributes: &str) -> bool {
         .any(|a| a[0] == "permissions" && a[1] == "download" && a[2] == false)
 }
 
+/// The database's attributes as the objects the API speaks.
+fn as_the_api_says(attributes: &str) -> String {
+    let list: Vec<(String, String, serde_json::Value)> =
+        serde_json::from_str(attributes).unwrap_or_default();
+    let objects = list
+        .into_iter()
+        .map(|(scope, key, value)| serde_json::json!({"scope": scope, "key": key, "value": value}));
+    serde_json::Value::from_iter(objects).to_string()
+}
+
 fn db(e: sqlx::Error) -> String {
     format!("Enoiko database: {e}")
 }
@@ -1156,5 +1184,14 @@ mod tests {
         assert!(download_forbidden(r#"[["permissions","download",false]]"#));
         assert!(!download_forbidden(r#"[["permissions","download",true]]"#));
         assert!(!download_forbidden(""));
+    }
+
+    // Regression: of a mail to two people only the first was kept.
+    #[test]
+    fn everyone_a_share_was_mailed_to_is_found() {
+        let stored = r#"[["shareWith","emails",["a@example.com","b@example.com"]]]"#;
+        let sent = Sent::read("a@example.com", Some(&as_the_api_says(stored))).unwrap();
+        assert_eq!(sent.others, ["b@example.com"]);
+        assert_eq!(as_the_api_says(""), "[]");
     }
 }

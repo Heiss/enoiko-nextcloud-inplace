@@ -255,6 +255,17 @@ class Client:
                                headers={"Content-Type": "application/json"}, ok=(200,))
         return json.loads(data)
 
+    def profile(self) -> dict:
+        """What `cloud/user` and the profile page say, without addresses of
+        the server and without what other steps set."""
+        ocs = lambda p: json.loads(  # noqa: E731
+            self.request("GET", f"/ocs/v2.php/{p}?format=json", ok=(200,))[1])["ocs"]["data"]
+        fields = ("phone", "address", "website", "twitter", "bluesky", "fediverse", "organisation", "role", "headline",
+                  "biography", "profile_enabled", "pronouns", "timezone")
+        account, page = ocs("cloud/user"), ocs(f"profile/{q(self.uid)}")
+        page["actions"] = [[a[k] for k in ("id", "title", "target")] for a in page["actions"]]
+        return {"page": page} | {k: v for k, v in account.items() if k in fields or k.endswith("Scope")}
+
     def picture(self) -> bytes:
         return self.request("GET", f"/index.php/avatar/{q(self.uid)}/512", ok=(200,))[1]
 

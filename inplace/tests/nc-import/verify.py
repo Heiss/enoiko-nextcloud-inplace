@@ -280,6 +280,7 @@ def own_settings(c: Client, user: dict, want: dict):
     if want["notes_settings"]["notesPath"] == "Zettel":
         _, notes = c.request("GET", "/index.php/apps/notes/api/v1/notes")
         same([n["title"] for n in json.loads(notes)], ["Einkauf"], f"{uid}: notes in a folder of another name")
+    same(c.profile(), want["profile"], f"{uid}: profile")
     same(user["language"], want["language"], f"{uid}: language")
     same(sql(f"SELECT ui_preferences ->> 'hide_dotfiles' {row}"), "false" if want["shows_hidden"] else "true",
          f"{uid}: hidden files")
@@ -411,9 +412,14 @@ def shares(base: str, want: dict):
              " JOIN inplace.nc_share_meta m ON m.share_id = s.id"
              " JOIN storage.role_grants r ON r.subject_id = s.id ORDER BY 1"),
          "Music|||For the band||2099-12-31 23:59:59".replace("|||", "||0|")
-         + "\narchive.zip||0|||\nplan.md|3|1||Please read|", "links in detail")
+         + "\narchive.zip||0|||\nletter.odt||0|||\nplan.md|3|1||Please read|", "links in detail")
 
     comments(base, want)
+
+    s, body = Client(base, "Alice", users["Alice"]["app_passwords"][0]).request(
+        "GET", "/ocs/v2.php/apps/files_sharing/api/v1/shares?format=json&path=/Documents/letter.odt")
+    same([[d["share_with"], json.loads(d["attributes"])[0]["value"]] for d in json.loads(body)["ocs"]["data"]],
+         [want["mailed"]], "a share by mail to two people")
 
     # As in Nextcloud: a client's share dialog uses its app password.
     alice = Client(base, "Alice", users["Alice"]["app_passwords"][0])
@@ -545,7 +551,7 @@ def scenario(server: Server, want: dict):
          "", "rules about groups wait for the groups")
     code, out = cli("shares", *FROM)
     same(code, 0, "shares with only Alice")
-    check("3 public links" in out and "waiting" in out and "bob" in out, "links come, bob's shares wait", out)
+    check("4 public links" in out and "waiting" in out and "bob" in out, "links come, bob's shares wait", out)
 
     print("a second import is refused; --replace starts over from stored content")
     c = Client(base, "Alice", users["Alice"]["app_passwords"][0])

@@ -327,6 +327,19 @@ class Seeder:
                                                              tree["Documents/letter.odt"]["fileid"])]
         if uid in ("Alice", "bob"):
             extras["phone"] = c.register_phone(DEVICE_KEY)
+        if uid == "bob":
+            for key, value in {"phone": "+4915112345678", "website": "https://bob.example.org", "role": "Baumeister",
+                               "biography": "Kann ich das schaffen?\nJa!", "birthdate": "1980-05-17",
+                               "pronouns": "er/ihm"}.items():
+                self.occ("user:profile", uid, key, value)
+            self.occ("user:setting", uid, "core", "timezone", "Europe/Berlin")
+            own = Client(self.base, uid, u["password"])
+            for path, data in ((f"cloud/users/{uid}", {"key": "phoneScope", "value": "v2-private"}),
+                               (f"cloud/users/{uid}", {"key": "roleScope", "value": "v2-published"}),
+                               (f"profile/{uid}", {"paramId": "biography", "visibility": "hide"}),
+                               (f"profile/{uid}", {"paramId": "phone", "visibility": "show"})):
+                own.request("PUT", f"/ocs/v2.php/{path}", ok=(200,), body=json.dumps(data).encode(),
+                            headers={"Content-Type": "application/json"})
         extras |= {"notes_settings": c.notes_settings(), "shows_hidden": uid == "bob",
                    "language": json.loads(c.request("GET", "/ocs/v2.php/cloud/user?format=json")[1])
                    ["ocs"]["data"]["language"], "own_picture": uid == "Alice"}
@@ -567,6 +580,10 @@ class Seeder:
         share("/archive.zip", shareType=3)
         share("/Music", shareType=3, password="LinkSecret1!", label="For the band",
               expireDate="2099-12-31")
+        # One mail to two people. The database has the second in the attributes.
+        both = [{"scope": "shareWith", "key": "emails", "value": ["erin@example.com", "frank@example.com"]}]
+        mailed = share("/Documents/letter.odt", shareType=4, shareWith="erin@example.com", attributes=json.dumps(both))
+        self.expected["mailed"] = [mailed["share_with"], json.loads(mailed["attributes"])[0]["value"]]
         # Editable for bob, who passes it on to Carol.
         share("/Empty folder", shareType=0, shareWith="bob", permissions=31)
         # He has a folder of that name; Nextcloud renames the shared one.
@@ -724,7 +741,10 @@ def main():
             s.expected["users"][u["uid"]]["disabled"] = True
     for uid, u in s.expected["users"].items():
         if u.get("app_passwords") and not u.get("disabled"):
-            u["activities"] = Client(a.base_url, uid, u["app_passwords"][0]).activities()
+            c = Client(a.base_url, uid, u["app_passwords"][0])
+            u["activities"] = c.activities()
+            # Signing in to the web page sets the time zone.
+            u["profile"] = c.profile()
     Path(a.out).write_text(json.dumps(s.expected, indent=1, ensure_ascii=False))
     print(f"[nc-import seed] {len(s.expected['users'])} accounts → {a.out}")
 

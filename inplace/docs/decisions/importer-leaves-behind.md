@@ -61,8 +61,6 @@ The rest stays behind. A line below is the place to look before adding it.
 
 # Consequences
 
-* The profile (`accounts`, `accounts_data`, `profile_config`) and the time
-  zone come with the next step of the importer; Paperless once the layer has
-  it.
+* Paperless comes once the layer has it.
 * A browser session does not survive the move: whoever uses the web page
   signs in again.

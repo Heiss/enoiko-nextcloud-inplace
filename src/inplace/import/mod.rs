@@ -21,6 +21,7 @@ mod oauth;
 mod phones;
 mod php_config;
 mod pim;
+mod profile;
 mod reminders;
 mod report;
 mod settings;

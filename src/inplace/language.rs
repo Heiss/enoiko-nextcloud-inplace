@@ -16,6 +16,7 @@ use std::sync::{Arc, LazyLock};
 use axum::extract::FromRequestParts;
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, header};
+use chrono::{NaiveTime, Timelike};
 use serde::Deserialize;
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -179,6 +180,23 @@ pub fn phrase<'a>(language: &str, english: &'a str) -> &'a str {
         .map_or(english, String::as_str)
 }
 
+/// A time of day the way `language` writes it, as Nextcloud does it.
+pub fn time_of_day(language: &str, time: NaiveTime) -> String {
+    let halves = |am, pm| if time.hour() < 12 { am } else { pm };
+    let pattern = match language {
+        "ar" => halves("%-I:%M ص", "%-I:%M م"),
+        "ca" | "cs" | "es" | "es_MX" | "hu" | "ja" | "sk" => "%-H:%M",
+        "da" => "%H.%M",
+        "de" | "de_DE" | "en_GB" | "fr" | "hr" | "it" | "nb" | "nl" | "pl" | "pt_BR" | "pt_PT"
+        | "ro" | "ru" | "sl" | "sr" | "sv" | "tr" | "uk" | "vi" => "%H:%M",
+        "el" => halves("%-I:%M\u{202f}π.μ.", "%-I:%M\u{202f}μ.μ."),
+        "fi" => "%-H.%M",
+        "ko" => "%p %-I:%M",
+        _ => "%-I:%M\u{202f}%p",
+    };
+    time.format(pattern).to_string()
+}
+
 /// `n` counted in `language`; `english` is the plural with `{n}` in it.
 /// `None` where Nextcloud leaves it in English.
 pub fn counted(language: &str, english: &str, n: i64) -> Option<String> {
@@ -276,6 +294,20 @@ mod tests {
             ["через 2 дня", "через 5 дней", "через 21 день"]
         );
         assert_eq!(counted("en", "in {n} days", 2), None);
+    }
+
+    #[test]
+    fn times_are_written_like_nextclouds() {
+        let at = |l, h| time_of_day(l, NaiveTime::from_hms_opt(h, 31, 0).unwrap());
+        for (language, morning, afternoon) in [
+            ("en", "4:31\u{202f}AM", "1:31\u{202f}PM"),
+            ("de", "04:31", "13:31"),
+            ("es", "4:31", "13:31"),
+            ("ar", "4:31 ص", "1:31 م"),
+            ("ko", "AM 4:31", "PM 1:31"),
+        ] {
+            assert_eq!([at(language, 4), at(language, 13)], [morning, afternoon]);
+        }
     }
 
     #[test]

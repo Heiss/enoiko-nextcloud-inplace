@@ -256,7 +256,7 @@ pub async fn get_profile(
         headline: said("headline"),
         biography: said("biography"),
         address: said("address"),
-        links: links(p, seen.email.as_deref(), own)
+        links: links(p, seen.email.as_deref(), own, "en")
             .into_iter()
             .map(|l| ProfileLinkDto {
                 text: text(l.id),

@@ -10,7 +10,7 @@ use uuid::Uuid;
 use super::report::Report;
 use super::source::{Arg, Source};
 use super::target::Target;
-use super::{activity, comments, files, flow, oauth, phones, pim, settings, two_factor};
+use super::{activity, comments, files, flow, oauth, phones, pim, profile, settings, two_factor};
 use crate::application::ports::auth_ports::AppPasswordStoragePort;
 use crate::application::ports::scope_ports::{Scope, ScopeSet};
 use crate::domain::entities::app_password::{AppPassword, AppPasswordOrigin};
@@ -212,6 +212,7 @@ pub async fn import(
     let passwords = app_passwords(src, dst, &acc, id, &mut rep).await?;
     phones::import(src, dst, &acc.uid, id, &passwords, &mut rep).await?;
     settings::import(src, dst, &acc.uid, id, &mut rep).await?;
+    profile::import(src, dst, &acc.uid, id, &mut rep).await?;
     two_factor::import(src, dst, &acc.uid, id, &mut rep).await?;
     files::import(src, dst, &acc.uid, id, &drive.drive, &mut rep).await?;
     pim::import(src, dst, &acc.uid, id, &mut rep).await?;

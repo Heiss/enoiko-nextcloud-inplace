@@ -13,8 +13,8 @@ sources:
 
 # Context
 
-Nextcloud words activities, notifications, predefined online statuses and
-the dashboard in the account's language; the layer did so in English only.
+Nextcloud words activities, notifications, predefined online statuses, the
+dashboard and what it says about people in the account's language; the layer did so in English only.
 It also stores `Personal`, `Contact birthdays` and `Contacts` in its
 database and shows a German `Persönlich`, `Geburtstage von Kontakten` and
 `Kontakte`. The layer answered the stored names, so a phone's calendars would
@@ -30,6 +30,8 @@ have been renamed by the move.
 * `cloud/user` says the language (`de`, `zh_TW`).
 * `de` says "du" and `de_DE` says "Sie"; a phone's `de-DE` gets the latter.
 * Numbers have the plural forms of the language ("через 2 дня", "через 5 дней").
+* The card at a name writes the time of day the way of the language ("4:31 PM",
+  "16:31", "16.31").
 * A push is worded in the language the account chose, else in English.
 
 # Decision

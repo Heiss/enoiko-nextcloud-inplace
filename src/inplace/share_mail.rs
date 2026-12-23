@@ -41,7 +41,7 @@ impl Sent {
 
     /// From `shareWith` and the attribute `shareWith`/`emails`, which has
     /// all of them. `None` when one is not an address.
-    pub(super) fn read(share_with: &str, attributes: Option<&String>) -> Option<Self> {
+    pub(crate) fn read(share_with: &str, attributes: Option<&String>) -> Option<Self> {
         let listed: Vec<String> = attributes
             .and_then(|a| serde_json::from_str::<Vec<Value>>(a).ok())
             .into_iter()
