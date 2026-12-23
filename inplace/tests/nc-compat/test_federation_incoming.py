@@ -117,9 +117,15 @@ class _Peer(http.server.BaseHTTPRequestHandler):
             return self._proxy()  # shareinfo, which the reference asks before mounting
         body = self.rfile.read(int(self.headers.get("content-length") or 0))
         _Peer.seen.append((self.path, {k.lower(): v for k, v in self.headers.items()}, body))
-        # A share offered to the stand-in is taken, as a Nextcloud takes it.
-        out = (b'{"recipientDisplayName":"Remote Bob","recipientUserId":"remotebob"}'
-               if self.path.endswith("/shares") else b"[]")
+        # A share offered to the stand-in is taken, as a Nextcloud takes it;
+        # asked to reshare, it answers as an owner's server does.
+        out = b"[]"
+        if self.path.endswith("/shares"):
+            out = b'{"recipientDisplayName":"Remote Bob","recipientUserId":"remotebob"}'
+        elif json.loads(body or b"{}").get("notificationType") == "REQUEST_RESHARE":
+            sender = json.loads(body)["notification"]["senderId"]
+            out = json.dumps({"token": f"tok-{sender}"[:32],
+                              "providerId": f"p-{sender}"}).encode()
         self.send_response(201)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(out)))
@@ -426,6 +432,21 @@ def test_accepted_share_is_mounted_from_the_sender(target, peer):
         assert s.get(f"{dav}/{out}").content == b"from alice"
         assert bob.get(f"{bdav}/sub/new.txt").status_code == 404
         assert s.delete(f"{dav}/{out}").status_code == 204
+        # Folders move across the edge with everything in them, both ways
+        # (step 4); the source goes only once all of it has arrived.
+        assert s.put(f"{dav}/{name}/sub/deep.txt", data=b"deep").status_code == 201
+        assert s.request("MKCOL", f"{dav}/{name}/sub/inner").status_code == 201
+        assert s.put(f"{dav}/{name}/sub/inner/x.txt", data=b"x").status_code == 201
+        here = f"fed-dir-{tag}"
+        r = s.request("MOVE", f"{dav}/{name}/sub", headers={"Destination": f"{dav}/{here}"})
+        assert r.status_code == 201, r.text
+        assert s.get(f"{dav}/{here}/inner/x.txt").content == b"x"
+        assert s.get(f"{dav}/{here}/deep.txt").content == b"deep"
+        assert bob.request("PROPFIND", f"{bdav}/sub", headers={"Depth": "0"}).status_code == 404
+        r = s.request("MOVE", f"{dav}/{here}", headers={"Destination": f"{dav}/{name}/sub"})
+        assert r.status_code == 201, r.text
+        assert bob.get(f"{bdav}/sub/inner/x.txt").content == b"x"
+        assert s.request("PROPFIND", f"{dav}/{here}", headers={"Depth": "0"}).status_code == 404
         assert s.delete(f"{dav}/{name}/sub").status_code == 204
         assert bob.request("PROPFIND", f"{bdav}/sub", headers={"Depth": "0"}).status_code == 404
         assert ("GET", "/public.php/webdav/hello.txt") in _Peer.dav

@@ -939,6 +939,33 @@ const STEPS: &[(i32, &str)] = &[
             created_at TIMESTAMPTZ NOT NULL DEFAULT now()
          );",
     ),
+    (
+        30,
+        // Resharing federated shares (src/inplace/federation/reshare.rs).
+        // A share another server asked for on behalf of its user is a
+        // federated share of ours whose `shared_by` is that user's cloud
+        // id and whose `remote_id` is that server's number for it.
+        // nc_federated_reshares: a share a user here made of a share
+        // received from elsewhere; the owner's server holds the share
+        // (`provider_id`, `token`), this row lets the user list and take
+        // it back, and goes with the received share.
+        "ALTER TABLE inplace.nc_federated_shares
+             ADD COLUMN shared_by TEXT,
+             ADD COLUMN remote_id TEXT;
+         CREATE TABLE inplace.nc_federated_reshares (
+            id              UUID PRIMARY KEY,
+            user_id         UUID NOT NULL REFERENCES auth.users (id) ON DELETE CASCADE,
+            remote_share_id BIGINT NOT NULL
+                REFERENCES inplace.nc_remote_shares (id) ON DELETE CASCADE,
+            share_with      TEXT NOT NULL,
+            token           TEXT NOT NULL,
+            provider_id     TEXT NOT NULL,
+            permissions     INTEGER NOT NULL,
+            created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+            UNIQUE (remote_share_id, share_with)
+         );
+         CREATE INDEX nc_federated_reshares_user ON inplace.nc_federated_reshares (user_id);",
+    ),
     // 100-199: the Nextcloud importer (src/inplace/import/).
     (
         100,

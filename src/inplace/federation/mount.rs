@@ -69,15 +69,19 @@ pub(super) struct Mount {
     pub(super) owner_name: String,
 }
 
+/// `<owner>@<host>`, as the reference shows the owner of a share from
+/// the server at `remote`.
+pub(super) fn remote_owner(owner_name: &str, remote: &str) -> String {
+    let host = remote
+        .trim_start_matches("https://")
+        .trim_start_matches("http://")
+        .trim_end_matches('/');
+    format!("{owner_name}@{host}")
+}
+
 impl Mount {
-    /// `<owner>@<host>`, as the reference shows a remote owner.
     fn owner(&self) -> String {
-        let host = self
-            .remote
-            .trim_start_matches("https://")
-            .trim_start_matches("http://")
-            .trim_end_matches('/');
-        format!("{}@{host}", self.owner_name)
+        remote_owner(&self.owner_name, &self.remote)
     }
 
     /// The sender's WebDAV URL for `rest` (a path inside the share).
@@ -878,78 +882,24 @@ async fn across(
     let Some(dest) = dest else {
         return Ok(status(StatusCode::BAD_REQUEST));
     };
-    let folder = sabre_error(
-        StatusCode::NOT_IMPLEMENTED,
-        "Sabre\\DAV\\Exception\\NotImplemented",
-        "Moving a folder into or out of a federated share is not supported yet",
-    );
-    // Read the source.
-    let source = match from {
-        Some((m, rest)) => {
-            let Some(entries) = remote_propfind(m, rest, "0").await else {
-                return Ok(not_located(path));
-            };
-            if entries.first().is_none_or(|e| e.is_dir) {
-                return Ok(folder);
-            }
-            let Some(url) = m.url(rest) else {
-                return Ok(not_located(path));
-            };
-            let Ok(r) = REMOTE_SERVERS
-                .get(url)
-                .basic_auth(&m.secret, Some(""))
-                .send()
-                .await
-            else {
-                return Ok(not_located(path));
-            };
-            if !r.status().is_success() {
-                return Ok(not_located(path));
-            }
-            Body::from_stream(r.bytes_stream().map_err(std::io::Error::other))
-        }
-        None => {
-            let r = own(state, session, "GET", path, &[], Body::empty()).await?;
-            if !r.status().is_success() {
-                return Ok(r);
-            }
-            if r.headers()
-                .get(header::CONTENT_TYPE)
-                .is_some_and(|v| v.as_bytes().starts_with(b"httpd/unix-directory"))
-            {
-                return Ok(folder);
-            }
-            r.into_body()
-        }
+    let src = match from {
+        Some((m, rest)) => Side::There(m, rest.to_owned()),
+        None => Side::Here(path.to_owned()),
     };
-    // Write it at the destination.
-    let written = match to {
-        Some((m, drest)) => {
-            let Some(url) = m.url(drest) else {
-                return Ok(not_located(&dest));
-            };
-            let Ok(r) = REMOTE_SERVERS
-                .put(url)
-                .basic_auth(&m.secret, Some(""))
-                .body(reqwest::Body::wrap_stream(source.into_data_stream()))
-                .send()
-                .await
-            else {
-                return Ok(not_located(&dest));
-            };
-            ROOTS.invalidate(&m.id).await;
-            StatusCode::from_u16(r.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY)
-        }
-        None => own(state, session, "PUT", &dest, &[], source)
-            .await?
-            .status(),
+    let dst = match to {
+        Some((m, drest)) => Side::There(m, drest.to_owned()),
+        None => Side::Here(dest.clone()),
     };
+    let mut budget = TREE_LIMIT;
+    let written = copy(state, session, &src, &dst, &mut budget).await?;
     if !written.is_success() {
         return Ok(status(written));
     }
+    // The source goes only once all of it is at the destination: a copy
+    // that broke off leaves both, never neither.
     if method == "MOVE" {
-        match from {
-            Some((m, rest)) => {
+        match &src {
+            Side::There(m, rest) => {
                 if let Some(url) = m.url(rest) {
                     let _ = REMOTE_SERVERS
                         .delete(url)
@@ -957,14 +907,207 @@ async fn across(
                         .send()
                         .await;
                 }
-                ROOTS.invalidate(&m.id).await;
             }
-            None => {
-                own(state, session, "DELETE", path, &[], Body::empty()).await?;
+            Side::Here(p) => {
+                own(state, session, "DELETE", p, &[], Body::empty()).await?;
             }
         }
     }
+    for side in [&src, &dst] {
+        if let Side::There(m, _) = side {
+            ROOTS.invalidate(&m.id).await;
+        }
+    }
     Ok(status(StatusCode::CREATED))
+}
+
+/// Most entries one move or copy across a mount's edge carries.
+const TREE_LIMIT: usize = 10_000;
+
+/// One end of a move or copy across a mount's edge: a path in the
+/// caller's own tree, or one inside a mount.
+enum Side<'a> {
+    Here(String),
+    There(&'a Mount, String),
+}
+
+impl Side<'_> {
+    fn join(&self, name: &str) -> Self {
+        let j = |p: &str| match p.trim_matches('/') {
+            "" => name.to_owned(),
+            p => format!("{p}/{name}"),
+        };
+        match self {
+            Side::Here(p) => Side::Here(j(p)),
+            Side::There(m, p) => Side::There(m, j(p)),
+        }
+    }
+
+    fn shown(&self) -> String {
+        match self {
+            Side::Here(p) => p.clone(),
+            Side::There(m, p) => format!("{}/{p}", m.mountpoint),
+        }
+    }
+
+    /// The entry itself, then (with `depth` "1") what is directly in it.
+    async fn list(
+        &self,
+        state: &Arc<AppState>,
+        session: &SharedNcSession,
+        depth: &str,
+    ) -> Result<Option<Vec<Entry>>, AppError> {
+        match self {
+            Side::There(m, rest) => Ok(remote_propfind(m, rest, depth).await),
+            Side::Here(p) => {
+                let r = own(
+                    state,
+                    session,
+                    "PROPFIND",
+                    p,
+                    &[("Depth", depth.to_owned())],
+                    Body::from(ASK),
+                )
+                .await?;
+                if r.status().as_u16() != 207 {
+                    return Ok(None);
+                }
+                let body = axum::body::to_bytes(r.into_body(), 16 * 1024 * 1024)
+                    .await
+                    .map_err(|e| AppError::internal_error(e.to_string()))?;
+                let prefix = format!("/remote.php/dav/files/{}", session.raw_username);
+                Ok(Some(parse(&body, &prefix)))
+            }
+        }
+    }
+}
+
+/// Copy `src` to `dst`, a folder with everything in it, file by file over
+/// GET and PUT. The status of the first step that failed, else 201.
+fn copy<'a>(
+    state: &'a Arc<AppState>,
+    session: &'a SharedNcSession,
+    src: &'a Side<'a>,
+    dst: &'a Side<'a>,
+    budget: &'a mut usize,
+) -> std::pin::Pin<Box<dyn Future<Output = Result<StatusCode, AppError>> + Send + 'a>> {
+    Box::pin(async move {
+        if *budget == 0 {
+            return Ok(StatusCode::INSUFFICIENT_STORAGE);
+        }
+        *budget -= 1;
+        let Some(entries) = src.list(state, session, "1").await? else {
+            return Ok(StatusCode::NOT_FOUND);
+        };
+        let Some(me) = entries.first() else {
+            return Ok(StatusCode::NOT_FOUND);
+        };
+        if !me.is_dir {
+            return copy_file(state, session, src, dst).await;
+        }
+        let made = match dst {
+            Side::There(m, rest) => {
+                let Some(url) = m.url(rest) else {
+                    return Ok(StatusCode::NOT_FOUND);
+                };
+                let Ok(r) = REMOTE_SERVERS
+                    .request(Method::from_bytes(b"MKCOL").unwrap_or(Method::PUT), url)
+                    .basic_auth(&m.secret, Some(""))
+                    .send()
+                    .await
+                else {
+                    return Ok(StatusCode::BAD_GATEWAY);
+                };
+                StatusCode::from_u16(r.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY)
+            }
+            Side::Here(p) => own(state, session, "MKCOL", p, &[], Body::empty())
+                .await?
+                .status(),
+        };
+        if !made.is_success() {
+            return Ok(made);
+        }
+        let own_path = match src {
+            Side::Here(p) | Side::There(_, p) => p.trim_matches('/').to_owned(),
+        };
+        for child in entries.iter().skip(1) {
+            let name = child
+                .path
+                .strip_prefix(&own_path)
+                .unwrap_or(&child.path)
+                .trim_matches('/');
+            if name.is_empty() || name.contains('/') {
+                continue;
+            }
+            let done = copy(state, session, &src.join(name), &dst.join(name), budget).await?;
+            if !done.is_success() {
+                tracing::warn!(target: "oxicloud::nc",
+                    "copy across a federated mount stopped at {}: {done}", src.join(name).shown());
+                return Ok(done);
+            }
+        }
+        Ok(StatusCode::CREATED)
+    })
+}
+
+/// Copy one file across a mount's edge.
+async fn copy_file(
+    state: &Arc<AppState>,
+    session: &SharedNcSession,
+    src: &Side<'_>,
+    dst: &Side<'_>,
+) -> Result<StatusCode, AppError> {
+    // The length travels with the body: a server behind a plain CGI
+    // gateway may not read a chunked upload.
+    let (source, length) = match src {
+        Side::There(m, rest) => {
+            let Some(url) = m.url(rest) else {
+                return Ok(StatusCode::NOT_FOUND);
+            };
+            let Ok(r) = REMOTE_SERVERS
+                .get(url)
+                .basic_auth(&m.secret, Some(""))
+                .send()
+                .await
+            else {
+                return Ok(StatusCode::BAD_GATEWAY);
+            };
+            if !r.status().is_success() {
+                return Ok(StatusCode::NOT_FOUND);
+            }
+            let length = r.headers().get(header::CONTENT_LENGTH).cloned();
+            let body = Body::from_stream(r.bytes_stream().map_err(std::io::Error::other));
+            (body, length)
+        }
+        Side::Here(p) => {
+            let r = own(state, session, "GET", p, &[], Body::empty()).await?;
+            if !r.status().is_success() {
+                return Ok(r.status());
+            }
+            let length = r.headers().get(header::CONTENT_LENGTH).cloned();
+            (r.into_body(), length)
+        }
+    };
+    Ok(match dst {
+        Side::There(m, drest) => {
+            let Some(url) = m.url(drest) else {
+                return Ok(StatusCode::NOT_FOUND);
+            };
+            let mut put = REMOTE_SERVERS.put(url).basic_auth(&m.secret, Some(""));
+            if let Some(length) = length {
+                put = put.header(header::CONTENT_LENGTH, length);
+            }
+            let Ok(r) = put
+                .body(reqwest::Body::wrap_stream(source.into_data_stream()))
+                .send()
+                .await
+            else {
+                return Ok(StatusCode::BAD_GATEWAY);
+            };
+            StatusCode::from_u16(r.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY)
+        }
+        Side::Here(p) => own(state, session, "PUT", p, &[], source).await?.status(),
+    })
 }
 
 /// The root's facts for the `remote_shares` row, as the reference fills

@@ -20,6 +20,7 @@ pub mod keys;
 pub mod mount;
 pub mod outgoing;
 pub mod remote_shares;
+pub mod reshare;
 pub mod shareinfo;
 pub mod signature;
 

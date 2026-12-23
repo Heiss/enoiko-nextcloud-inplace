@@ -113,8 +113,8 @@ the capability turning true only at the end:
    the ETags of the folders above it, as for share mounts, so sync clients
    notice changes at the sender. Deleting the mount point leaves the share
    (`SHARE_DECLINED`), moving it renames the mount. A file moved across the
-   mount's edge is a download and an upload; a folder is refused with 501
-   for now, as are LOCK and PROPPATCH inside a mount. Incoming federation
+   mount's edge is a download and an upload (folders since step 4); LOCK
+   and PROPPATCH inside a mount are refused with 501. Incoming federation
    is on from this step. Outbound calls go through
    `src/inplace/outbound.rs` (public addresses only unless
    `ENOIKO_NEXTCLOUD_ALLOW_LOCAL_REMOTE_SERVERS`, no redirects).
@@ -134,9 +134,37 @@ the capability turning true only at the end:
    and the visitor rate limit hold; unknown tokens are 404, wrong
    passwords 403, at most 5000 entries. Measured: the reference sends
    nothing on a permission change, and neither does this.
-4. **Lifecycle**: what is left of it after steps 2 and 3 is resharing a
-   share received from another server (`REQUEST_RESHARE` to its owner)
-   and moving folders across a mount's edge.
+4. **Resharing and moves** (built, `src/inplace/federation/reshare.rs`,
+   layer schema step 30). Measured on the reference with signed requests:
+   `REQUEST_RESHARE` (`sharedSecret`, `shareWith`, `senderId`) to the
+   owner's server answers 201 `{token, providerId}` and the owner's server
+   offers the new share itself, with the asking user's cloud id as
+   `sharedBy`/`sender` and their display names; the owner lists it only
+   with `path` and `reshares=true`, with that cloud id as `uid_owner`;
+   it outlives the share it came from; `RESHARE_UNDO` removes it (201
+   `[]`), and the owner deleting it sends `SHARE_UNSHARED` to the
+   recipient's server and `RESHARE_UNDO` (with the asking server's
+   number) to the asking one. Refusals: a missing field is 400
+   `RESOURCE_NOT_FOUND` with `validationErrors`, a wrong token 403
+   `RESOURCE_NOT_FOUND`, back to the owner or without the share bit 400
+   `Internal error at <base>`. The reference also takes a share offer
+   whose sender is on another server than the owner (a reshare), and
+   an unshare from that sender; here too, but only the owner's server or
+   the sender's, and only with the token. The owner's half (a federated
+   share whose `shared_by` and `remote_id` are set) is pinned on both
+   targets.
+   The resharer's half follows Nextcloud's code (`FederatedShareProvider`),
+   since the reference in the sandbox cannot mount a share from an http
+   server: only the root of a mounted share is reshared through its owner,
+   with at most the rights the user holds; the answer is kept in
+   `nc_federated_reshares` and listed as the user's share of
+   `/<mountpoint>`; deleting it sends `SHARE_UNSHARED` to the recipient's
+   server and `RESHARE_UNDO` to the owner's. Stricter than the reference:
+   a reshare request or undo is taken only from the server the share went
+   to or came from.
+   A folder moved or copied across a mount's edge is copied entry by entry
+   (at most 10000), and a move deletes the source only once all of it has
+   arrived. Left: LOCK and PROPPATCH inside a mount (501).
 
 Security: incoming requests are accepted only when signed by the key the
 sender's discovery publishes; the trusted-servers list (`federation` app)

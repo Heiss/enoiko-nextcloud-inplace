@@ -34,6 +34,9 @@ pub(crate) const SHARE_TYPE_REMOTE: i64 = 6;
 pub(crate) struct Remote {
     /// The recipient's cloud id, as the sharer wrote it.
     pub share_with: String,
+    /// The cloud id of the user on another server who asked for this
+    /// share, when it is a reshare (`reshare.rs`).
+    pub shared_by: Option<String>,
 }
 
 /// `user@server` split into the user and the server's base URL (https
@@ -93,8 +96,9 @@ pub(crate) async fn load(state: &AppState, ids: &[Uuid]) -> HashMap<Uuid, Remote
     let Some(pool) = state.db_pool.as_deref() else {
         return HashMap::new();
     };
-    let rows: Result<Vec<(Uuid, String)>, sqlx::Error> = sqlx::query_as(
-        "SELECT share_id, share_with FROM inplace.nc_federated_shares WHERE share_id = ANY($1)",
+    let rows: Result<Vec<(Uuid, String, Option<String>)>, sqlx::Error> = sqlx::query_as(
+        "SELECT share_id, share_with, shared_by FROM inplace.nc_federated_shares
+          WHERE share_id = ANY($1)",
     )
     .bind(ids)
     .fetch_all(pool)
@@ -102,7 +106,15 @@ pub(crate) async fn load(state: &AppState, ids: &[Uuid]) -> HashMap<Uuid, Remote
     match rows {
         Ok(rows) => rows
             .into_iter()
-            .map(|(id, share_with)| (id, Remote { share_with }))
+            .map(|(id, share_with, shared_by)| {
+                (
+                    id,
+                    Remote {
+                        share_with,
+                        shared_by,
+                    },
+                )
+            })
             .collect(),
         Err(e) => {
             tracing::error!(target: "oxicloud::nc", "federated shares: {e}");
@@ -147,6 +159,13 @@ pub(crate) fn mark(v: &mut Value, r: &Remote) {
         m.remove("url");
         m.remove("password");
         m.remove("send_password_by_talk");
+        // A reshare is the asking user's on the reference, though it is
+        // a share of the owner's file.
+        if let Some(by) = &r.shared_by {
+            m.insert("uid_owner".into(), by.clone().into());
+            m.insert("displayname_owner".into(), by.clone().into());
+            m.insert("file_target".into(), "".into());
+        }
     }
 }
 
@@ -159,14 +178,16 @@ pub(crate) struct Offer<'a> {
     pub owner_name: &'a str,
     pub sender_uid: &'a str,
     pub sender_name: &'a str,
+    /// The sender's cloud id when they are on another server (a reshare);
+    /// otherwise it is `sender_uid` here.
+    pub sender_cloud: Option<&'a str>,
 }
 
-/// Offer the share to the recipient's server and record it. `Err` when
-/// that server cannot be found or refuses, as the reference fails then.
-pub(crate) async fn offer(state: &AppState, o: &Offer<'_>, to: &str) -> Result<(), String> {
-    let pool = state.db_pool.as_deref().ok_or("no database")?;
-    let (_, remote) = recipient(to).ok_or("not a cloud id")?;
-    let d = discovery(&remote)
+/// The OCM endpoint of the server at `remote`, from its discovery. It must
+/// be on that server: otherwise a discovery document could aim a token at
+/// a third party.
+pub(crate) async fn endpoint_at(remote: &str) -> Result<String, String> {
+    let d = discovery(remote)
         .await
         .ok_or_else(|| format!("no OCM discovery at {remote}"))?;
     let endpoint = d["endPoint"]
@@ -174,14 +195,23 @@ pub(crate) async fn offer(state: &AppState, o: &Offer<'_>, to: &str) -> Result<(
         .ok_or("discovery without endPoint")?
         .trim_end_matches('/')
         .to_owned();
-    // The endpoint must be on the server the cloud id names: otherwise a
-    // discovery document could aim the token at a third party.
-    if host_of(&endpoint).is_none() || host_of(&endpoint) != host_of(&remote) {
+    if host_of(&endpoint).is_none() || host_of(&endpoint) != host_of(remote) {
         return Err(format!("endpoint {endpoint} is not on {remote}"));
     }
+    Ok(endpoint)
+}
+
+/// Offer the share to the recipient's server and record it. `Err` when
+/// that server cannot be found or refuses, as the reference fails then.
+pub(crate) async fn offer(state: &AppState, o: &Offer<'_>, to: &str) -> Result<(), String> {
+    let pool = state.db_pool.as_deref().ok_or("no database")?;
+    let (_, remote) = recipient(to).ok_or("not a cloud id")?;
+    let endpoint = endpoint_at(&remote).await?;
     let base = super::base(state);
     let owner = super::cloud_id(&base, o.owner_uid);
-    let sender = super::cloud_id(&base, o.sender_uid);
+    let sender = o
+        .sender_cloud
+        .map_or_else(|| super::cloud_id(&base, o.sender_uid), str::to_owned);
     let body = json!({
         "shareWith": to,
         "shareType": "user",
@@ -374,6 +404,7 @@ mod tests {
             &mut v,
             &Remote {
                 share_with: "bob@peer.example".into(),
+                shared_by: None,
             },
         );
         assert_eq!(v["share_type"], 6);
