@@ -1659,6 +1659,11 @@ async fn run(config: common::config::AppConfig) -> Result<(), Box<dyn std::error
         crate::interfaces::middleware::security_headers::security_headers_layer,
     ));
 
+    // inplace seam: the request behind a write, for rules that tag files.
+    app = app.layer(axum::middleware::from_fn(
+        oxicloud::inplace::flow::context::layer,
+    ));
+
     // Warn once at startup if auth cookies are not Secure.
     // HttpOnly + SameSite protection is nullified over plain HTTP because tokens
     // travel in cleartext and can be intercepted by a network observer.

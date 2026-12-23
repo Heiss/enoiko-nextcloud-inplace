@@ -19,6 +19,7 @@ pub mod download_limit;
 pub mod file_api;
 pub mod file_locks;
 pub mod files;
+pub mod flow;
 pub mod ical;
 pub mod import;
 pub mod legacy_webdav;
@@ -65,6 +66,7 @@ pub fn routes(
 ) -> axum::Router<Arc<crate::common::di::AppState>> {
     axum::Router::new()
         .merge(activity::routes(state.clone()))
+        .merge(flow::ocs::routes(state.clone()))
         .merge(bulk_upload::routes(state.clone()))
         .merge(dashboard::routes(state.clone()))
         .merge(dav::routes(state.clone()))
@@ -92,6 +94,7 @@ pub fn declare_policies(reg: &mut crate::application::services::scope_table::Pol
     dav::declare_policies(reg);
     direct_editing::declare_policies(reg);
     file_locks::declare_policies(reg);
+    flow::ocs::declare_policies(reg);
     download_limit::declare_policies(reg);
     notes::declare_policies(reg);
     notifications::declare_policies(reg);
@@ -111,6 +114,7 @@ pub fn non_spec_ops() -> Vec<crate::application::ports::scope_ports::Op> {
     ops.extend(dashboard::non_spec_ops());
     ops.extend(direct_editing::non_spec_ops());
     ops.extend(file_locks::non_spec_ops());
+    ops.extend(flow::ocs::non_spec_ops());
     ops.extend(download_limit::non_spec_ops());
     ops.extend(notes::non_spec_ops());
     ops.extend(notifications::non_spec_ops());
@@ -142,6 +146,8 @@ pub fn start_background(state: Arc<crate::common::di::AppState>) {
     let Some(pool) = state.db_pool.clone() else {
         return;
     };
+    flow::context::set_origin(&state.core.config.base_url());
+    tokio::spawn(flow::run(pool.clone()));
     let (s, p) = (state.clone(), pool.clone());
     tokio::spawn(async move {
         loop {

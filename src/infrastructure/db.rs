@@ -186,7 +186,15 @@ async fn create_pool_with_retries(
             // that extra round-trip per checkout costs more than the rare dead
             // connection it catches. A stale socket surfaces as a query error
             // and the pool recycles it either way.
-            .test_before_acquire(false);
+            .test_before_acquire(false)
+            // inplace seam: the request behind a write, for rules that tag
+            // files (src/inplace/flow/context.rs).
+            .before_acquire(|conn, _meta| {
+                Box::pin(async move {
+                    crate::inplace::flow::context::mark(conn).await?;
+                    Ok(true)
+                })
+            });
 
         // Bound the worst-case query: `SET statement_timeout` on every new
         // connection caps how long any single statement may run, so a runaway
@@ -200,6 +208,9 @@ async fn create_pool_with_retries(
                 Box::pin(async move {
                     conn.execute(format!("SET statement_timeout = {stmt_ms}").as_str())
                         .await?;
+                    // inplace seam: as in `before_acquire`, which a new
+                    // connection does not go through.
+                    crate::inplace::flow::context::mark(conn).await?;
                     Ok(())
                 })
             });

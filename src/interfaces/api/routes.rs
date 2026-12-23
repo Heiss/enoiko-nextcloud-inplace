@@ -643,6 +643,8 @@ pub fn create_api_routes(app_state: &Arc<AppState>) -> GatedRouter<Arc<AppState>
         .nest("/grants", grants_router.policy(SHARING))
         .nest("/favorites", favorites_router.policy(FILES))
         .nest("/recent", recent_router.policy(FILES))
+        // inplace seam: one's own rules that tag files (src/inplace/flow/web.rs).
+        .nest("/tag-rules", crate::inplace::flow::web::routes())
         .nest("/notifications", notifications_router.policy(ACCOUNT))
         // inplace seam: Nextcloud's file links and reminders (src/inplace/file_api.rs).
         .nest(
@@ -1011,6 +1013,7 @@ pub fn create_api_routes(app_state: &Arc<AppState>) -> GatedRouter<Arc<AppState>
     // inplace seam: Nextcloud OAuth2 client management (src/inplace/oauth2_api.rs).
     let admin_router = admin_handler::admin_routes(app_state)
         .merge(crate::inplace::oauth2_api::admin_routes())
+        .merge(crate::inplace::flow::web::admin_routes())
         .with_state(app_state.clone());
     router = router.nest(
         "/admin",

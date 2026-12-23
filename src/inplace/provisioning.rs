@@ -180,7 +180,11 @@ pub fn routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
 /// Two doors to the same routes: an administrator's login password
 /// (`admin_password`), else upstream's app-password door, which answers
 /// 401 for anything else.
-async fn door(State(state): State<Arc<AppState>>, mut req: Request, next: Next) -> Response {
+pub(super) async fn door(
+    State(state): State<Arc<AppState>>,
+    mut req: Request,
+    next: Next,
+) -> Response {
     if let Some((login, password)) = super::admin_password::basic_credentials(req.headers()) {
         let ip = crate::interfaces::middleware::rate_limit::extract_client_ip(&req);
         if let Some(caller) = super::admin_password::verify(&state, &login, &password, &ip).await {

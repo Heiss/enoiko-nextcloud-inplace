@@ -20,6 +20,8 @@
 	import { isAtLeastAdmin } from '$lib/utils/roles';
 	import { ui } from '$lib/stores/ui.svelte';
 	import { formatBytes } from '$lib/utils/format';
+	// inplace seam: one's own rules that tag files (frontend/src/lib/inplace/).
+	import TagRulesCard from '$lib/inplace/TagRulesCard.svelte';
 	import { resizeImageToDataUrl } from '$lib/utils/imageResize';
 
 	let givenName = $state('');
@@ -482,6 +484,8 @@
 				</form>
 			{/if}
 		</div>
+		<!-- inplace seam: rules that tag one's own uploads. -->
+		{#if !session.isExternalUser}<TagRulesCard scope="own" />{/if}
 	{:else}
 		<p>{t('common.loading', 'Loading…')}</p>
 	{/if}
