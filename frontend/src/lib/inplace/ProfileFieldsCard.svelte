@@ -91,7 +91,7 @@
 	}
 </script>
 
-<div class="card profile-fields" data-testid="profile-fields-card">
+<div class="profile-fields" data-testid="profile-fields-card">
 	<h2><Icon name="user" /> {t('nc_profile.title', 'Personal details')}</h2>
 	<p class="profile-fields__muted">
 		{t(
@@ -191,6 +191,26 @@
 <style>
 	.profile-fields {
 		container-type: inline-size;
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-3);
+		margin-top: 1.5rem;
+		padding: 1.5rem;
+		background: var(--color-bg-surface);
+		border: 1px solid var(--color-border);
+		border-radius: var(--radius-lg);
+	}
+
+	.profile-fields h2 {
+		display: flex;
+		align-items: center;
+		gap: 0.5rem;
+		margin: 0;
+		font-size: 1.125rem;
+	}
+
+	.profile-fields p {
+		margin: 0;
 	}
 
 	.profile-fields__muted {

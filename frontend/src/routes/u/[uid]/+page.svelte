@@ -48,7 +48,7 @@
 
 <ContentSection title={t('nc_profile.page', 'Profile')}>
 	{#if profile}
-		<article class="card nc-profile" data-testid="nc-profile">
+		<article class="nc-profile" data-testid="nc-profile">
 			<header class="nc-profile__head">
 				{#if profile.image}
 					<img class="nc-profile__picture" src={profile.image} alt="" />
@@ -95,7 +95,17 @@
 		display: flex;
 		flex-direction: column;
 		gap: var(--space-4);
+		padding: 1.5rem;
+		background: var(--color-bg-surface);
+		border: 1px solid var(--color-border);
+		border-radius: var(--radius-lg);
 		overflow-wrap: anywhere;
+	}
+
+	.nc-profile h2,
+	.nc-profile h3,
+	.nc-profile p {
+		margin: 0;
 	}
 
 	.nc-profile__head {
@@ -113,7 +123,8 @@
 		border-radius: 50%;
 		object-fit: cover;
 		font-size: 2rem;
-		background: var(--color-bg-surface);
+		color: var(--color-text-muted);
+		background: var(--color-border);
 	}
 
 	.nc-profile__muted {
