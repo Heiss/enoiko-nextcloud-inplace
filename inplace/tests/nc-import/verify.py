@@ -286,6 +286,9 @@ def own_settings(c: Client, user: dict, want: dict):
     same(user["language"], want["language"], f"{uid}: language")
     same(sql(f"SELECT ui_preferences ->> 'hide_dotfiles' {row}"), "false" if want["shows_hidden"] else "true",
          f"{uid}: hidden files")
+    same(sql("SELECT string_agg(fo.name, ',' ORDER BY fo.name) FROM inplace.photo_folders pf"
+             f" JOIN storage.folders fo ON fo.id = pf.folder_id WHERE pf.user_id = (SELECT id {row})"),
+         "2020,Documents" if uid == "Alice" else "", f"{uid}: folders the photo page looks in")
     paper = want["paperless"]
     same(sql(f"SELECT url, token FROM inplace.nc_paperless WHERE user_id = (SELECT id {row})"),
          f"{paper['url']}|{paper['token']}" if paper else "", f"{uid}: address and token of Paperless")
@@ -370,6 +373,8 @@ def shares(base: str, want: dict):
     fileid, due = want["shared_reminder"]
     bob = Client(base, "bob", users["bob"]["app_passwords"][0])
     same(bob.reminder(fileid), due, "bob's reminder on a folder of Alice's")
+    same([p for p in bob.favorites() if p.startswith("Documents (")], want["shared_favorites"],
+         "bob's favourites among Alice's files")
     film, lock = want["shared_lock"]
     same(Client(base, "Alice", users["Alice"]["app_passwords"][0]).lock_on(film), lock, "bob's lock on a file of Alice's")
     same(bob.collections("/remote.php/dav/calendars/bob", "calendar").get("work_shared_by_Alice"),
@@ -506,6 +511,7 @@ def federated(base: str, want: dict):
 
         tree = gina.tree()
         check("From afar/hello.txt" in tree, "a share from another server is where it was", str(sorted(tree)))
+        same([p for p, v in tree.items() if v["favorite"] == "1"], ["From afar/hello.txt"], "a favourite in it")
         _, body = gina.request("GET", f"{gina.files}/From%20afar/hello.txt")
         same(body, FILE, "a file on another server")
         mine = sent(gina, "/From afar")

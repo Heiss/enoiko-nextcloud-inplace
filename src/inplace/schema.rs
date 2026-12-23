@@ -1279,6 +1279,15 @@ const STEPS: &[(i32, &str)] = &[
         // owner's server names it (src/inplace/federation/reshare.rs).
         "ALTER TABLE inplace.nc_federated_reshares ADD COLUMN sender_id TEXT UNIQUE;",
     ),
+    (
+        116,
+        // 'favorite': one on a file somebody shared with the account.
+        "ALTER TABLE inplace.nc_import_shared
+            DROP CONSTRAINT nc_import_shared_kind_check,
+            ADD CONSTRAINT nc_import_shared_kind_check
+                CHECK (kind IN ('member', 'share', 'dav', 'reminder', 'photo', 'album',
+                                'own_name', 'lock', 'favorite'));",
+    ),
     // 200-299: the photo catalogue (src/inplace/photos/).
     (
         200,

@@ -37,5 +37,7 @@ timeline. Upstream plans the last two
   queries, all in the [seam registry](../progress/seams.md).
 * When upstream ships its own archive and folder choice, the rows are copied
   into its tables once and the layer's part goes.
-* `library::store_folders` takes Nextcloud's preference
-  `photos`/`photosSourceFolders` for the importer.
+* The importer brings Nextcloud's preference `photos`/`photosSourceFolders`,
+  a list of paths. Where it was never set, Nextcloud shows `/Photos` only; here
+  all folders are shown then, so that pictures the phones upload elsewhere are
+  not missing.
