@@ -69,6 +69,7 @@ pub fn routes(
         .merge(bulk_upload::routes(state.clone()))
         .merge(dashboard::routes(state.clone()))
         .merge(dav::routes(state.clone()))
+        .merge(dav::contacts_import::routes(state.clone()))
         .merge(direct_editing::routes(state.clone()))
         .merge(file_locks::routes(state.clone()))
         .merge(download_limit::routes(state.clone()))
@@ -92,6 +93,7 @@ pub fn declare_policies(reg: &mut crate::application::services::scope_table::Pol
     bulk_upload::declare_policies(reg);
     dashboard::declare_policies(reg);
     dav::declare_policies(reg);
+    dav::contacts_import::declare_policies(reg);
     direct_editing::declare_policies(reg);
     file_locks::declare_policies(reg);
     download_limit::declare_policies(reg);
@@ -109,6 +111,7 @@ pub fn declare_policies(reg: &mut crate::application::services::scope_table::Pol
 /// The operations of [`declare_policies`], which appear in no spec.
 pub fn non_spec_ops() -> Vec<crate::application::ports::scope_ports::Op> {
     let mut ops = dav::non_spec_ops();
+    ops.extend(dav::contacts_import::non_spec_ops());
     ops.extend(activity::non_spec_ops());
     ops.extend(bulk_upload::non_spec_ops());
     ops.extend(dashboard::non_spec_ops());

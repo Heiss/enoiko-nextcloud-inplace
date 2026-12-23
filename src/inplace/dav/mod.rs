@@ -20,6 +20,7 @@ pub(in crate::inplace) mod albums;
 mod calendars;
 mod collection;
 pub mod comments;
+pub mod contacts_import;
 pub(crate) mod delegate;
 mod photo_props;
 pub(in crate::inplace) mod photos;

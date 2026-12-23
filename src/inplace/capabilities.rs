@@ -42,6 +42,17 @@ pub fn extend(payload: &mut Value, base_url: &str, min_password_length: u8) {
     caps.insert("notifications".into(), notifications());
     // System tags are served (`super::dav::systemtags`).
     caps.insert("systemtags".into(), json!({ "enabled": true }));
+    // The desktop client's file menu offers these actions
+    // (`super::dav::contacts_import`).
+    caps.insert(
+        "client_integration".into(),
+        json!({ "contacts": { "version": 0.1, "context-menu": [{
+            "name": "Import contacts",
+            "url": "/ocs/v2.php/apps/contacts/api/v1/import/{fileId}",
+            "method": "POST",
+            "mimetype_filters": "text/vcard",
+        }] } }),
+    );
     // Nextcloud's answer when the caller is not being slowed down; the
     // clients only read it to explain a delay.
     caps.insert(
@@ -282,6 +293,10 @@ mod tests {
         assert_eq!(caps["core"]["user"]["timezone"], "UTC");
         assert_eq!(caps["theming"]["name"], "Nextcloud");
         assert_eq!(caps["systemtags"]["enabled"], true);
+        assert_eq!(
+            caps["client_integration"]["contacts"]["context-menu"][0]["url"],
+            "/ocs/v2.php/apps/contacts/api/v1/import/{fileId}"
+        );
         // Push is served (decision nc-push.md); without `devices` the
         // phone apps never registered for it.
         assert_eq!(caps["notifications"]["push"][0], "devices");
