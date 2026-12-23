@@ -685,7 +685,27 @@ class Seeder:
                      " mountpoint, mountpoint_hash, accepted, refresh_token) VALUES"
                      f" ({7000 + n}, -1, 0, '{PEER}/', '{40 + n}', '{name}', 'Carla Remote', 'gina', '{mount}',"
                      f" '{hashlib.md5(mount.encode()).hexdigest()}', {accepted}, 'remote{n}secret')")
-        self.expected["federated"] = {"peer": PEER, "sent": out}
+        # Passed on, as two real Nextclouds keep it. Alice's file, which
+        # Carla's server asked to be shared on; and what came from there, which
+        # gina passed on: a share of the mount's root, owned by an account there.
+        root = 990_001
+        self.sql("INSERT INTO oc_mounts (storage_id, root_id, user_id, mount_point, mount_point_hash) VALUES"
+                 f" (0, {root}, 'gina', '/gina/files/From afar/', '{hashlib.md5(b'/gina/files/From afar/').hexdigest()}')")
+        passed = {}
+        for n, (who, owner, by, source, kind) in enumerate((
+                ("erik", "Alice", f"carla@{PEER}", plan, "file"), ("fritz", "Alice", f"carla@{PEER}", plan, "file"),
+                ("henry", f"Carla@{PEER}", "gina", root, "folder"), ("ida", f"Carla@{PEER}", "gina", root, "folder"))):
+            token = f"passedon{n}token"
+            self.sql("INSERT INTO oc_share (share_type, share_with, uid_owner, uid_initiator, item_type, item_source,"
+                     " file_source, file_target, permissions, stime, accepted, token) VALUES"
+                     f" (6, '{who}@{PEER}', '{owner}', '{by}', '{kind}', '{source}', {source}, '', 19, 1700000000, 0,"
+                     f" '{token}')")
+            self.sql("INSERT INTO oc_federated_reshares (share_id, remote_id)"
+                     f" SELECT id, '{70 + n}' FROM oc_share WHERE token = '{token}'")
+            number = self.php("echo \\OCP\\Server::get(\\OCP\\IDBConnection::class)->executeQuery("
+                              f"\"SELECT id FROM oc_share WHERE token = '{token}'\")->fetchOne();")
+            passed[who] = {"with": f"{who}@{PEER}", "id": number.strip(), "there": str(70 + n), "token": token}
+        self.expected["federated"] = {"peer": PEER, "sent": out, "passed_on": passed}
 
     def tag_rules(self):
         """Rules that tag files: one per kind of condition, some of a user's

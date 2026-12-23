@@ -33,6 +33,7 @@ use crate::inplace::dav::calendar_settings;
 use crate::inplace::dav::shared as collections;
 use crate::inplace::dav::systemtags::Object;
 use crate::inplace::federation::outgoing;
+use crate::inplace::federation::reshare::{self as passed_on, PassedOn};
 use crate::inplace::link_rights;
 use crate::inplace::reshare;
 use crate::inplace::share_mail::{self, Sent};
@@ -401,6 +402,21 @@ impl Run<'_> {
         } else {
             HashMap::new()
         };
+        // Shares passed on between three servers, with the number each has at
+        // the other server that takes part.
+        let numbers: HashMap<i64, String> = if self.src.has_table("federated_reshares").await? {
+            self.src
+                .rows(
+                    "SELECT int(share_id) AS id, text(remote_id) AS number FROM {federated_reshares}",
+                    &[],
+                )
+                .await?
+                .iter()
+                .map(|r| (r.int("id"), r.text("number")))
+                .collect()
+        } else {
+            HashMap::new()
+        };
         let rows = self
             .src
             .rows(
@@ -441,11 +457,16 @@ impl Run<'_> {
                 }
                 kind::LINK | kind::EMAIL => {
                     let limit = limits.get(&r.text("token")).copied();
-                    let made = self.link(&r, &id, limit).await;
+                    let made = self.link(&r, &id, limit, None).await;
                     self.settle(&what, made, |o| &mut o.links);
                 }
                 kind::REMOTE => {
-                    let made = self.link(&r, &id, None).await;
+                    let number = numbers.get(&r.int("id")).map(String::as_str);
+                    let made = if self.people.all.contains(&r.text("uid_owner")) {
+                        self.link(&r, &id, None, number).await
+                    } else {
+                        self.pass_on(&r, &id, number).await
+                    };
                     self.settle(&what, made, |o| &mut o.remote);
                 }
                 _ => self
@@ -462,7 +483,11 @@ impl Run<'_> {
         let owner = r.text("uid_owner");
         self.people.find(&owner)?;
         // Someone who passed a share on manages what they passed on.
-        let by = self.people.find(&r.opt("uid_initiator").unwrap_or(owner))?;
+        // Somebody on another server who did has no account here.
+        let by = r
+            .opt("uid_initiator")
+            .filter(|by| r.int("share_type") != kind::REMOTE || self.people.all.contains(by));
+        let by = self.people.find(&by.unwrap_or(owner))?;
         let expires = r.opt("expiration").map(|t| timestamp(&t)).transpose()?;
         if expires.is_some_and(|t| t <= Utc::now()) {
             return Err(Skip::Never("shares had expired"));
@@ -615,8 +640,68 @@ impl Run<'_> {
             .map_err(|e| e.to_string())
     }
 
-    /// A public link under the address it had.
-    async fn link(&mut self, r: &Rec, id: &str, limit: Option<(i64, i64)>) -> Result<(), Skip> {
+    /// A share from another server that somebody here passed on to a third.
+    /// The owner's server has it; here is only what lets them take it back.
+    async fn pass_on(&mut self, r: &Rec, id: &str, number: Option<&str>) -> Result<(), Skip> {
+        const GONE: Skip =
+            Skip::Never("shares of other servers' files that were passed on are gone");
+        let uid = r.text("uid_initiator");
+        let user = self.people.find(&uid)?;
+        // Only the whole share can be passed on, so the file is its root.
+        let mounts = self
+            .src
+            .rows(
+                "SELECT mount_point FROM {mounts} WHERE user_id = ? AND int(root_id) = ?",
+                &[Arg::S(&uid), Arg::I(r.int("file_source"))],
+            )
+            .await?;
+        let mount = mounts.first().map(|m| m.text("mount_point"));
+        let place = mount
+            .as_deref()
+            .and_then(|m| m.strip_prefix(&format!("/{uid}/files")))
+            .map(|m| m.trim_end_matches('/'));
+        let (Some(place), Some(number)) = (place, number) else {
+            return Err(GONE);
+        };
+        let received = self
+            .src
+            .rows(
+                "SELECT refresh_token AS secret FROM {share_external} \
+                 WHERE \"user\" = ? AND mountpoint = ? AND accepted = 1",
+                &[Arg::S(&uid), Arg::S(place)],
+            )
+            .await?;
+        let Some(secret) = received.first().and_then(|e| e.opt("secret")) else {
+            return Err(GONE);
+        };
+        let kept = PassedOn {
+            received: &secret,
+            share_with: &r.text("share_with"),
+            token: &r.text("token"),
+            provider_id: number,
+            sender_id: id,
+            permissions: r.int("permissions"),
+            created_at: DateTime::from_timestamp(r.int("stime"), 0).unwrap_or_default(),
+        };
+        if !passed_on::adopt(&self.dst.pool, user, &kept)
+            .await
+            .map_err(db)?
+        {
+            return Err(GONE);
+        }
+        self.record("share", id, user, None, None).await?;
+        Ok(())
+    }
+
+    /// A public link under the address it had. `number`: what the server
+    /// that asked for it calls a share with another server.
+    async fn link(
+        &mut self,
+        r: &Rec,
+        id: &str,
+        limit: Option<(i64, i64)>,
+        number: Option<&str>,
+    ) -> Result<(), Skip> {
         let (by, resource, expires) = self.common(r).await?;
         let is_folder = matches!(resource, Resource::Folder(_));
         let Some(bits) = link_bits(r.int("permissions"), is_folder) else {
@@ -703,12 +788,14 @@ impl Run<'_> {
         // that server mounts it with.
         if r.int("share_type") == kind::REMOTE {
             let accepted = r.int("accepted") == 1;
+            let asker = r.text("uid_initiator");
             outgoing::adopt(
                 &self.dst.pool,
                 share.id(),
                 &r.text("share_with"),
                 id,
                 accepted,
+                number.map(|n| (asker.as_str(), n)),
             )
             .await
             .map_err(db)?;

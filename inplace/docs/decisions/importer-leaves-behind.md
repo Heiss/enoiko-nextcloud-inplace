@@ -43,7 +43,7 @@ The rest stays behind. A line below is the place to look before adding it.
 | `dav_absence`, `calendar_invitations`, `schedulingobjects`, `calendar_resources*`, `calendar_rooms*` | out-of-office dates, invitations by mail, rooms | no scheduling in Enoiko |
 | `dav_cal_proxy` | managing somebody's calendars as a delegate | share the calendars instead |
 | calendars and objects in Nextcloud's trash | cannot be restored | no calendar trash; the report counts them |
-| `sharing_*` (empty in 35.0.4), `federated_*`, `calendars_federated`, `trusted_servers` | shares with groups on other servers, shares of remote shares, calendars and the list of trusted servers | Enoiko's federation has none of them |
+| `sharing_*` (empty in 35.0.4), `federated_*` (but `federated_reshares`), `calendars_federated`, `trusted_servers` | shares with groups on other servers, calendars and the list of trusted servers | Enoiko's federation has none of them |
 | `circles_*`, `collres_*`, `webauthn`, `user_oidc_id4me`, `storages_credentials` | teams, projects, passkeys, ID4me, external storage | not among the supported apps |
 
 ## Nobody misses it
