@@ -1198,7 +1198,8 @@ impl ApiSubRouters {
             app_passwords: app_password_handler::app_password_routes()
                 .merge(crate::inplace::totp_api::routes())
                 .merge(crate::inplace::oauth2_api::routes())
-                .merge(crate::inplace::impersonate::routes()),
+                .merge(crate::inplace::impersonate::routes())
+                .merge(crate::inplace::paperless::api_routes()),
             opaque_register: opaque_auth_handler::opaque_register_routes(),
             opaque_login: opaque_auth_handler::opaque_login_routes(),
             opaque_params: opaque_auth_handler::opaque_params_routes(),

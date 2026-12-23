@@ -443,6 +443,10 @@ use crate::interfaces::middleware::server_status::{HeaderPayload, ProgressHeader
         crate::inplace::impersonate::impersonate,
         crate::inplace::impersonate::get_impersonation,
         crate::inplace::impersonate::end_impersonation,
+        // inplace seam: Nextcloud's integration_paperless (src/inplace/paperless.rs).
+        crate::inplace::paperless::get_paperless,
+        crate::inplace::paperless::set_paperless,
+        crate::inplace::paperless::send_to_paperless,
     ),
     components(
         // ── DO NOT delete a registration just because a linter calls it
@@ -595,6 +599,8 @@ use crate::interfaces::middleware::server_status::{HeaderPayload, ProgressHeader
             crate::inplace::impersonate::ImpersonateRequestDto,
             crate::inplace::impersonate::ImpersonationDto,
             crate::inplace::impersonate::ImpersonatorDto,
+            crate::inplace::paperless::PaperlessConfigDto,
+            crate::inplace::paperless::SetPaperlessConfigDto,
             crate::application::dtos::app_password_dto::AppPasswordInstructions,
             crate::application::dtos::app_password_dto::AppPasswordSummaryDto,
             crate::application::dtos::app_password_dto::AppPasswordListResponseDto,

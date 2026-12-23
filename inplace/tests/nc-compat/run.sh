@@ -91,6 +91,8 @@ OXICLOUD_STORAGE_PATH="$HERE/storage"
 ENOIKO_NEXTCLOUD_ALLOW_LOCAL_FEEDS=true
 # ... and its own push proxy.
 ENOIKO_NEXTCLOUD_ALLOW_LOCAL_PUSH_PROXY=true
+# ... and its own Paperless.
+ENOIKO_NEXTCLOUD_ALLOW_LOCAL_REMOTE_SERVERS=true
 # The suite signs in "from" other addresses (suspicious logins).
 OXICLOUD_TRUST_PROXY_CIDR=127.0.0.1/32
 set +a

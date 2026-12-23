@@ -34,6 +34,7 @@ pub mod oauth2;
 pub mod oauth2_api;
 pub mod ocs_user;
 mod outbound;
+pub mod paperless;
 mod password_policy;
 pub mod photos;
 pub mod props;
@@ -73,6 +74,7 @@ pub fn routes(
         .merge(download_limit::routes(state.clone()))
         .merge(notes::routes(state.clone()))
         .merge(notifications::routes(state.clone()))
+        .merge(paperless::routes(state.clone()))
         .merge(reminders::routes(state.clone()))
         .merge(user_status::routes(state.clone()))
         .merge(password_policy::routes(state.clone()))
@@ -95,6 +97,7 @@ pub fn declare_policies(reg: &mut crate::application::services::scope_table::Pol
     download_limit::declare_policies(reg);
     notes::declare_policies(reg);
     notifications::declare_policies(reg);
+    paperless::declare_policies(reg);
     reminders::declare_policies(reg);
     shares::declare_policies(reg);
     user_status::declare_policies(reg);
@@ -114,6 +117,7 @@ pub fn non_spec_ops() -> Vec<crate::application::ports::scope_ports::Op> {
     ops.extend(download_limit::non_spec_ops());
     ops.extend(notes::non_spec_ops());
     ops.extend(notifications::non_spec_ops());
+    ops.extend(paperless::non_spec_ops());
     ops.extend(reminders::non_spec_ops());
     ops.extend(shares::non_spec_ops());
     ops.extend(user_status::non_spec_ops());

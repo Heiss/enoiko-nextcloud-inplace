@@ -810,6 +810,16 @@ const STEPS: &[(i32, &str)] = &[
              AFTER INSERT ON auth.sessions
              FOR EACH ROW EXECUTE FUNCTION inplace.nc_login_queued();",
     ),
+    (
+        24,
+        // Paperless-ngx per account (decision nc-paperless.md), where
+        // Nextcloud keeps it in the account's preferences, token included.
+        "CREATE TABLE inplace.nc_paperless (
+            user_id UUID PRIMARY KEY REFERENCES auth.users (id) ON DELETE CASCADE,
+            url     TEXT NOT NULL,
+            token   TEXT NOT NULL
+         );",
+    ),
     // 100-199: the Nextcloud importer (src/inplace/import/).
     (
         100,
