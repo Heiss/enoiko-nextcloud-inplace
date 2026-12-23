@@ -2240,7 +2240,20 @@
     "op_between": "pomiędzy",
     "op_between_not": "nie pomiędzy",
     "op_range": "w zakresie {{version}}",
-    "op_range_not": "poza zakresem {{version}}"
+    "op_range_not": "poza zakresem {{version}}",
+    "action": "Wtedy",
+    "action_tag": "nadaj etykiety",
+    "action_run": "uruchom polecenie",
+    "events": "Po",
+    "event_created": "Utworzono plik",
+    "event_written": "Zapisano treść, także nowego pliku",
+    "event_renamed": "Zmieniono nazwę lub przeniesiono plik",
+    "event_copied": "Skopiowano plik",
+    "event_deleted": "Usunięto plik lub folder",
+    "event_tagged": "Nadano plikowi etykietę",
+    "command": "Polecenie",
+    "command_hint": "Działa na serwerze. %f to kopia pliku, %n jego ścieżka, %x poprzednia ścieżka, %i numer, %a kto to zrobił, %o właściciel, %e zdarzenie. Nie ujmuj ich w cudzysłowy.",
+    "commands_off": "Nie działa, ponieważ ten serwer nie zezwala na polecenia (ENOIKO_NEXTCLOUD_FLOW_SCRIPTS)."
   },
   "upgrade": {
     "title": "Rozszerz do pełnego konta",

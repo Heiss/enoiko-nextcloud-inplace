@@ -271,9 +271,12 @@ def test_changes_a_rule_looks_at(flow):
     flow.dav("COPY", "b.txt", to="copy/a.txt")
     assert tag in flow.tagged("copy/a.txt", tag)
     assert tag not in flow.tags("b.txt")
+    # Never at the name in between when a file is moved and renamed at once.
+    between = flow.rule(("FileName", "is", "c.txt"))
     flow.dav("MKCOL", "move")
     flow.dav("MOVE", "c.txt", to="move/a.txt")
     assert tag in flow.tagged("move/a.txt", tag)
+    assert between not in flow.tags("move/a.txt")
     # Every item of a copied folder, but only the folder itself when moved.
     flow.dav("COPY", "sub", to="sub-copy")
     assert tag in flow.tagged("sub-copy/a.txt", tag)
@@ -359,7 +362,7 @@ def test_rules_on_enoikos_pages(target, flow):
     r = requests.post(own, headers=bob, json=rule)
     assert r.status_code == 201, r.text
     of_bob = r.json()
-    assert of_bob == {**rule, "id": of_bob["id"], "active": True}
+    assert of_bob == {**rule, "id": of_bob["id"], "active": True, "command": None, "events": []}
     r = requests.post(own, headers=alice, json={**rule, "tags": [name.upper(), f"{name}-2"]})
     assert r.status_code == 201, r.text
     of_alice = r.json()

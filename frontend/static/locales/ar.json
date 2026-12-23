@@ -2240,7 +2240,20 @@
     "op_between": "بين",
     "op_between_not": "ليس بين",
     "op_range": "ضمن نطاق {{version}}",
-    "op_range_not": "خارج نطاق {{version}}"
+    "op_range_not": "خارج نطاق {{version}}",
+    "action": "عندئذ",
+    "action_tag": "ضع وسومًا",
+    "action_run": "شغّل أمرًا",
+    "events": "بعد",
+    "event_created": "إنشاء ملف",
+    "event_written": "كتابة المحتوى، ولو لملف جديد",
+    "event_renamed": "إعادة تسمية ملف أو نقله",
+    "event_copied": "نسخ ملف",
+    "event_deleted": "حذف ملف أو مجلد",
+    "event_tagged": "وسم ملف",
+    "command": "الأمر",
+    "command_hint": "يعمل على الخادم. %f نسخة من الملف، %n مساره، %x مساره القديم، %i رقمه، %a من فعل ذلك، %o المالك، %e الحدث. لا تضعها بين علامات اقتباس.",
+    "commands_off": "لا تعمل لأن هذا الخادم لا يسمح بالأوامر (ENOIKO_NEXTCLOUD_FLOW_SCRIPTS)."
   },
   "upgrade": {
     "title": "الترقية إلى حساب كامل",

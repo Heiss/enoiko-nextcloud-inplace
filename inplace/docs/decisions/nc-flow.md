@@ -78,8 +78,8 @@ by `inplace/tests/nc-compat/test_flow.py`:
   something deep inside it changes; Nextcloud does so in some cases.
 * An IPv6 range never matches an IPv4 address. Nextcloud's answer there is
   arbitrary.
-* Rules of other apps (`workflow_script` and the like) are not run: there is
-  one operation, automated tagging.
+* Of other apps' rules only those of `workflow_script` are run
+  ([decision](nc-flow-scripts.md)).
 
 # Rejected
 

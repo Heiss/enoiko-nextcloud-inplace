@@ -6,6 +6,7 @@ use uuid::Uuid;
 
 use super::context;
 use super::rule::Check;
+use super::script;
 use crate::interfaces::errors::AppError;
 
 /// Nextcloud's group of administrators, a role here.
@@ -35,6 +36,14 @@ pub struct Rule {
     pub checks: Json<Vec<Check>>,
     pub tags: Vec<i64>,
     pub events: serde_json::Value,
+    /// What it runs, instead of setting tags.
+    pub command: Option<String>,
+}
+
+impl Rule {
+    pub fn event_names(&self) -> Vec<String> {
+        serde_json::from_value(self.events.clone()).unwrap_or_default()
+    }
 }
 
 /// A rule as it is to be stored.
@@ -42,11 +51,17 @@ pub struct Rule {
 pub struct Draft {
     pub name: String,
     pub checks: Vec<Check>,
-    pub tags: Vec<i64>,
-    pub events: serde_json::Value,
+    pub action: Action,
+    pub events: Vec<String>,
 }
 
-const COLUMNS: &str = "id, user_id, name, checks, tags, events";
+#[derive(Debug)]
+pub enum Action {
+    Tag(Vec<i64>),
+    Run(String),
+}
+
+const COLUMNS: &str = "id, user_id, name, checks, tags, events, command";
 
 fn db_error(e: sqlx::Error) -> AppError {
     AppError::internal_error(format!("tag rules: {e}"))
@@ -74,36 +89,52 @@ pub async fn list(pool: &PgPool, scope: Scope) -> Result<Vec<Rule>, AppError> {
 /// Store a new rule, or in place of the rule `id` of the same scope.
 pub async fn save(
     pool: &PgPool,
+    caller: Uuid,
     scope: Scope,
     id: Option<i64>,
     draft: Draft,
 ) -> Result<Rule, AppError> {
     check(pool, scope, &draft).await?;
+    let (tags, command) = match draft.action {
+        Action::Tag(tags) => (tags, None),
+        Action::Run(command) => (Vec::new(), Some(command)),
+    };
     let saved: Option<Rule> = sqlx::query_as(&match id {
         None => format!(
-            "INSERT INTO inplace.nc_flow_rules (user_id, name, checks, tags, events)
-             SELECT $1, $2, $3, $4, $5 WHERE $6::bigint IS NULL RETURNING {COLUMNS}"
+            "INSERT INTO inplace.nc_flow_rules (user_id, name, checks, tags, events, command)
+             SELECT $1, $2, $3, $4, $5, $7 WHERE $6::bigint IS NULL RETURNING {COLUMNS}"
         ),
         Some(_) => format!(
-            "UPDATE inplace.nc_flow_rules SET name = $2, checks = $3, tags = $4, events = $5
+            "UPDATE inplace.nc_flow_rules SET name = $2, checks = $3, tags = $4, events = $5, command = $7
               WHERE id = $6 AND user_id IS NOT DISTINCT FROM $1 RETURNING {COLUMNS}"
         ),
     })
     .bind(scope.user())
     .bind(&draft.name)
     .bind(Json(&draft.checks))
-    .bind(&draft.tags)
-    .bind(&draft.events)
+    .bind(&tags)
+    .bind(Json(&draft.events))
     .bind(id)
+    .bind(&command)
     .fetch_optional(pool)
     .await
     .map_err(db_error)?;
     let saved = saved.ok_or_else(not_yours)?;
+    if scope == Scope::Everyone {
+        tracing::info!(
+            target: "audit",
+            event = "tag_rule.saved",
+            caller_id = %caller,
+            rule = saved.id,
+            command = saved.command.as_deref(),
+            "👮🏻‍♂️ rule for everyone's files saved",
+        );
+    }
     context::refresh(pool).await.map_err(db_error)?;
     Ok(saved)
 }
 
-pub async fn delete(pool: &PgPool, scope: Scope, id: i64) -> Result<(), AppError> {
+pub async fn delete(pool: &PgPool, caller: Uuid, scope: Scope, id: i64) -> Result<(), AppError> {
     let gone = sqlx::query(
         "DELETE FROM inplace.nc_flow_rules WHERE id = $2 AND user_id IS NOT DISTINCT FROM $1",
     )
@@ -114,6 +145,15 @@ pub async fn delete(pool: &PgPool, scope: Scope, id: i64) -> Result<(), AppError
     .map_err(db_error)?;
     if gone.rows_affected() == 0 {
         return Err(not_yours());
+    }
+    if scope == Scope::Everyone {
+        tracing::info!(
+            target: "audit",
+            event = "tag_rule.deleted",
+            caller_id = %caller,
+            rule = id,
+            "👮🏻‍♂️ rule for everyone's files deleted",
+        );
     }
     context::refresh(pool).await.map_err(db_error)
 }
@@ -133,13 +173,25 @@ async fn check(pool: &PgPool, scope: Scope, draft: &Draft) -> Result<(), AppErro
     if draft.name.chars().count() > 256 {
         return Err(AppError::bad_request("The provided name is too long"));
     }
-    if draft.tags.is_empty() {
-        return Err(AppError::bad_request("No tags given"));
-    }
-    if !usable(pool, scope, &draft.tags).await? {
-        return Err(AppError::bad_request(
-            "At least one of the given tags is invalid",
-        ));
+    match &draft.action {
+        Action::Tag(tags) if tags.is_empty() => {
+            return Err(AppError::bad_request("No tags given"));
+        }
+        Action::Tag(tags) => {
+            if !usable(pool, scope, tags).await? {
+                return Err(AppError::bad_request(
+                    "At least one of the given tags is invalid",
+                ));
+            }
+        }
+        Action::Run(command) => {
+            if scope != Scope::Everyone || !script::enabled() {
+                return Err(AppError::bad_request(
+                    "Operation OCA\\WorkflowScript\\Operation is invalid",
+                ));
+            }
+            script::check(command, &draft.events).map_err(AppError::bad_request)?;
+        }
     }
     for c in &draft.checks {
         let matcher = c.compile().map_err(AppError::bad_request)?;

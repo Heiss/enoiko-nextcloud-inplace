@@ -49,6 +49,29 @@ pub struct Request {
     pub ip: String,
     pub url: String,
     pub agent: String,
+    /// The name a COPY gives to what it makes; empty for a copy by the web
+    /// UI, whose names are not in the request line.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub copy_to: Option<String>,
+}
+
+impl Request {
+    /// Whether it made the file `name` by copying one. What it copied along
+    /// with a folder does not count, as on Nextcloud.
+    pub fn copies(&self, name: &str) -> bool {
+        self.copy_to
+            .as_ref()
+            .is_some_and(|to| to.is_empty() || to == name)
+    }
+
+    /// Where the copied file is: `/alice/files/a.txt`.
+    pub fn copied_from(&self) -> Option<String> {
+        let (_, path) = self.url.split_once("/remote.php/dav/files/")?;
+        let path = urlencoding::decode(path).ok()?;
+        let (uid, rest) = path.split_once('/')?;
+        let from = format!("/{uid}/files/{rest}");
+        (!from.contains("$(") && !from.contains('`')).then_some(from)
+    }
 }
 
 /// A condition ready to match.

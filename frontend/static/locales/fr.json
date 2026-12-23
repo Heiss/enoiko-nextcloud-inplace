@@ -2247,7 +2247,20 @@
     "op_between": "entre",
     "op_between_not": "pas entre",
     "op_range": "dans la plage {{version}}",
-    "op_range_not": "hors de la plage {{version}}"
+    "op_range_not": "hors de la plage {{version}}",
+    "action": "Alors",
+    "action_tag": "poser des étiquettes",
+    "action_run": "exécuter une commande",
+    "events": "Après",
+    "event_created": "Fichier créé",
+    "event_written": "Contenu écrit, aussi d'un nouveau fichier",
+    "event_renamed": "Fichier renommé ou déplacé",
+    "event_copied": "Fichier copié",
+    "event_deleted": "Fichier ou dossier supprimé",
+    "event_tagged": "Fichier étiqueté",
+    "command": "Commande",
+    "command_hint": "Elle s'exécute sur le serveur. %f est une copie du fichier, %n son chemin, %x son ancien chemin, %i son numéro, %a qui l'a fait, %o le propriétaire, %e l'événement. Ne les mettez pas entre guillemets.",
+    "commands_off": "Sans effet, car ce serveur n'autorise pas les commandes (ENOIKO_NEXTCLOUD_FLOW_SCRIPTS)."
   },
   "upgrade": {
     "title": "Passer à un compte complet",

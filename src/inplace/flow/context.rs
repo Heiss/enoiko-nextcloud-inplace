@@ -19,7 +19,7 @@ use axum::response::Response;
 use sqlx::{PgConnection, PgPool};
 use tokio::sync::Notify;
 
-use super::{rule, store};
+use super::{rule, script, store};
 use crate::interfaces::middleware::rate_limit::extract_client_ip;
 
 /// Longer client names and URLs are cut.
@@ -48,7 +48,11 @@ pub(super) async fn refresh(pool: &PgPool) -> sqlx::Result<()> {
         .iter()
         .flat_map(|r| &r.checks.0)
         .filter_map(|c| c.compile().ok())
-        .any(|m| m.needs_request());
+        .any(|m| m.needs_request())
+        // Only the request tells a copied file from a new one.
+        || rules
+            .iter()
+            .any(|r| r.event_names().iter().any(|e| e == script::COPIED));
     ASKS_FOR_REQUEST.store(asks, Ordering::Relaxed);
     Ok(())
 }
@@ -95,7 +99,20 @@ fn describe(req: &Request) -> rule::Request {
             req.uri().path()
         )),
         agent: cut(agent.to_owned()),
+        copy_to: copy_target(req),
     }
+}
+
+fn copy_target(req: &Request) -> Option<String> {
+    if req.uri().path().ends_with("/batch/files/copy") {
+        return Some(String::new());
+    }
+    if req.method().as_str() != "COPY" {
+        return None;
+    }
+    let to = req.headers().get("destination")?.to_str().ok()?;
+    let name = to.trim_end_matches('/').rsplit('/').next()?;
+    Some(cut(urlencoding::decode(name).ok()?.into_owned()))
 }
 
 fn cut(mut text: String) -> String {

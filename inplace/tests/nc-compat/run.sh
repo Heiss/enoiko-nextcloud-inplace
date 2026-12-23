@@ -91,6 +91,8 @@ OXICLOUD_STORAGE_PATH="$HERE/storage"
 ENOIKO_NEXTCLOUD_ALLOW_LOCAL_FEEDS=true
 # ... and its own push proxy.
 ENOIKO_NEXTCLOUD_ALLOW_LOCAL_PUSH_PROXY=true
+# Rules may run commands; test_flow_scripts.py has some.
+ENOIKO_NEXTCLOUD_FLOW_SCRIPTS=true
 set +a
 
 # shellcheck source=../../../tests/common/wipe-storage.sh

@@ -7,6 +7,7 @@ use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
 use super::rule::{Matcher, Request, Subject};
+use super::script;
 use super::store::{self, ADMIN_GROUP};
 use crate::domain::entities::subject_group::INTERNAL_GROUP_ID;
 use crate::domain::entities::user::UserRole;
@@ -25,12 +26,45 @@ struct Change {
     size: Option<i64>,
     request: Option<String>,
     at: DateTime<Utc>,
+    change: String,
+    owner: Option<Uuid>,
+    path: Option<String>,
+    old_path: Option<String>,
+}
+
+impl Change {
+    /// The events of Nextcloud's this is to a rule with a command. Of
+    /// folders only their end is one.
+    fn events(&self, request: &Request) -> Vec<&'static str> {
+        match (self.change.as_str(), self.object_kind.as_str()) {
+            ("deleted", _) => vec![script::DELETED],
+            ("created", "file") => {
+                let mut events = vec![script::CREATED, script::WRITTEN];
+                if request.copies(&self.name) {
+                    events.push(script::COPIED);
+                }
+                events
+            }
+            ("changed", "file") => vec![script::WRITTEN],
+            ("renamed", "file") => vec![script::RENAMED],
+            ("tagged", "file") => vec![script::TAGGED],
+            _ => Vec::new(),
+        }
+    }
+
+    /// Whether rules that tag look at it.
+    fn tags(&self) -> bool {
+        !matches!(self.change.as_str(), "deleted" | "tagged")
+    }
 }
 
 struct Ready {
+    id: i64,
     owner: Option<Uuid>,
     matchers: Vec<Matcher>,
     tags: Vec<i64>,
+    command: Option<String>,
+    events: Vec<String>,
 }
 
 /// Take a batch off the queue and tag it, in one transaction. Returns how
@@ -44,7 +78,8 @@ pub async fn drain(pool: &PgPool) -> sqlx::Result<usize> {
                             ORDER BY id LIMIT $1 FOR UPDATE SKIP LOCKED)
              RETURNING *
          )
-         SELECT object_kind, object_id, actor, name, mime, size, request, at
+         SELECT object_kind, object_id, actor, name, mime, size, request, at,
+                change, owner, path, old_path
            FROM taken ORDER BY id",
     )
     .bind(BATCH)
@@ -53,6 +88,8 @@ pub async fn drain(pool: &PgPool) -> sqlx::Result<usize> {
     if changes.is_empty() {
         return Ok(0);
     }
+    let taken = changes.len();
+    let changes = join_moves(changes);
     let rules = ready(&mut tx).await?;
     let asks = |f: fn(&Matcher) -> bool| rules.iter().flat_map(|r| &r.matchers).any(f);
     let (tags, groups, size) = (
@@ -62,6 +99,7 @@ pub async fn drain(pool: &PgPool) -> sqlx::Result<usize> {
     );
     let mut groups_of: HashMap<Uuid, Vec<String>> = HashMap::new();
     let mut moved: HashSet<i64> = HashSet::new();
+    let mut commands = false;
     for c in &changes {
         let object = if c.object_kind == "file" {
             Object::File(c.object_id)
@@ -101,20 +139,106 @@ pub async fn drain(pool: &PgPool) -> sqlx::Result<usize> {
         // them sets does not count for another until the next change.
         let wanted: Vec<i64> = rules
             .iter()
+            .filter(|r| c.tags() && r.command.is_none())
             .filter(|r| r.owner.is_none() || r.owner == c.actor)
             .filter(|r| r.matchers.iter().all(|m| m.matches(&subject)))
             .flat_map(|r| &r.tags)
             .copied()
             .collect();
+        let events = c.events(&subject.request);
+        for (rule, command) in rules.iter().filter_map(|r| Some((r, r.command.as_ref()?))) {
+            let due: Vec<_> = events
+                .iter()
+                .copied()
+                .filter(|e| rule.events.iter().any(|r| r == e))
+                .collect();
+            if due.is_empty() || !rule.matchers.iter().all(|m| m.matches(&subject)) {
+                continue;
+            }
+            commands = true;
+            enqueue(&mut tx, c, rule.id, command, &due, &subject.request).await?;
+        }
         if !wanted.is_empty() {
-            moved.extend(attach(&mut tx, object, &wanted).await?);
+            moved.extend(attach(&mut tx, c.actor, object, &wanted).await?);
         }
     }
     if !moved.is_empty() {
         touch(&mut tx, &moved.into_iter().collect::<Vec<_>>()).await?;
     }
     tx.commit().await?;
-    Ok(changes.len())
+    if commands {
+        script::queued();
+    }
+    Ok(taken)
+}
+
+/// A client moves an item and gives it a new name in one request; upstream
+/// does one after the other. Nextcloud's rules see it once, at its end.
+fn join_moves(changes: Vec<Change>) -> Vec<Change> {
+    let mut joined: Vec<Change> = Vec::with_capacity(changes.len());
+    for mut c in changes {
+        let first = joined.iter().rposition(|p| {
+            p.object_id == c.object_id
+                && p.change == "renamed"
+                && c.change == "renamed"
+                && p.actor == c.actor
+                && c.at - p.at < chrono::TimeDelta::seconds(1)
+        });
+        if let Some(first) = first {
+            c.old_path = joined.remove(first).old_path;
+        }
+        joined.push(c);
+    }
+    joined
+}
+
+/// Note a command to be run, once for each event.
+async fn enqueue(
+    tx: &mut PgConnection,
+    c: &Change,
+    rule: i64,
+    command: &str,
+    events: &[&str],
+    request: &Request,
+) -> sqlx::Result<()> {
+    let Some(path) = &c.path else {
+        return Ok(());
+    };
+    // They would run as commands in a line that puts quotes around a
+    // placeholder. Nextcloud leaves such files out as well.
+    if [Some(path), c.old_path.as_ref()]
+        .into_iter()
+        .flatten()
+        .any(|p| p.contains("$(") || p.contains('`'))
+    {
+        tracing::warn!(target: "oxicloud::inplace", rule, item = %c.object_id,
+            "command of a rule not run: dangerous characters in the file's name");
+        return Ok(());
+    }
+    for event in events {
+        let old_path = if *event == script::COPIED {
+            request.copied_from()
+        } else {
+            c.old_path.clone()
+        };
+        sqlx::query(
+            "INSERT INTO inplace.nc_flow_runs
+                 (rule_id, command, event, object_kind, object_id, actor, owner, path, old_path)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+        )
+        .bind(rule)
+        .bind(command)
+        .bind(event)
+        .bind(&c.object_kind)
+        .bind(c.object_id)
+        .bind(c.actor)
+        .bind(c.owner)
+        .bind(path)
+        .bind(old_path)
+        .execute(&mut *tx)
+        .await?;
+    }
+    Ok(())
 }
 
 /// The rules that can match. One with a condition nobody here understands
@@ -136,10 +260,14 @@ async fn ready(tx: &mut PgConnection) -> sqlx::Result<Vec<Ready>> {
                 "tag rule skipped"),
             // No condition would mean every file.
             Ok(matchers) if matchers.is_empty() => {}
+            Ok(_) if r.command.is_some() && !script::enabled() => {}
             Ok(_) if r.tags.iter().any(|t| !known.contains_key(t)) => {}
             Ok(matchers) => ready.push(Ready {
+                id: r.id,
                 owner: r.user_id,
                 matchers,
+                events: r.event_names(),
+                command: r.command,
                 // A user's rule sets only what the user may still assign.
                 tags: r
                     .tags

@@ -17,6 +17,8 @@ import type {
 	SaveTagRuleDto,
 	TagRuleCheckDto,
 	TagRuleCheckKind,
+	TagRuleDto,
+	TagRuleEvent,
 	TagRulesDto
 } from '$lib/api/generated/openapi/types.gen';
 
@@ -128,7 +130,65 @@ export function splitTags(text: string): string[] {
 	return names.filter((n, i) => names.findIndex((m) => m.toLowerCase() === n.toLowerCase()) === i);
 }
 
-/** Ready to save: every condition has a value and there is a tag to set. */
-export function ruleReady(checks: TagRuleCheckDto[], tags: string): boolean {
-	return checks.length > 0 && checks.every((c) => c.value.trim()) && splitTags(tags).length > 0;
+/** What a command can wait for. */
+export const EVENTS: TagRuleEvent[] = [
+	'Created',
+	'Written',
+	'Renamed',
+	'Copied',
+	'Deleted',
+	'Tagged'
+];
+
+/** A rule in the form. It sets tags, or it runs a command after some events. */
+export interface Draft {
+	/** Null for a new rule. */
+	id: number | null;
+	name: string;
+	checks: TagRuleCheckDto[];
+	action: 'tag' | 'run';
+	tags: string;
+	command: string;
+	events: TagRuleEvent[];
+}
+
+export function draftOf(rule: TagRuleDto): Draft {
+	return {
+		id: rule.id,
+		name: rule.name,
+		checks: rule.checks.map((c) => ({ ...c })),
+		action: rule.command == null ? 'tag' : 'run',
+		tags: rule.tags.join(', '),
+		command: rule.command ?? '',
+		events: rule.events
+	};
+}
+
+export function newDraft(zone: string): Draft {
+	return {
+		id: null,
+		name: '',
+		checks: [newCheck('FileName', zone)],
+		action: 'tag',
+		tags: '',
+		command: '',
+		events: ['Created']
+	};
+}
+
+export function bodyOf(draft: Draft): SaveTagRuleDto {
+	const { name, checks } = draft;
+	return draft.action === 'run'
+		? { name, checks, command: draft.command, events: draft.events }
+		: { name, checks, tags: splitTags(draft.tags) };
+}
+
+/** Ready to save: every condition has a value and there is something to do. */
+export function ruleReady(draft: Draft): boolean {
+	const { checks, action } = draft;
+	const acts =
+		action === 'run'
+			? draft.command.trim() !== '' && draft.events.length > 0
+			: splitTags(draft.tags).length > 0;
+	return checks.length > 0 && checks.every((c) => c.value.trim()) && acts;
 }

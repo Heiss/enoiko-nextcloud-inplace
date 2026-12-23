@@ -1234,6 +1234,156 @@ const STEPS: &[(i32, &str)] = &[
              REFERENCING OLD TABLE AS old_rows NEW TABLE AS new_rows
              FOR EACH STATEMENT EXECUTE FUNCTION inplace.nc_flow_folders_upd();",
     ),
+    (
+        204,
+        // Rules that run a command (src/inplace/flow/script.rs, decision
+        // nc-flow-scripts.md): Nextcloud's workflow_script. The queue now
+        // says what happened, and who owns the item and where it is, while
+        // there is such a rule. `nc_flow_runs` holds the commands that
+        // are due.
+        "ALTER TABLE inplace.nc_flow_rules ADD COLUMN command TEXT;
+         ALTER TABLE inplace.nc_flow_rules ALTER COLUMN tags SET DEFAULT '{}';
+         ALTER TABLE inplace.nc_flow_queue
+             ADD COLUMN change   TEXT NOT NULL DEFAULT 'touched',
+             ADD COLUMN owner    UUID,
+             ADD COLUMN path     TEXT,
+             ADD COLUMN old_path TEXT;
+         CREATE TABLE inplace.nc_flow_runs (
+            id          BIGSERIAL PRIMARY KEY,
+            rule_id     BIGINT NOT NULL,
+            command     TEXT NOT NULL,
+            event       TEXT NOT NULL,
+            object_kind TEXT NOT NULL,
+            object_id   UUID NOT NULL,
+            actor       UUID,
+            owner       UUID,
+            path        TEXT NOT NULL,
+            old_path    TEXT,
+            at          TIMESTAMPTZ NOT NULL DEFAULT now()
+         );
+
+         CREATE FUNCTION inplace.nc_flow_scripts() RETURNS boolean AS $$
+             SELECT EXISTS (SELECT 1 FROM inplace.nc_flow_rules WHERE command IS NOT NULL)
+         $$ LANGUAGE sql STABLE;
+
+         -- Where an item of that name in that folder is, below its drive's
+         -- root.
+         CREATE FUNCTION inplace.nc_flow_path(folder UUID, drive UUID, name TEXT) RETURNS TEXT AS $$
+             SELECT CASE WHEN r.dir = '' THEN name ELSE r.dir || '/' || name END
+               FROM (SELECT inplace.nc_folder_rel(folder, d.root_folder_id) AS dir
+                       FROM storage.drives d WHERE d.id = drive) r
+         $$ LANGUAGE sql STABLE;
+
+         CREATE OR REPLACE FUNCTION inplace.nc_flow_files_ins() RETURNS trigger AS $$
+         DECLARE scripts BOOLEAN;
+         BEGIN
+             IF inplace.nc_flow_off() THEN RETURN NULL; END IF;
+             scripts := inplace.nc_flow_scripts();
+             INSERT INTO inplace.nc_flow_queue
+                 (object_kind, object_id, actor, name, mime, size, request, change, owner, path)
+             SELECT 'file', n.id, n.created_by, n.name, n.mime_type, n.size,
+                    current_setting('inplace.request', true), 'created',
+                    d.default_for_user,
+                    CASE WHEN scripts THEN inplace.nc_flow_path(n.folder_id, n.drive_id, n.name) END
+               FROM new_rows n LEFT JOIN storage.drives d ON d.id = n.drive_id
+              WHERE NOT n.is_trashed AND n.blob_hash <> repeat('0', 64);
+             PERFORM inplace.nc_flow_folders(array_agg(folder_id), array_agg(created_by))
+                FROM new_rows WHERE NOT is_trashed AND blob_hash <> repeat('0', 64);
+             RETURN NULL;
+         END;
+         $$ LANGUAGE plpgsql;
+
+         CREATE OR REPLACE FUNCTION inplace.nc_flow_files_upd() RETURNS trigger AS $$
+         DECLARE scripts BOOLEAN;
+         BEGIN
+             IF inplace.nc_flow_off() THEN RETURN NULL; END IF;
+             scripts := inplace.nc_flow_scripts();
+             INSERT INTO inplace.nc_flow_queue
+                 (object_kind, object_id, actor, name, mime, size, request,
+                  change, owner, path, old_path)
+             SELECT 'file', c.id, c.actor, c.name, c.mime_type, c.size,
+                    current_setting('inplace.request', true), c.change, d.default_for_user,
+                    CASE WHEN scripts THEN inplace.nc_flow_path(c.folder_id, c.drive_id, c.name) END,
+                    CASE WHEN scripts AND c.change = 'renamed'
+                         THEN inplace.nc_flow_path(c.old_folder, c.old_drive, c.old_name) END
+               FROM (
+                 SELECT n.id, n.name, n.mime_type, n.size, n.folder_id, n.drive_id,
+                        o.name AS old_name, o.folder_id AS old_folder, o.drive_id AS old_drive,
+                        CASE WHEN o.content_modified_at IS DISTINCT FROM n.content_modified_at
+                             THEN n.content_modified_by ELSE n.updated_by END AS actor,
+                        CASE
+                          WHEN NOT o.is_trashed AND n.is_trashed
+                               AND n.original_folder_id IS NOT NULL THEN 'deleted'
+                          WHEN o.is_trashed OR n.is_trashed THEN NULL
+                          WHEN o.blob_hash = repeat('0', 64) THEN 'created'
+                          WHEN o.folder_id IS DISTINCT FROM n.folder_id
+                               OR o.name <> n.name THEN 'renamed'
+                          WHEN o.blob_hash <> n.blob_hash
+                               OR o.content_modified_at IS DISTINCT FROM n.content_modified_at
+                               THEN 'changed'
+                        END AS change
+                   FROM old_rows o JOIN new_rows n USING (id)
+                  WHERE o.updated_at IS DISTINCT FROM n.updated_at
+                    AND n.blob_hash <> repeat('0', 64)
+               ) c LEFT JOIN storage.drives d ON d.id = c.drive_id
+              WHERE c.change IS NOT NULL AND (scripts OR c.change <> 'deleted');
+             PERFORM inplace.nc_flow_folders(array_agg(c.folder), array_agg(c.actor))
+                FROM (
+                  SELECT unnest(ARRAY[o.folder_id, n.folder_id]) AS folder,
+                         CASE WHEN o.content_modified_at IS DISTINCT FROM n.content_modified_at
+                              THEN n.content_modified_by ELSE n.updated_by END AS actor
+                    FROM old_rows o JOIN new_rows n USING (id)
+                   WHERE o.updated_at IS DISTINCT FROM n.updated_at
+                     AND n.blob_hash <> repeat('0', 64)
+                     AND (o.folder_id IS DISTINCT FROM n.folder_id OR o.name <> n.name
+                          OR o.is_trashed <> n.is_trashed OR o.blob_hash <> n.blob_hash
+                          OR o.content_modified_at IS DISTINCT FROM n.content_modified_at)
+                ) c;
+             RETURN NULL;
+         END;
+         $$ LANGUAGE plpgsql;
+
+         -- A folder starts a command only when it is deleted.
+         CREATE FUNCTION inplace.nc_flow_folder_gone() RETURNS trigger AS $$
+         BEGIN
+             IF inplace.nc_flow_off() OR NOT inplace.nc_flow_scripts() THEN RETURN NULL; END IF;
+             INSERT INTO inplace.nc_flow_queue
+                 (object_kind, object_id, actor, name, mime, request, change, owner, path)
+             SELECT 'folder', n.id, n.updated_by, n.name, 'httpd/unix-directory',
+                    current_setting('inplace.request', true), 'deleted', d.default_for_user,
+                    inplace.nc_flow_path(o.parent_id, o.drive_id, o.name)
+               FROM old_rows o JOIN new_rows n USING (id)
+               LEFT JOIN storage.drives d ON d.id = o.drive_id
+              WHERE NOT o.is_trashed AND n.is_trashed AND n.original_parent_id IS NOT NULL;
+             RETURN NULL;
+         END;
+         $$ LANGUAGE plpgsql;
+         CREATE TRIGGER inplace_nc_flow_gone AFTER UPDATE ON storage.folders
+             REFERENCING OLD TABLE AS old_rows NEW TABLE AS new_rows
+             FOR EACH STATEMENT EXECUTE FUNCTION inplace.nc_flow_folder_gone();
+
+         -- A file got tags, by hand or by a rule: once for all it got.
+         CREATE FUNCTION inplace.nc_flow_tagged() RETURNS trigger AS $$
+         BEGIN
+             IF inplace.nc_flow_off() OR NOT inplace.nc_flow_scripts() THEN RETURN NULL; END IF;
+             INSERT INTO inplace.nc_flow_queue
+                 (object_kind, object_id, actor, name, mime, size, request, change, owner, path)
+             SELECT 'file', f.id,
+                    nullif(current_setting('inplace.actor', true), '')::uuid,
+                    f.name, f.mime_type, f.size,
+                    current_setting('inplace.request', true), 'tagged', d.default_for_user,
+                    inplace.nc_flow_path(f.folder_id, f.drive_id, f.name)
+               FROM (SELECT DISTINCT file_id FROM new_rows WHERE file_id IS NOT NULL) t
+               JOIN storage.files f ON f.id = t.file_id
+               LEFT JOIN storage.drives d ON d.id = f.drive_id
+              WHERE NOT f.is_trashed;
+             RETURN NULL;
+         END;
+         $$ LANGUAGE plpgsql;
+         CREATE TRIGGER inplace_nc_flow_tagged AFTER INSERT ON inplace.nc_systemtag_objects
+             REFERENCING NEW TABLE AS new_rows
+             FOR EACH STATEMENT EXECUTE FUNCTION inplace.nc_flow_tagged();",
+    ),
 ];
 
 /// Arbitrary, fixed: the advisory-lock key of the layer's migrator.
