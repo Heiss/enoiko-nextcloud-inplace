@@ -536,9 +536,13 @@ pub async fn one_user(
     uri: Uri,
 ) -> Response {
     let pool = pool_or_500!(state, uri);
-    if let Some(a) = try_db!(account(pool, &uid).await, uri)
-        && (a.id == auth.id || auth.kind.role().at_least(UserRole::Admin))
-    {
+    // An unknown account is "User does not exist" to every caller, 404 on
+    // v2: scripts (Nextcloud's own test suites among them) create an
+    // account only when this lookup fails.
+    let Some(a) = try_db!(account(pool, &uid).await, uri) else {
+        return fail(&uri, 404, "User does not exist");
+    };
+    if a.id == auth.id || auth.kind.role().at_least(UserRole::Admin) {
         return ok(&uri, try_db!(details(pool, auth.id, &a).await, uri));
     }
     let (state, uid) = (State(state), Path(uid));
