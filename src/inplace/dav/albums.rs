@@ -21,12 +21,14 @@ use serde::Deserialize;
 use sqlx::PgPool;
 use uuid::Uuid;
 
+use super::photos::has_preview;
 use crate::application::dtos::file_dto::FileDto;
 use crate::application::ports::authorization_ports::AuthorizationEngine;
 use crate::application::ports::favorites_ports::FavoritesUseCase;
 use crate::common::di::AppState;
 use crate::domain::repositories::drive_repository::DriveRepository;
 use crate::domain::services::authorization::{Permission, Resource, Subject};
+use crate::inplace::photos::facts::{COLUMNS, JOINS};
 use crate::interfaces::errors::AppError;
 use crate::interfaces::middleware::auth::CurrentCaller;
 
@@ -147,6 +149,7 @@ pub struct Photo {
     /// `original_date_time`.
     pub taken: i64,
     pub size: Option<(i32, i32)>,
+    pub preview: bool,
 }
 
 impl Photo {
@@ -162,6 +165,8 @@ pub struct Facts {
     created_at: Option<chrono::DateTime<chrono::Utc>>,
     width: Option<i32>,
     height: Option<i32>,
+    /// A video with a still.
+    preview: bool,
 }
 
 impl Facts {
@@ -611,6 +616,7 @@ impl<'a> Albums<'a> {
                     favorite: favorites.contains(id),
                     taken: facts.taken(&file),
                     size: facts.size(),
+                    preview: facts.preview || has_preview(&file.mime_type),
                     file,
                 })
             })
@@ -632,16 +638,16 @@ impl<'a> Albums<'a> {
             facts: Facts,
         }
         let ids: Vec<i64> = albums.iter().map(|a| a.id).collect();
-        let entries: Vec<Entry> = sqlx::query_as(
+        let entries: Vec<Entry> = sqlx::query_as(&format!(
             "SELECT e.album_id, e.file_id, COALESCE(e.added_by, a.user_id) AS added_by,
-                    f.drive_id, m.created_at, m.width, m.height
+                    f.drive_id, {COLUMNS}
                FROM inplace.nc_album_files e
                JOIN inplace.nc_albums a ON a.id = e.album_id
                JOIN storage.files f ON f.id = e.file_id
-               LEFT JOIN storage.content_metadata m ON m.source_hash = f.blob_hash
+               {JOINS}
               WHERE e.album_id = ANY($1) AND ($2::uuid IS NULL OR e.file_id = $2)
-              ORDER BY e.added_at, e.file_id",
-        )
+              ORDER BY e.added_at, e.file_id"
+        ))
         .bind(&ids)
         .bind(file)
         .fetch_all(self.pool)
@@ -684,6 +690,7 @@ impl<'a> Albums<'a> {
                         favorite: favorites.contains(&file.id),
                         taken: e.facts.taken(&file),
                         size: e.facts.size(),
+                        preview: e.facts.preview || has_preview(&file.mime_type),
                         file,
                     });
                     photos.insert(key, photo.clone());

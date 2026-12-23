@@ -266,6 +266,16 @@ pub async fn handle_nc_webdav(
     session: crate::interfaces::nextcloud::session::SharedNcSession,
     subpath: String,
 ) -> Result<Response<Body>, AppError> {
+    // inplace seam: the two halves of a live photo (src/inplace/dav/live_photos.rs).
+    crate::inplace::dav::live_photos::handle(state, req, session, subpath).await
+}
+
+pub(crate) async fn handle_nc_webdav_tree(
+    state: Arc<AppState>,
+    req: Request<Body>,
+    session: crate::interfaces::nextcloud::session::SharedNcSession,
+    subpath: String,
+) -> Result<Response<Body>, AppError> {
     // inplace seam: incoming shares mounted into the tree (src/inplace/share_mounts.rs).
     // inplace seam: `nc:system-tags` when asked for (src/inplace/dav/tag_props.rs).
     use crate::inplace::share_mounts::Entered;

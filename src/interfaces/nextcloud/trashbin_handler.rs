@@ -50,7 +50,15 @@ pub async fn handle_nc_trashbin(
                 .get("destination")
                 .and_then(|v| v.to_str().ok())
                 .map(|s| s.to_string());
-            handle_restore(state, dest_header, &session, subpath_trimmed).await
+            // inplace seam: the other half of a live photo comes back too.
+            let other = crate::inplace::dav::live_photos::in_trash(&state, subpath_trimmed).await;
+            let r = handle_restore(state.clone(), dest_header, &session, subpath_trimmed).await?;
+            if let Some(other) = other
+                && r.status().is_success()
+            {
+                handle_restore(state, None, &session, &other).await?;
+            }
+            Ok(r)
         }
         "DELETE" if subpath_trimmed == "trash" || subpath_trimmed.is_empty() => {
             handle_empty_trash(state, &session).await

@@ -50,6 +50,7 @@ use crate::application::services::scope_policy::Denial;
 use crate::common::di::AppState;
 use crate::domain::entities::presented_token::PresentedToken;
 use crate::domain::entities::user::{CallerKind, UserRole};
+use crate::inplace::photos::facts::is_dated;
 use crate::interfaces::errors::AppError;
 use crate::interfaces::middleware::auth::{AuthUser, CurrentCaller};
 use crate::interfaces::nextcloud::preview_handler;
@@ -837,7 +838,7 @@ fn album_response(
 }
 
 /// The same types as below `files/` (`write_file_response`).
-fn has_preview(mime: &str) -> bool {
+pub(super) fn has_preview(mime: &str) -> bool {
     matches!(
         mime,
         "image/jpeg" | "image/jpg" | "image/png" | "image/gif" | "image/webp"
@@ -892,8 +893,8 @@ pub(super) fn photo_answer(
         (DAV, "getlastmodified") => text(super::http_date(p.file.modified_at.timestamp())),
         (NC, "file-name") => text(&p.file.name),
         (NC, "metadata-photos-size") => p.size.map(|(w, h)| Value::Xml(photo_props::size(w, h))),
-        (NC, "metadata-photos-original_date_time") => text(p.taken),
-        (NC, "has-preview") => text(has_preview(&p.file.mime_type)),
+        (NC, "metadata-photos-original_date_time") if is_dated(&p.file.mime_type) => text(p.taken),
+        (NC, "has-preview") => text(p.preview),
         (OC, "permissions") => text(permissions),
         (OC, "fileid") => text(p.nc_id),
         (OC, "favorite") => text(u8::from(p.favorite)),

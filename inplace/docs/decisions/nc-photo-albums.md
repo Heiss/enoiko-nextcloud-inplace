@@ -122,9 +122,6 @@ against the 35.0.4 reference and against Enoiko.
 
 # Not yet
 
-* **The size of a photo without EXIF.** Upstream reads width and height from
-  the EXIF only, so `nc:metadata-photos-size` is missing for pictures that
-  have none. Nextcloud measures the picture.
 * **The DAV tree of the app `recognize`** (`/remote.php/dav/recognize/`). It is an
   app of its own and not measured. Faces are found by the
   [photo catalogue](photo-ml-in-rust.md).

@@ -213,6 +213,20 @@ pub async fn handle_preview(
         };
     }
 
+    // inplace seam: the still of a video, where there is one.
+    if crate::inplace::video_preview::handles(&file.mime_type) {
+        return crate::inplace::video_preview::respond(
+            &state, &object_id, &blob_hash, thumb_size, etag,
+        )
+        .await
+        .unwrap_or_else(|| {
+            Response::builder()
+                .status(StatusCode::NOT_FOUND)
+                .body(Body::from("Preview not available"))
+                .unwrap()
+        });
+    }
+
     // Check if file is an image
     if !state
         .core

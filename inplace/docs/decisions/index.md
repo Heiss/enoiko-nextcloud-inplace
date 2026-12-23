@@ -18,6 +18,7 @@
 * [Photo ML runs as pure-Rust inference in the binary](photo-ml-in-rust.md) - Face recognition and semantic search run inside the static binary by default; an external ML worker is optional by config.
 * [HEIC and AVIF are decoded by heifer, once it is measured](heic-and-avif.md) - Which decoder could give iPhone photos previews, faces and tags, what is checked about it and what is not.
 * [Photo albums are lists of files in the layer's own tables](nc-photo-albums.md) - Albums under /remote.php/dav/photos, authorized on every read; what differs from Nextcloud and what is missing.
+* [Photo sizes are measured, videos get stills and dates, live photos stay together](nc-photo-facts.md) - What the photo clients are told about pictures and videos; how to add ffmpeg to the image.
 * [Nextcloud uids keep their case in a layer table](case-preserving-nc-uid.md) - Mixed-case uids are stored per migrated account in inplace.nc_uids and echoed on the Nextcloud surface.
 * [Nextcloud's DAV tree is a front over upstream's CalDAV/CardDAV](nc-dav-front.md) - Discovery and collection listings rendered by the layer; object requests forwarded to upstream with hrefs mapped.
 * [WebDAV SEARCH for the apps' media tab, search and favourites](nc-dav-search.md) - basicsearch at /remote.php/dav/ in SQL over the caller's drive; each result rendered by a PROPFIND.

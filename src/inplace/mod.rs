@@ -53,6 +53,7 @@ pub mod totp_api;
 pub mod trash;
 mod upcoming;
 mod user_status;
+pub mod video_preview;
 
 use std::sync::Arc;
 
@@ -146,6 +147,7 @@ pub fn start_background(state: Arc<crate::common::di::AppState>) {
     };
     flow::context::set_origin(&state.core.config.base_url());
     tokio::spawn(flow::run(state.clone(), pool.clone()));
+    tokio::spawn(photos::facts::run(state.clone(), pool.clone()));
     let (s, p) = (state.clone(), pool.clone());
     tokio::spawn(async move {
         loop {

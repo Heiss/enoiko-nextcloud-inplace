@@ -1645,7 +1645,13 @@ impl ThumbnailService {
             // backend can't hang the task or leak its temp file forever.
             let tmp = match tokio::time::timeout(
                 STREAM_TO_TEMP_TIMEOUT,
-                Self::stream_blob_to_temp(&dedup, &blob_hash, max_bytes, &self.thumbnails_root),
+                // inplace seam: `.thumbnails` is no longer created (upstream bug).
+                Self::stream_blob_to_temp(
+                    &dedup,
+                    &blob_hash,
+                    max_bytes,
+                    crate::inplace::video_preview::temp_dir(&self.thumbnails_root),
+                ),
             )
             .await
             {

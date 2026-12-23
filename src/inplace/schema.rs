@@ -1374,6 +1374,54 @@ const STEPS: &[(i32, &str)] = &[
              REFERENCING NEW TABLE AS new_rows
              FOR EACH STATEMENT EXECUTE FUNCTION inplace.nc_flow_tagged();",
     ),
+    (
+        205,
+        // How large a photo is (src/inplace/photos/facts.rs, decision
+        // nc-photo-facts.md), per content. `due_at` NULL: looked at; without
+        // a size then, it has none that can be told.
+        // And a date upstream takes over from videos that have none: zero in
+        // an MP4 is 1904, which put them at the far end of the timeline.
+        "CREATE TABLE inplace.nc_photo_sizes (
+            source_hash VARCHAR(64) PRIMARY KEY,
+            width       INT,
+            height      INT,
+            tries       SMALLINT NOT NULL DEFAULT 0,
+            due_at      TIMESTAMPTZ DEFAULT now()
+         );
+         CREATE INDEX nc_photo_sizes_due ON inplace.nc_photo_sizes (due_at)
+             WHERE due_at IS NOT NULL;
+         INSERT INTO inplace.nc_photo_sizes (source_hash)
+             SELECT DISTINCT blob_hash FROM storage.files
+              WHERE mime_type IN ('image/jpeg', 'image/jpg', 'image/png', 'image/webp')
+                AND blob_hash <> '0000000000000000000000000000000000000000000000000000000000000000';
+
+         CREATE FUNCTION inplace.nc_photo_measure() RETURNS trigger AS $$
+         BEGIN
+             INSERT INTO inplace.nc_photo_sizes (source_hash) VALUES (NEW.blob_hash)
+             ON CONFLICT (source_hash) DO NOTHING;
+             RETURN NULL;
+         END;
+         $$ LANGUAGE plpgsql;
+         CREATE TRIGGER inplace_nc_photo_measure
+             AFTER INSERT OR UPDATE OF blob_hash, mime_type ON storage.files
+             FOR EACH ROW
+             WHEN (NEW.mime_type IN ('image/jpeg', 'image/jpg', 'image/png', 'image/webp')
+                   AND NEW.blob_hash <> '0000000000000000000000000000000000000000000000000000000000000000')
+             EXECUTE FUNCTION inplace.nc_photo_measure();
+
+         CREATE FUNCTION inplace.nc_no_date() RETURNS trigger AS $$
+         BEGIN
+             NEW.created_at := NULL;
+             RETURN NEW;
+         END;
+         $$ LANGUAGE plpgsql;
+         CREATE TRIGGER inplace_nc_no_date
+             BEFORE INSERT OR UPDATE OF created_at ON storage.content_metadata
+             FOR EACH ROW WHEN (NEW.created_at = '1904-01-01 00:00:00+00')
+             EXECUTE FUNCTION inplace.nc_no_date();
+         UPDATE storage.content_metadata SET created_at = NULL
+          WHERE created_at = '1904-01-01 00:00:00+00';",
+    ),
 ];
 
 /// Arbitrary, fixed: the advisory-lock key of the layer's migrator.
