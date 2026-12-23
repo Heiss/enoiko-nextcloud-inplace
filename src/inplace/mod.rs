@@ -17,6 +17,7 @@ mod dashboard;
 pub mod dav;
 mod direct_editing;
 pub mod download_limit;
+pub mod federation;
 pub mod file_api;
 pub mod file_locks;
 pub mod files;
@@ -100,6 +101,7 @@ pub fn routes(
         .merge(links::routes())
         .merge(public_dav::routes())
         .merge(avatars::routes(state))
+        .merge(federation::public_routes())
         .merge(previews::public_routes())
         .merge(profile::ocs::public_routes())
         .merge(oauth2::routes())

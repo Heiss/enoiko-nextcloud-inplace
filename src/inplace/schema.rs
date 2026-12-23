@@ -880,6 +880,18 @@ const STEPS: &[(i32, &str)] = &[
             UNIQUE (collection, upstream)
          );",
     ),
+    (
+        27,
+        // The instance's federation key pair (src/inplace/federation/keys.rs):
+        // one row, the private half sealed like TOTP secrets.
+        "CREATE TABLE inplace.nc_federation_key (
+            one         BOOLEAN PRIMARY KEY DEFAULT true CHECK (one),
+            public_key  TEXT NOT NULL,
+            nonce       BYTEA NOT NULL,
+            private_key BYTEA NOT NULL,
+            key_id      TEXT NOT NULL
+         );",
+    ),
     // 100-199: the Nextcloud importer (src/inplace/import/).
     (
         100,

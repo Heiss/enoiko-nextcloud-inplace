@@ -1,6 +1,6 @@
 ---
 type: Decision
-title: Federated sharing - plan, not yet built
+title: Federated sharing - measured, built in four steps
 description: What federatedfilesharing and OCM need here, measured against the reference, and in what order.
 tags: [compatibility, sharing, federation, plan]
 status: draft
@@ -30,14 +30,53 @@ Enoiko today answers consistently that there is none: capabilities say
 404; the sharee search has no `remotes`. Nothing is broken; the feature
 is absent.
 
+## Measured on the wire
+
+A capture server stood in for a remote Nextcloud while the reference
+shared and was shared with (both test instances in the sandbox):
+
+* **Sending a share**: the reference fetches the peer's
+  `/.well-known/ocm` (https unless the cloud id says `http://`), then
+  `POST <endPoint>/shares` with `shareWith`, `shareType` `user`, `name`,
+  `resourceType` `file`, `providerId` (its share id), `owner`/`sender`/
+  `sharedBy` as cloud ids with display names, and
+  `protocol.webdav.options.sharedSecret` (the share token) and
+  `permissions` `{http://open-cloud-mesh.org/ns}share-permissions`. The
+  peer answers 201 `{"recipientDisplayName", "recipientUserId"}`.
+* **Signatures**: toward a peer without the `http-sig` capability,
+  draft-cavage `rsa-sha512` over `(request-target) content-length date
+  digest host`, `Digest: SHA-512=...`, `keyId` `https://<host>/ocm#signature`.
+  Toward a peer with `http-sig` it uses RFC 9421 with an ECDSA key. The
+  reference verifies an incoming request by fetching the discovery at the
+  origin of its `keyId`.
+* **Receiving**: a signed share becomes a pending remote share
+  (`remote_shares/pending`) with a notification carrying Accept (POST) and
+  Decline (DELETE) actions. Accepting sends `SHARE_ACCEPTED` to the
+  sender's `/ocm/notifications`, then reads the sender's `status.php` and
+  `POST /index.php/apps/files_sharing/shareinfo?t=<token>` before mounting
+  `/public.php/webdav` with the token.
+* **Unsharing** sends `SHARE_UNSHARED` with the shared secret; a
+  permission change sends nothing.
+* **Switches off** (`files_sharing` `incoming_server2server_share_enabled`
+  `no`): discovery is still published; `POST /ocm/shares` is 503 `Server
+  does not support federated cloud sharing`, `/ocm/notifications` 501
+  `Action "incoming shares disabled!" not supported or implemented.`
+
 # Decision (plan)
 
 Built in this order, each step on both targets in nc-compat, each behind
 the capability turning true only at the end:
 
-1. **Discovery and identity**: `/.well-known/ocm`, `/ocm-provider/`, a
-   server key pair (RFC 9421 signatures, as Nextcloud 30+ signs), cloud
-   IDs `uid@host` in the profile and the sharee search.
+1. **Discovery and identity** (built, `src/inplace/federation/`):
+   `/.well-known/ocm`, `/ocm-provider`, one server key pair (layer schema
+   step 27), draft-cavage signing and checking, verified against a request
+   the reference sent. Discovery leaves out `http-sig` and
+   `exchange-token`, so peers sign with the scheme spoken here. `keyId`
+   carries the base URL's own scheme, so a peer reaching an http test
+   instance can fetch it. The switches are
+   `ENOIKO_NEXTCLOUD_FEDERATION_INCOMING` / `_OUTGOING` (default on, as in
+   Nextcloud), but each direction stays off until its step is built, and
+   answers as the reference does when switched off.
 2. **Incoming**: `POST /ocm/shares` (signed), a pending share with a
    notification, accept/decline (`/ocs/v2.php/apps/files_sharing/api/v1/remote_shares`),
    and the remote folder mounted read-through over WebDAV. This reuses
