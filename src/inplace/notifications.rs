@@ -120,7 +120,7 @@ async fn unread(
         {
             continue;
         }
-        if let Some(words) = words(pool, &base, &row).await {
+        if let Some(words) = words(pool, &base, &row, language.0).await {
             shown.push((row, words));
         }
     }
@@ -172,12 +172,12 @@ pub(super) async fn for_push(state: &AppState, pool: &PgPool, id: Uuid) -> Optio
         return None;
     }
     let base = state.core.config.base_url();
-    let words = words(pool, &base, &n).await?;
+    // The phone is not asking: only the account's own choice counts.
+    let language = language::of(Some(pool), user_id, &HeaderMap::new()).await;
+    let words = words(pool, &base, &n, language).await?;
     let nid = *numbers(pool, &[n.id]).await.ok()?.get(&n.id)?;
     let username: Arc<str> = Arc::from(username.unwrap_or_default().as_str());
     let uid = super::nc_uid::resolve(Some(pool), user_id, &username).await;
-    // The phone is not asking: only the account's own choice counts.
-    let language = language::of(Some(pool), user_id, &HeaderMap::new()).await;
     Some((nid, words.render(nid, &uid, &n, language)))
 }
 
@@ -241,7 +241,7 @@ fn param<'a>(v: &'a Value, key: &str) -> &'a str {
     v.get(key).and_then(Value::as_str).unwrap_or_default()
 }
 
-async fn words(pool: &PgPool, base: &str, n: &Notification) -> Option<Words> {
+async fn words(pool: &PgPool, base: &str, n: &Notification, language: &str) -> Option<Words> {
     match n.kind.as_str() {
         reminders::KIND => {
             let nc_id = n.payload.get("nc_id").and_then(Value::as_i64)?;
@@ -271,7 +271,7 @@ async fn words(pool: &PgPool, base: &str, n: &Notification) -> Option<Words> {
             })
         }
         super::dav::comments::MENTION_KIND => Some(mention_words(base, &n.payload)?),
-        super::suspicious_login::KIND => Some(suspicious_words(&n.payload)),
+        super::suspicious_login::KIND => Some(suspicious_words(&n.payload, language)),
         kind::SHARE_GRANTED => {
             let p: SharegrantedPayload = serde_json::from_value(n.payload.clone()).ok()?;
             // Measured: Nextcloud announces files and folders only.
@@ -374,7 +374,7 @@ fn mention_words(base: &str, p: &Value) -> Option<Words> {
 
 /// Nextcloud's warning about a sign-in from an unusual address; it sets
 /// only the parsed lines, so the rich ones are empty.
-fn suspicious_words(p: &Value) -> Words {
+fn suspicious_words(p: &Value, language: &str) -> Words {
     let ip = param(p, "ip").to_owned();
     Words {
         app: "suspicious_login",
@@ -383,12 +383,12 @@ fn suspicious_words(p: &Value) -> Words {
         subject: "",
         params: Vec::new(),
         link: String::new(),
-        action: Some("Open iplookup.flagfox.net ↗"),
+        action: Some(super::suspicious_login::OPEN),
         action_link: Some(super::suspicious_login::lookup_link(&ip)),
         plain: Some("New login detected"),
         at: false,
         message: Some((
-            super::suspicious_login::message(&ip),
+            super::suspicious_login::message(language, &ip),
             String::new(),
             json!([]),
         )),
@@ -590,7 +590,16 @@ mod tests {
             created_at: "2026-12-23T00:14:58Z".parse().unwrap(),
             read_at: None,
         };
-        let v = suspicious_words(&n.payload).render(21, "bob", &n);
+        let say = |l| suspicious_words(&n.payload, l).render(21, "bob", &n, l);
+        let v = say("de");
+        assert_eq!(v["subject"], "Neue Anmeldung erkannt");
+        assert_eq!(v["actions"][0]["label"], "Öffne iplookup.flagfox.net ↗");
+        let message = v["message"].as_str().unwrap();
+        assert!(message.starts_with("Eine neue Anmeldung mit deinem Konto wurde erkannt."));
+        assert!(
+            message.contains("203.0.113.9") && message.ends_with("https://iplookup.flagfox.net")
+        );
+        let v = say("en");
         assert_eq!(v["app"], "suspicious_login");
         assert_eq!(v["object_type"], "ip");
         assert_eq!(v["object_id"], "203.0.113.9");

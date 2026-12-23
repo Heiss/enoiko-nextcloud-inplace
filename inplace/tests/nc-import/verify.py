@@ -284,6 +284,9 @@ def own_settings(c: Client, user: dict, want: dict):
     same(user["language"], want["language"], f"{uid}: language")
     same(sql(f"SELECT ui_preferences ->> 'hide_dotfiles' {row}"), "false" if want["shows_hidden"] else "true",
          f"{uid}: hidden files")
+    paper = want["paperless"]
+    same(sql(f"SELECT url, token FROM inplace.nc_paperless WHERE user_id = (SELECT id {row})"),
+         f"{paper['url']}|{paper['token']}" if paper else "", f"{uid}: address and token of Paperless")
     # Nextcloud draws one from the name for whoever has none.
     same(c.picture().startswith(b"\x89PNG"), want["own_picture"], f"{uid}: has a picture of their own")
     if "lock" in want:
@@ -607,6 +610,7 @@ def scenario(server: Server, want: dict):
     code, out = imports("--all")
     check("3 people, groups and links" in out, "the report counts album shares", out)
     same(code, 1, "--all reports the account that cannot come over")
+    check("ALLOW_LOCAL_REMOTE_SERVERS" in out, "the report says what Paperless at home needs", out)
     for uid, w in users.items():
         if not w.get("disabled"):
             compare(base, uid, w)

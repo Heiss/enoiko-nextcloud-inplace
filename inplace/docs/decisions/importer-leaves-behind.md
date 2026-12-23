@@ -18,7 +18,7 @@ all user preferences of the seeded reference (35.0.4, the supported apps)
 were compared with what the importer reads. What a person would miss and
 Enoiko has a place for comes over since then: the notes folder, a picture of
 one's own, the language, whether hidden files are shown, phones with push
-notifications and the key that signs them, files locked by hand, and the
+notifications and the key that signs them, files locked by hand, address and token of Paperless, and the
 settings of calendars ([calendars](nc-calendar-settings.md),
 [language](nc-language.md)).
 
@@ -61,6 +61,5 @@ The rest stays behind. A line below is the place to look before adding it.
 
 # Consequences
 
-* Paperless comes once the layer has it.
 * A browser session does not survive the move: whoever uses the web page
   signs in again.

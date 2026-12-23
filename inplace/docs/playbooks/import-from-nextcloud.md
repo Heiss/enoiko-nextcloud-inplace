@@ -135,6 +135,13 @@ itself once it runs. For calendars on the local network, start it with
 `ENOIKO_NEXTCLOUD_ALLOW_LOCAL_FEEDS=true`; without that they stay empty
 ([why](../decisions/nc-calendar-subscriptions.md)).
 
+# Paperless
+
+Address and token come over. If Paperless runs on the local network, start the
+server with `ENOIKO_NEXTCLOUD_ALLOW_LOCAL_REMOTE_SERVERS=true`, as Nextcloud
+needed its `allow_local_remote_servers`; the importer says so
+([why](../decisions/nc-paperless.md)).
+
 # Two-factor sign-in and OAuth2 clients
 
 Both come over: the authenticator app and the printed backup codes go on

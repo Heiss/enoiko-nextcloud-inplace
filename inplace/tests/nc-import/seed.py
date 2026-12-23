@@ -71,6 +71,8 @@ pa7fsb+CRFxj0M+ZAy2hPUjAaNlWpYf+mgy5t8oIT9Az3wk8AzlyOFnRka98IpK7
 VwIDAQAB
 -----END PUBLIC KEY-----"""
 
+# An address on the own network, which the report has to point out.
+PAPERLESS = {"url": "http://192.168.7.7:8000", "token": "0123456789abcdef0123456789abcdef01234567"}
 T0 = 1_600_000_000  # 2020-09-13; every mtime below is relative to it
 
 
@@ -318,6 +320,8 @@ class Seeder:
             c.notes_settings(notesPath="Zettel", fileSuffix=".txt")
             c.request("PUT", "/index.php/apps/files/api/v1/config/show_hidden", ok=(200,), body=b'{"value": true}',
                       headers={"Content-Type": "application/json"})
+            c.request("PUT", "/ocs/v2.php/apps/integration_paperless/config", ok=(200,), headers={
+                "Content-Type": "application/json"}, body=json.dumps(PAPERLESS).encode())
             c.arrange("personal", order="7", free="")
             c.arrange("work", hidden="", order="2")
             c.arrange("bare", hidden="")
@@ -340,7 +344,7 @@ class Seeder:
                                (f"profile/{uid}", {"paramId": "phone", "visibility": "show"})):
                 own.request("PUT", f"/ocs/v2.php/{path}", ok=(200,), body=json.dumps(data).encode(),
                             headers={"Content-Type": "application/json"})
-        extras |= {"notes_settings": c.notes_settings(), "shows_hidden": uid == "bob",
+        extras |= {"paperless": PAPERLESS if uid == "bob" else None, "notes_settings": c.notes_settings(), "shows_hidden": uid == "bob",
                    "language": json.loads(c.request("GET", "/ocs/v2.php/cloud/user?format=json")[1])
                    ["ocs"]["data"]["language"], "own_picture": uid == "Alice"}
 

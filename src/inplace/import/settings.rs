@@ -14,7 +14,7 @@ use super::report::Report;
 use super::source::Source;
 use super::target::Target;
 use crate::infrastructure::services::image_decode::decode_bounded;
-use crate::inplace::{language, notes};
+use crate::inplace::{language, notes, paperless};
 
 /// Enoiko's limit for a picture, as the `data:` URI it stores.
 const MAX_PICTURE: usize = 512 * 1024;
@@ -52,6 +52,19 @@ pub async fn import(
         if !whole {
             rep.note(
                 "some settings of the Notes app are not valid in Enoiko; check the notes folder",
+            );
+        }
+    }
+
+    let paper = |key| src.preference(uid, "integration_paperless", key);
+    if let (Some(url), Some(token)) = (paper("url").await?, paper("token").await?) {
+        paperless::store(&dst.pool, user, &url, &token)
+            .await
+            .map_err(db)?;
+        if !paperless::may_reach(&url) {
+            rep.note(
+                "Paperless is on the server's own network; the server needs \
+                 ENOIKO_NEXTCLOUD_ALLOW_LOCAL_REMOTE_SERVERS=true to send there",
             );
         }
     }
