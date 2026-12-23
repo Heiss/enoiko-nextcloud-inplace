@@ -33,6 +33,9 @@ use crate::interfaces::nextcloud::webdav_handler::{
 /// `DAV` and `Allow` of OPTIONS on the Nextcloud files surface (seam in
 /// upstream's `handle_options`).
 pub const NC_DAV_CLASSES: &str = "1, 2, 3";
+/// `MS-Author-Via`, which Windows' WebDAV client and Office read before
+/// they write over DAV; the reference sends it.
+pub const NC_AUTHOR_VIA: &str = "DAV";
 pub const NC_ALLOW: &str = "OPTIONS, GET, HEAD, PUT, PATCH, DELETE, MKCOL, COPY, MOVE, LOCK, UNLOCK, PROPFIND, PROPPATCH, REPORT, SEARCH";
 
 /// A request to the caller's own files tree, shares mounted into it

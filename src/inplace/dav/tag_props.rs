@@ -48,8 +48,18 @@ pub struct TagProps {
     locks: bool,
     /// The caller, when `oc:comments-*` were asked for.
     comments: Option<Uuid>,
+    /// The caller, when `nc:reminder-due-date` was asked for.
+    reminders: Option<Uuid>,
+    /// `d:supportedlock`: long, so only when asked for.
+    supportedlock: bool,
     photos: photo_props::Asked,
 }
+
+/// What the reference answers for every file and folder: exclusive and
+/// shared write locks (`LOCK` is served on this surface).
+const SUPPORTEDLOCK: &str = "<d:supportedlock><d:lockentry><d:lockscope><d:exclusive/></d:lockscope>\
+<d:locktype><d:write/></d:locktype></d:lockentry><d:lockentry><d:lockscope><d:shared/></d:lockscope>\
+<d:locktype><d:write/></d:locktype></d:lockentry></d:supportedlock>";
 
 /// Seam: read the body of a PROPFIND or REPORT on the files tree and put it
 /// back, noting whether it asks for `nc:system-tags` or for what a photo
@@ -73,10 +83,17 @@ pub async fn requested(
             .into_iter()
             .any(names)
             .then_some(caller.id),
+        reminders: names("reminder-due-date").then_some(caller.id),
+        supportedlock: names("supportedlock"),
         photos: photo_props::Asked::by(names),
     };
     let req = Request::from_parts(parts, Body::from(bytes));
-    let any = asked.tags.is_some() || asked.locks || asked.comments.is_some() || asked.photos.any();
+    let any = asked.tags.is_some()
+        || asked.locks
+        || asked.comments.is_some()
+        || asked.reminders.is_some()
+        || asked.supportedlock
+        || asked.photos.any();
     Ok((req, any.then_some(asked)))
 }
 
@@ -120,10 +137,17 @@ impl TagProps {
         let Self {
             tags,
             comments,
+            reminders,
+            supportedlock,
             photos,
             ..
         } = self;
-        if tags.is_none() && comments.is_none() && !photos.any() {
+        if tags.is_none()
+            && comments.is_none()
+            && reminders.is_none()
+            && !supportedlock
+            && !photos.any()
+        {
             return r;
         }
         let Some(pool) = state.db_pool.clone() else {
@@ -143,6 +167,18 @@ impl TagProps {
                 }
                 if photos.any() {
                     blocks = photo_props::decorate(&pool, photos, blocks).await;
+                }
+                if let Some(user) = reminders {
+                    blocks = decorate_reminders(&pool, user, blocks).await;
+                }
+                if supportedlock {
+                    blocks = blocks
+                        .into_iter()
+                        .map(|b| match file_id(&b) {
+                            Some(_) => insert_props(b, SUPPORTEDLOCK),
+                            None => b,
+                        })
+                        .collect();
                 }
                 blocks
             }
@@ -233,6 +269,42 @@ fn with_comments(block: Vec<u8>, nc_id: i64, (count, unread): (i64, i64)) -> Vec
         escape(&super::comments::href_for(nc_id))
     );
     insert_props(block, &props)
+}
+
+/// `nc:reminder-due-date`: the caller's reminder on the node, as the
+/// reference writes it, else empty
+/// (`crate::inplace::reminders`).
+async fn decorate_reminders(pool: &PgPool, user: Uuid, blocks: Vec<Vec<u8>>) -> Vec<Vec<u8>> {
+    let ids: Vec<Option<i64>> = blocks.iter().map(|b| file_id(b)).collect();
+    let wanted: Vec<i64> = ids.iter().flatten().copied().collect();
+    let due = if wanted.is_empty() {
+        HashMap::new()
+    } else {
+        match crate::inplace::reminders::due_dates(pool, user, &wanted).await {
+            Ok(d) => d,
+            Err(e) => {
+                tracing::warn!(target: "oxicloud::nc", "reminder lookup failed: {e}");
+                return blocks;
+            }
+        }
+    };
+    blocks
+        .into_iter()
+        .zip(ids)
+        .map(|(b, id)| match id {
+            Some(id) => {
+                let at = due
+                    .get(&id)
+                    .map(|d| crate::inplace::reminders::atom(*d))
+                    .unwrap_or_default();
+                insert_props(
+                    b,
+                    &format!("<nc:reminder-due-date>{at}</nc:reminder-due-date>"),
+                )
+            }
+            None => b,
+        })
+        .collect()
 }
 
 pub(crate) fn file_id(block: &[u8]) -> Option<i64> {

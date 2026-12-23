@@ -820,6 +820,66 @@ const STEPS: &[(i32, &str)] = &[
             token   TEXT NOT NULL
          );",
     ),
+    (
+        25,
+        // "Recently contacted" (src/inplace/dav/contacts_interaction.rs):
+        // every sharing with an account or by mail is queued, from any
+        // door, by these triggers; the importer sets `inplace.importing`
+        // so that moving old shares in contacts nobody. The cards are
+        // ordinary contacts in a book of the owner's; this table holds who
+        // each one is and when they were last contacted.
+        "CREATE TABLE inplace.nc_interaction_queue (
+            id        BIGSERIAL PRIMARY KEY,
+            owner     UUID NOT NULL,
+            recipient UUID,
+            email     TEXT
+         );
+         CREATE TABLE inplace.nc_recent_contacts (
+            contact_id   UUID PRIMARY KEY REFERENCES carddav.contacts (id) ON DELETE CASCADE,
+            owner        UUID NOT NULL REFERENCES auth.users (id) ON DELETE CASCADE,
+            key          TEXT NOT NULL,
+            last_contact TIMESTAMPTZ NOT NULL,
+            UNIQUE (owner, key)
+         );
+         CREATE INDEX nc_recent_contacts_last ON inplace.nc_recent_contacts (last_contact);
+         CREATE FUNCTION inplace.nc_queue_grant_interaction() RETURNS trigger
+         LANGUAGE plpgsql AS $$
+         BEGIN
+            IF current_setting('inplace.importing', true) IS DISTINCT FROM 'on' THEN
+               INSERT INTO inplace.nc_interaction_queue (owner, recipient)
+               VALUES (NEW.granted_by, NEW.subject_id);
+            END IF;
+            RETURN NULL;
+         END $$;
+         CREATE TRIGGER nc_queue_grant_interaction AFTER INSERT ON storage.role_grants
+            FOR EACH ROW WHEN (NEW.subject_type = 'user' AND NEW.granted_by <> NEW.subject_id)
+            EXECUTE FUNCTION inplace.nc_queue_grant_interaction();
+         CREATE FUNCTION inplace.nc_queue_mail_interaction() RETURNS trigger
+         LANGUAGE plpgsql AS $$
+         BEGIN
+            IF current_setting('inplace.importing', true) IS DISTINCT FROM 'on' THEN
+               INSERT INTO inplace.nc_interaction_queue (owner, email)
+               SELECT s.created_by, NEW.email FROM storage.shares s WHERE s.id = NEW.share_id;
+            END IF;
+            RETURN NULL;
+         END $$;
+         CREATE TRIGGER nc_queue_mail_interaction AFTER INSERT ON inplace.nc_mail_shares
+            FOR EACH ROW EXECUTE FUNCTION inplace.nc_queue_mail_interaction();",
+    ),
+    (
+        26,
+        // The name a client gave a calendar object or card, where upstream
+        // files it under its UID (src/inplace/dav/names.rs). `collection`
+        // is the calendar or address book; a row outliving its object only
+        // sends requests by that name to a missing object.
+        "CREATE TABLE inplace.nc_dav_names (
+            collection UUID NOT NULL,
+            name       TEXT NOT NULL,
+            upstream   TEXT NOT NULL,
+            PRIMARY KEY (collection, name),
+            UNIQUE (collection, upstream)
+         );",
+    ),
     // 100-199: the Nextcloud importer (src/inplace/import/).
     (
         100,

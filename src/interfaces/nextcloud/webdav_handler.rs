@@ -375,6 +375,7 @@ fn handle_options() -> Result<Response<Body>, AppError> {
         // inplace seam: class 2, LOCK/UNLOCK and COPY are served (src/inplace/files.rs).
         .header(HEADER_DAV, crate::inplace::files::NC_DAV_CLASSES)
         .header(header::ALLOW, crate::inplace::files::NC_ALLOW)
+        .header("MS-Author-Via", crate::inplace::files::NC_AUTHOR_VIA)
         .body(Body::empty())
         .unwrap())
 }
