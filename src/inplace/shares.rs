@@ -58,6 +58,7 @@ use crate::interfaces::nextcloud::session::SharedNcSession;
 use crate::interfaces::nextcloud::webdav_handler::{nc_resolve_or_fallback, nc_to_internal_path};
 
 use super::federation::outgoing;
+use super::federation::reshare as federated_reshare;
 use super::share_mounts::{self, Mount};
 use super::{link_rights, reshare, share_mail};
 
@@ -930,7 +931,7 @@ impl UserShare {
     }
 }
 
-fn resource_of(is_folder: bool, id: &str) -> Option<Resource> {
+pub(crate) fn resource_of(is_folder: bool, id: &str) -> Option<Resource> {
     let id = Uuid::parse_str(id).ok()?;
     Some(if is_folder {
         Resource::Folder(id)
@@ -1001,29 +1002,7 @@ fn ocs_refusal(uri: &Uri, status: StatusCode, body: &Value) -> Response {
 impl Ctx {
     /// Nextcloud uid and display name of the account `user_id`.
     async fn person(&self, user_id: Uuid, username: Option<String>) -> (String, String) {
-        let pool = self.state.db_pool.as_deref();
-        let username = match username {
-            Some(u) => u,
-            None => match pool {
-                Some(p) => {
-                    sqlx::query_scalar::<_, String>("SELECT username FROM auth.users WHERE id = $1")
-                        .bind(user_id)
-                        .fetch_optional(p)
-                        .await
-                        .ok()
-                        .flatten()
-                        .unwrap_or_default()
-                }
-                None => String::new(),
-            },
-        };
-        let uid = super::nc_uid::resolve(pool, user_id, &Arc::from(username.as_str()))
-            .await
-            .to_string();
-        let display = super::nc_profile::display_name(pool, user_id, &uid)
-            .await
-            .to_string();
-        (uid, display)
+        person(self.state.db_pool.as_deref(), user_id, username).await
     }
 
     /// Every user share the caller made on a file or folder.
@@ -1627,6 +1606,7 @@ async fn list(
     };
     let want_path = q.get("path").map(|p| format!("/{}", p.trim_matches('/')));
     let subfiles = flag(&q, "subfiles");
+    let with_reshares = want_path.is_some() && flag(&q, "reshares");
     let mut out = Vec::new();
     if let Some(p) = &want_path {
         match ctx.resolve(p).await {
@@ -1636,6 +1616,12 @@ async fn list(
                 }
             }
             Ok(_) => {}
+            // The root of a share from another server is not an item here,
+            // but what the caller reshared of it is listed at its path.
+            Err(_)
+                if federated_reshare::mount_root(&ctx.state, ctx.session.user.id, p)
+                    .await
+                    .is_some() => {}
             Err(e) => return ocs_from(&uri, e),
         }
     }
@@ -1663,6 +1649,11 @@ async fn list(
             continue;
         }
         let id = Uuid::parse_str(&share.id).ok();
+        // What another server asked for in its user's name is that user's
+        // share: the reference lists it only among the reshares of a path.
+        if !with_reshares && id.is_some_and(|id| sent.reshared(id)) {
+            continue;
+        }
         let meta = id
             .and_then(|id| metas.get(&id).cloned())
             .unwrap_or_default();
@@ -1682,6 +1673,16 @@ async fn list(
         };
         if wanted(&item) {
             out.push((g.granted_at, ctx.render_user(g, &item).await));
+        }
+    }
+    // Shares the caller made of what other servers share with them.
+    for r in federated_reshare::mine(&ctx.state, ctx.session.user.id).await {
+        if want_path
+            .as_deref()
+            .is_none_or(|p| federated_reshare::at(&r, p, subfiles))
+        {
+            let v = federated_reshare::render(&r, &ctx.uid, &ctx.display_name);
+            out.push((v["stime"].as_i64().unwrap_or_default(), v));
         }
     }
     out.sort_by_key(|(t, _)| *t);
@@ -1734,6 +1735,11 @@ async fn create(
             "Only user, group, link and mail shares are supported on this server",
         );
     }
+    if share_type == outgoing::SHARE_TYPE_REMOTE
+        && let Some(m) = federated_reshare::mount_root(&ctx.state, ctx.session.user.id, path).await
+    {
+        return reshare_remotely(&ctx, &uri, &p, &m).await;
+    }
     let (item_id, item) = match ctx.resolve(path).await {
         Ok(r) => r,
         Err(e) => return ocs_from(&uri, e),
@@ -1745,7 +1751,7 @@ async fn create(
         return create_group_share(&ctx, auth, &uri, &p, &item_id, &item).await;
     }
     let remote = share_type == outgoing::SHARE_TYPE_REMOTE;
-    if remote && let Err(r) = may_share_remotely(&ctx, &uri, &p, &item_id).await {
+    if remote && let Err(r) = may_share_remotely(&ctx, &uri, &p, Some(&item_id)).await {
         return r;
     }
     let bits = match link_rights::asked(&p, !item.is_file) {
@@ -1816,30 +1822,10 @@ async fn create(
         expires_at,
         max_downloads: None,
     };
-    let svc = match ctx.shares() {
+    let share = match new_link(&ctx.state, me, resource, dto, bits).await {
         Ok(s) => s,
         Err(e) => return ocs_from(&uri, e),
     };
-    let share = match svc.create_shared_link(ctx.session.user.id, dto).await {
-        Ok(s) => s,
-        Err(e) => return ocs_from(&uri, e.into()),
-    };
-    if bits != link_rights::READ_ONLY {
-        let set = match Uuid::parse_str(&share.id) {
-            Ok(id) => link_rights::change(engine, me, id, resource, bits).await,
-            Err(_) => Err(DomainError::internal_error("Share", "link id")),
-        };
-        if let Err(e) = set {
-            // As it is, it could show what it must not.
-            if let Ok(id) = Uuid::parse_str(&share.id)
-                && let Err(e) = svc.delete_shared_link(id, me).await
-            {
-                tracing::error!(target: "oxicloud::inplace", error = %e, share_id = %id,
-                    "could not withdraw a link whose rights were not set");
-            }
-            return ocs_from(&uri, e.into());
-        }
-    }
     let mut meta = Meta::default();
     if apply_meta(&mut meta, &p)
         && let Ok(id) = Uuid::parse_str(&share.id)
@@ -1857,6 +1843,7 @@ async fn create(
             &mut out,
             &outgoing::Remote {
                 share_with: to.to_owned(),
+                shared_by: None,
             },
         );
     }
@@ -1869,13 +1856,78 @@ async fn create(
     ocs(&uri, StatusCode::OK, "", out)
 }
 
+/// A user's Nextcloud uid and display name, as shares show them.
+pub(crate) async fn person(
+    pool: Option<&sqlx::PgPool>,
+    user_id: Uuid,
+    username: Option<String>,
+) -> (String, String) {
+    let username = match username {
+        Some(u) => u,
+        None => match pool {
+            Some(p) => {
+                sqlx::query_scalar::<_, String>("SELECT username FROM auth.users WHERE id = $1")
+                    .bind(user_id)
+                    .fetch_optional(p)
+                    .await
+                    .ok()
+                    .flatten()
+                    .unwrap_or_default()
+            }
+            None => String::new(),
+        },
+    };
+    let uid = super::nc_uid::resolve(pool, user_id, &Arc::from(username.as_str()))
+        .await
+        .to_string();
+    let display = super::nc_profile::display_name(pool, user_id, &uid)
+        .await
+        .to_string();
+    (uid, display)
+}
+
+/// A new link of `me`'s on `resource` granting `bits`: what the OCS API
+/// makes, and what another server's request to reshare one makes
+/// (`federation::reshare`). A link whose rights cannot be set is withdrawn
+/// again: as it is, it could show what it must not.
+pub(crate) async fn new_link(
+    state: &AppState,
+    me: Uuid,
+    resource: Resource,
+    dto: CreateShareDto,
+    bits: i64,
+) -> Result<ShareDto, AppError> {
+    let svc = state
+        .applications
+        .share_service
+        .as_ref()
+        .ok_or_else(|| AppError::not_found("sharing is disabled"))?;
+    let share = svc.create_shared_link(me, dto).await?;
+    if bits != link_rights::READ_ONLY {
+        let set = match Uuid::parse_str(&share.id) {
+            Ok(id) => link_rights::change(&state.authorization, me, id, resource, bits).await,
+            Err(_) => Err(DomainError::internal_error("Share", "link id")),
+        };
+        if let Err(e) = set {
+            if let Ok(id) = Uuid::parse_str(&share.id)
+                && let Err(e) = svc.delete_shared_link(id, me).await
+            {
+                tracing::error!(target: "oxicloud::inplace", error = %e, share_id = %id,
+                    "could not withdraw a link whose rights were not set");
+            }
+            return Err(e.into());
+        }
+    }
+    Ok(share)
+}
+
 /// The checks before a share with another server, with the reference's
 /// answers.
 async fn may_share_remotely(
     ctx: &Ctx,
     uri: &Uri,
     p: &HashMap<String, String>,
-    item_id: &str,
+    item_id: Option<&str>,
 ) -> Result<(), Response> {
     let Some(to) = p.get("shareWith") else {
         return Err(ocs_error(
@@ -1901,7 +1953,9 @@ async fn may_share_remotely(
             "Failed to create share.",
         ));
     }
-    if outgoing::already_shared(&ctx.state, ctx.session.user.id, item_id, to).await {
+    if let Some(item_id) = item_id
+        && outgoing::already_shared(&ctx.state, ctx.session.user.id, item_id, to).await
+    {
         return Err(ocs_error(
             uri,
             StatusCode::FORBIDDEN,
@@ -1909,6 +1963,33 @@ async fn may_share_remotely(
         ));
     }
     Ok(())
+}
+
+/// Share a share received from another server on with an account on a
+/// third: its owner's server makes the share (`federation::reshare`).
+async fn reshare_remotely(
+    ctx: &Ctx,
+    uri: &Uri,
+    p: &HashMap<String, String>,
+    m: &federated_reshare::Received,
+) -> Response {
+    if let Err(r) = may_share_remotely(ctx, uri, p, None).await {
+        return r;
+    }
+    let asked = match link_rights::asked(p, true) {
+        Ok(b) => b,
+        Err(e) => return ocs_error(uri, StatusCode::BAD_REQUEST, e),
+    };
+    let to = p.get("shareWith").map(|s| s.trim()).unwrap_or_default();
+    match federated_reshare::request(&ctx.state, ctx.session.user.id, m, to, asked).await {
+        Ok(r) => ocs(
+            uri,
+            StatusCode::OK,
+            "",
+            federated_reshare::render(&r, &ctx.uid, &ctx.display_name),
+        ),
+        Err(federated_reshare::Refused(status, message)) => ocs_error(uri, status, &message),
+    }
 }
 
 /// Offer a new link to the recipient's server. Like Nextcloud, a share the
@@ -1934,6 +2015,7 @@ async fn offer_remotely(
         owner_name: &owner_name,
         sender_uid: &ctx.uid,
         sender_name: &ctx.display_name,
+        sender_cloud: None,
     };
     match outgoing::offer(&ctx.state, &offer, to).await {
         Ok(()) => Ok(()),
@@ -1963,6 +2045,11 @@ impl Recipients {
             mails: share_mail::load(state, ids).await,
             remotes: outgoing::load(state, ids).await,
         }
+    }
+
+    /// Whether the link `id` is a reshare another server asked for.
+    fn reshared(&self, id: Uuid) -> bool {
+        self.remotes.get(&id).is_some_and(|r| r.shared_by.is_some())
     }
 
     fn mark(&self, v: &mut Value, id: Option<Uuid>) {
@@ -2103,6 +2190,12 @@ async fn fetch(
                 Some(v) => ocs(&uri, StatusCode::OK, "", json!([v])),
                 None => ocs_from(&uri, e),
             },
+            None if let Some(r) =
+                federated_reshare::find(&ctx.state, ctx.session.user.id, id).await =>
+            {
+                let v = federated_reshare::render(&r, &ctx.uid, &ctx.display_name);
+                ocs(&uri, StatusCode::OK, "", json!([v]))
+            }
             // What someone shares with the caller.
             None => {
                 let m = ctx.mounts().await.ok();
@@ -2341,6 +2434,12 @@ async fn remove(
                     Err(e) => ocs_from(&uri, e),
                 };
             }
+            if let Some(r) = federated_reshare::find(&ctx.state, ctx.session.user.id, id).await {
+                return match federated_reshare::withdraw(&ctx.state, &r).await {
+                    Ok(()) => ocs(&uri, StatusCode::OK, "", json!([])),
+                    Err(e) => ocs_from(&uri, AppError::internal_error(e.to_string())),
+                };
+            }
             return ocs_error(
                 &uri,
                 StatusCode::NOT_FOUND,
@@ -2359,11 +2458,15 @@ async fn remove(
         };
     }
     let remote = outgoing::before_removal(&ctx.state, id).await;
+    let resharer = federated_reshare::before_removal(&ctx.state, id).await;
     match svc.delete_shared_link(id, maker).await {
         // The metadata row goes with the share (foreign key cascade).
         Ok(()) => {
             if let Some(r) = remote {
                 outgoing::removed(&ctx.state, &r).await;
+            }
+            if let Some(r) = resharer {
+                federated_reshare::revoked(&ctx.state, r).await;
             }
             ocs(&uri, StatusCode::OK, "", json!([]))
         }

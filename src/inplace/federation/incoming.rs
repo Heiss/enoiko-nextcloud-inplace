@@ -257,8 +257,11 @@ pub(super) async fn receive_share(state: Arc<AppState>, req: Request) -> Respons
     let sender = text(&share, "sender")
         .or_else(|| text(&share, "sharedBy"))
         .unwrap_or(owner);
-    for claimed in [owner, sender] {
-        let host = cloud_host(claimed).unwrap_or_default();
+    // Only the owner must be on the signing server: a reshare is offered
+    // by the owner's server in the name of a user on another one, and the
+    // reference takes it (measured).
+    {
+        let host = cloud_host(owner).unwrap_or_default();
         if !host.eq_ignore_ascii_case(&peer.host) {
             return refuse(
                 "federation.share_rejected",
@@ -492,6 +495,22 @@ pub(super) async fn receive_notification(state: Arc<AppState>, req: Request) -> 
                 }
             }
         }
+        Some("REQUEST_RESHARE") => {
+            let Some(provider_id) = text(&n, "providerId") else {
+                return validation("Missing arguments");
+            };
+            super::reshare::requested(&state, &pool, &peer, provider_id, &n["notification"], &base)
+                .await
+        }
+        Some("RESHARE_UNDO") => {
+            let Some(provider_id) = text(&n, "providerId") else {
+                return validation("Missing arguments");
+            };
+            let Some(secret) = text(&n["notification"], "sharedSecret") else {
+                return validation("Missing arguments");
+            };
+            super::reshare::undo(&state, &pool, &peer, provider_id, secret, &base).await
+        }
         Some(other) => message(
             StatusCode::NOT_IMPLEMENTED,
             &format!("Action \"{other}\" not supported or implemented."),
@@ -500,7 +519,8 @@ pub(super) async fn receive_notification(state: Arc<AppState>, req: Request) -> 
     }
 }
 
-/// Drop a share its sender took back: only the peer that sent it, with its
+/// Drop a share its sender took back: only the owner's server or the
+/// resharer's (who withdraws a reshare, `reshare::withdraw`), with its
 /// secret, can.
 async fn unshared(
     pool: &PgPool,
@@ -508,20 +528,19 @@ async fn unshared(
     remote_id: &str,
     secret: &str,
 ) -> Result<bool, sqlx::Error> {
-    let rows: Vec<(i64, Uuid, String)> = sqlx::query_as(
-        "SELECT id, user_id, owner FROM inplace.nc_remote_shares
+    let rows: Vec<(i64, Uuid, String, String)> = sqlx::query_as(
+        "SELECT id, user_id, owner, sender FROM inplace.nc_remote_shares
           WHERE remote_id = $1 AND secret = $2",
     )
     .bind(remote_id)
     .bind(secret)
     .fetch_all(pool)
     .await?;
+    let from = |id: &str| cloud_host(id).is_some_and(|h| h.eq_ignore_ascii_case(&peer.host));
     let mine: Vec<(i64, Uuid)> = rows
         .into_iter()
-        .filter(|(_, _, owner)| {
-            cloud_host(owner).is_some_and(|h| h.eq_ignore_ascii_case(&peer.host))
-        })
-        .map(|(id, user, _)| (id, user))
+        .filter(|(_, _, owner, sender)| from(owner) || from(sender))
+        .map(|(id, user, _, _)| (id, user))
         .collect();
     for (id, user) in &mine {
         forget(pool, *id, *user).await?;
