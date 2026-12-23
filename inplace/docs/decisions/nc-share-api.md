@@ -32,7 +32,8 @@ user shares as role grants under `/api/grants`, but no OCS share API.
   32, `src/inplace/share_numbers.rs`) hands each one a number on first
   sight; a layer on the share routes rewrites the answers and the routes
   take the number or the UUID. Federated offers send the same number as
-  `providerId`. The importer may keep a share's Nextcloud number.
+  `providerId`. An imported share keeps its Nextcloud number
+  ([importer](importer-shares-last.md)).
 * The password hash is not sent. A placeholder says that a password is
   set.
 * OCS v1 answers `statuscode` 100 inside HTTP 200; v2 uses the HTTP status.

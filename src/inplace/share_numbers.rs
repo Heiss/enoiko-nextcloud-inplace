@@ -51,6 +51,36 @@ pub async fn numbers(pool: &PgPool, ids: &[Uuid]) -> Result<HashMap<Uuid, i64>, 
     Ok(rows.into_iter().collect())
 }
 
+/// The importer's: `share` keeps the number it had in Nextcloud. One that
+/// was imported before under this number and is gone gives it up; a share
+/// that exists keeps what clients already know it by.
+pub(in crate::inplace) async fn adopt(
+    pool: &PgPool,
+    share: Uuid,
+    number: i64,
+) -> Result<(), sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    sqlx::query(
+        "DELETE FROM inplace.nc_share_ids n
+          WHERE n.id = $1 AND n.share_id <> $2
+            AND NOT EXISTS (SELECT 1 FROM storage.role_grants g WHERE g.id = n.share_id)
+            AND NOT EXISTS (SELECT 1 FROM storage.shares s WHERE s.id = n.share_id)
+            AND NOT EXISTS (SELECT 1 FROM inplace.nc_federated_reshares r WHERE r.id = n.share_id)",
+    )
+    .bind(number)
+    .bind(share)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "INSERT INTO inplace.nc_share_ids (id, share_id) VALUES ($1, $2) ON CONFLICT DO NOTHING",
+    )
+    .bind(number)
+    .bind(share)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await
+}
+
 /// The share a client names, by its number or its UUID. `None` for
 /// anything else, which the caller answers as "does not exist".
 pub async fn resolve(pool: &PgPool, id: &str) -> Option<Uuid> {

@@ -666,13 +666,13 @@ pub(in crate::inplace) struct PassedOn<'a> {
     pub created_at: chrono::DateTime<chrono::Utc>,
 }
 
-/// The importer's: keep `p`, which the owner's server already has. False
-/// when the user no longer has the share it was made of.
+/// The importer's: keep `p`, which the owner's server already has. Its id
+/// here, or `None` when the user no longer has the share it was made of.
 pub(in crate::inplace) async fn adopt(
     pool: &PgPool,
     user: Uuid,
     p: &PassedOn<'_>,
-) -> Result<bool, sqlx::Error> {
+) -> Result<Option<Uuid>, sqlx::Error> {
     let received: Option<i64> = sqlx::query_scalar(
         "SELECT id FROM inplace.nc_remote_shares WHERE user_id = $1 AND secret = $2 AND accepted",
     )
@@ -681,7 +681,7 @@ pub(in crate::inplace) async fn adopt(
     .fetch_optional(pool)
     .await?;
     let Some(received) = received else {
-        return Ok(false);
+        return Ok(None);
     };
     sqlx::query(
         "INSERT INTO inplace.nc_federated_reshares
@@ -700,7 +700,14 @@ pub(in crate::inplace) async fn adopt(
     .bind(p.sender_id)
     .execute(pool)
     .await?;
-    Ok(true)
+    // An interrupted run may have left it.
+    sqlx::query_scalar(
+        "SELECT id FROM inplace.nc_federated_reshares WHERE remote_share_id = $1 AND token = $2",
+    )
+    .bind(received)
+    .bind(p.token)
+    .fetch_optional(pool)
+    .await
 }
 
 /// Take a reshare back: tell the recipient's server and the owner's, as
