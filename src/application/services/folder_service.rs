@@ -998,6 +998,8 @@ impl FolderUseCase for FolderService {
                 )
                 .await?;
         }
+        // inplace seam: out of a Nextcloud share only with the right to delete.
+        crate::inplace::grant_rights::may_leave(&self.authz, caller_id, source_resource).await?;
 
         // D5 `forbid_cross_drive_move` + D6 `resource.moved_between_drives`
         // audit share the same src/dst lookup. Gate before the move,

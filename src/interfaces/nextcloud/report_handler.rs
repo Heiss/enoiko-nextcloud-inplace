@@ -54,7 +54,7 @@ pub async fn handle_nc_report(
     let body_str = String::from_utf8_lossy(&body_bytes);
 
     if body_str.contains("filter-files") {
-        handle_filter_files(state, &body_str, session).await
+        handle_filter_files(state, &body_str, session, subpath).await
     } else if body_str.contains("searchrequest") {
         handle_search(state, &body_str, session).await
     } else if body_str.contains("sync-collection") {
@@ -71,7 +71,10 @@ async fn handle_filter_files(
     state: Arc<AppState>,
     _body: &str,
     session: &crate::interfaces::nextcloud::session::NcSession,
+    scope: &str,
 ) -> Result<Response<Body>, AppError> {
+    // inplace seam: the folder that was asked, and what is below it.
+    crate::inplace::files::report_folder(&state, session, scope).await?;
     let user = &session.user;
     let url_user = &session.raw_username;
     // Chroot-scope the response: NC's `oc:filter-files` REPORT is a
@@ -214,7 +217,9 @@ async fn handle_filter_files(
         for file in &files {
             // Skip favorites that live outside the caller's chroot
             // (other-drive favorites); reachable via REST if needed.
-            let Some(subpath) = strip_home_prefix(chroot, &file.path, home_prefix) else {
+            let Some(subpath) = strip_home_prefix(chroot, &file.path, home_prefix)
+                .filter(|p| crate::inplace::files::is_below(scope, p))
+            else {
                 tracing::debug!(
                     target: "oxicloud::nc",
                     "REPORT filter-files: dropping cross-chroot favorite '{}' at '{}'",
@@ -247,7 +252,9 @@ async fn handle_filter_files(
         }
 
         for folder in &folders {
-            let Some(subpath) = strip_home_prefix(chroot, &folder.path, home_prefix) else {
+            let Some(subpath) = strip_home_prefix(chroot, &folder.path, home_prefix)
+                .filter(|p| crate::inplace::files::is_below(scope, p))
+            else {
                 tracing::debug!(
                     target: "oxicloud::nc",
                     "REPORT filter-files: dropping cross-chroot favorite folder '{}' at '{}'",
@@ -256,7 +263,8 @@ async fn handle_filter_files(
                 );
                 continue;
             };
-            nc_collection_href_into(&mut href_buf, &encoded_user, subpath);
+            // inplace seam: this report names folders without the slash.
+            nc_href_into(&mut href_buf, &encoded_user, subpath);
             let fid = nc_id_of(&folder_id_map, &folder.id);
             let oc_id: Option<&str> = match fid {
                 Some(id) => {

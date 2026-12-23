@@ -35,9 +35,9 @@ use crate::inplace::dav::systemtags::Object;
 use crate::inplace::federation::outgoing;
 use crate::inplace::federation::reshare::{self as passed_on, PassedOn};
 use crate::inplace::link_rights;
-use crate::inplace::reshare;
 use crate::inplace::share_mail::{self, Sent};
 use crate::inplace::shares::{Meta, role_for, write_meta};
+use crate::inplace::{grant_rights, reshare};
 
 /// Nextcloud's share types (`OCP\Share\IShare`).
 mod kind {
@@ -533,19 +533,21 @@ impl Run<'_> {
                 "shares do not let the recipient read; not imported",
             ));
         }
+        let bits = grant_rights::on_item(bits, matches!(resource, Resource::Folder(_)));
         let grant = self
-            .set(by, subject, role_for(bits).into(), resource, expires)
+            .set(by, subject, role_for(bits).into(), bits, resource, expires)
             .await?;
+        if let Some(grant) = grant {
+            grant_rights::write(&self.dst.pool, grant, bits)
+                .await
+                .map_err(|e| e.to_string())?;
+        }
         if bits & SHARE != 0
             && let Some(grant) = grant
         {
             reshare::allow(&self.dst.pool, grant, true)
                 .await
                 .map_err(|e| e.to_string())?;
-        }
-        if bits & DELETE != 0 && matches!(resource, Resource::Folder(_)) {
-            self.out
-                .leave("folder shares let recipients delete; in Enoiko they can add and change");
         }
         if let Some(user) = recipient {
             self.place(user, resource, r.opt("file_target")).await?;
@@ -601,11 +603,14 @@ impl Run<'_> {
         by: Uuid,
         subject: Subject,
         role: Role,
+        bits: i64,
         resource: Resource,
         expires: Option<DateTime<Utc>>,
     ) -> Result<Option<Uuid>, String> {
-        let held: Option<(String, Option<DateTime<Utc>>)> = sqlx::query_as(
-            "SELECT role::text, expires_at FROM storage.role_grants
+        let held: Option<(i32, Option<DateTime<Utc>>)> = sqlx::query_as(
+            "SELECT COALESCE(n.bits, inplace.nc_role_bits(g.role)), g.expires_at
+               FROM storage.role_grants g
+               LEFT JOIN inplace.nc_grant_rights n ON n.grant_id = g.id
               WHERE subject_type = $1 AND subject_id = $2 AND resource_type = $3 AND resource_id = $4",
         )
         .bind(subject.type_str())
@@ -616,14 +621,15 @@ impl Run<'_> {
         .await
         .map_err(db)?;
         if let Some((held, until)) = held {
-            let covers = |a: &str, b: &str| rank(a) >= rank(b);
+            let held = i64::from(held);
+            let covers = |a: i64, b: i64| b & !SHARE & !a == 0;
             let outlasts = |a: Option<DateTime<Utc>>, b: Option<DateTime<Utc>>| match (a, b) {
                 (None, _) => true,
                 (Some(_), None) => false,
                 (Some(a), Some(b)) => a >= b,
             };
-            if !(covers(role.as_str(), &held) && outlasts(expires, until)) {
-                if !(covers(&held, role.as_str()) && outlasts(until, expires)) {
+            if !(covers(bits, held) && outlasts(expires, until)) {
+                if !(covers(held, bits) && outlasts(until, expires)) {
                     self.out.leave(
                         "items were shared twice with the same recipient on different terms; \
                          the first share counts",
@@ -906,7 +912,15 @@ impl Run<'_> {
                 "shares with other servers, teams or chats: Enoiko has none",
             ));
         };
-        self.set(by, subject, role, resource, None).await?;
+        self.set(
+            by,
+            subject,
+            role,
+            grant_rights::of_role(role),
+            resource,
+            None,
+        )
+        .await?;
         self.record("dav", id, by, recipient, None).await?;
         Ok(())
     }
@@ -1203,16 +1217,6 @@ impl Run<'_> {
             "file" => Object::File(id),
             _ => Object::Folder(id),
         }))
-    }
-}
-
-fn rank(role: &str) -> u8 {
-    match role {
-        "viewer" => 0,
-        "commenter" => 1,
-        "contributor" => 2,
-        "editor" => 3,
-        _ => 4,
     }
 }
 

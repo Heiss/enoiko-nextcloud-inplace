@@ -28,10 +28,16 @@ pub async fn layer(req: Request, next: Next) -> Response {
     }
     let v1 = req.uri().path().starts_with("/ocs/v1.php");
     let as_json = wants_json(req.uri(), req.headers());
+    let tried = req.headers().contains_key(header::AUTHORIZATION);
     let r = next.run(req).await;
     let kind = r.headers().get(header::CONTENT_TYPE);
     if r.status() == StatusCode::NOT_FOUND && kind.is_none() {
         return unknown(v1, as_json);
+    }
+    if r.status() == StatusCode::UNAUTHORIZED
+        && !kind.is_some_and(|t| t.as_bytes().starts_with(b"application/json"))
+    {
+        return signed_out(v1, as_json, tried);
     }
     if !kind.is_some_and(|t| t.as_bytes().starts_with(b"application/json")) {
         return r;
@@ -82,6 +88,37 @@ fn wants_json(uri: &Uri, headers: &HeaderMap) -> bool {
             .any(|t| t.trim().eq_ignore_ascii_case(wanted))
     };
     accepts("application/json") && !accepts("application/xml")
+}
+
+/// Nobody is signed in, or not with these credentials. Only the latter gets
+/// a challenge, and v1, which otherwise says 200 to everything, says 401.
+fn signed_out(v1: bool, as_json: bool, tried: bool) -> Response {
+    let message = if tried {
+        "Unauthorised"
+    } else {
+        "Current user is not logged in"
+    };
+    let mut meta = json!({ "status": "failure", "statuscode": 997, "message": message });
+    if v1 {
+        meta["totalitems"] = json!("");
+        meta["itemsperpage"] = json!("");
+    }
+    let ocs = json!({ "meta": meta, "data": [] });
+    let mut r = if as_json {
+        let kind = [(header::CONTENT_TYPE, "application/json; charset=utf-8")];
+        (kind, json!({ "ocs": ocs }).to_string()).into_response()
+    } else {
+        let kind = [(header::CONTENT_TYPE, "application/xml; charset=utf-8")];
+        (kind, to_xml(&ocs, v1)).into_response()
+    };
+    *r.status_mut() = StatusCode::UNAUTHORIZED;
+    if tried {
+        r.headers_mut().insert(
+            header::WWW_AUTHENTICATE,
+            HeaderValue::from_static("Basic realm=\"Authorisation Required\""),
+        );
+    }
+    r
 }
 
 fn unknown(v1: bool, as_json: bool) -> Response {

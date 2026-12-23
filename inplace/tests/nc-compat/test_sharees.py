@@ -9,6 +9,8 @@ instead of "Alice …" and could not share with a group or by mail
 
 from __future__ import annotations
 
+import uuid
+
 import requests
 
 OCS = {"OCS-APIRequest": "true"}
@@ -61,8 +63,6 @@ def test_item_type_is_required(target):
 
 
 def test_contacts_are_offered_by_name_and_address(target):
-    import uuid
-
     cred = target["users"]["bob"]
     s = requests.Session()
     s.auth = (cred["login"], cred["app_password"])
@@ -84,3 +84,40 @@ def test_contacts_are_offered_by_name_and_address(target):
         assert d["exact"]["emails"][0]["name"] == f"Zed Q{tag}"
     finally:
         s.delete(card)
+
+
+def test_autocomplete_offers_addresses(target):
+    """Found by Nextcloud's Behat suites: `shareTypes[]=4` gave nothing. A
+    contact that is found comes with all of its addresses."""
+    cred = target["users"]["Alice"]
+    auth = (cred["login"], cred["app_password"])
+    tag = uuid.uuid4().hex[:8]
+    card = f"{target['base_url']}/remote.php/dav/addressbooks/users/{cred['login']}/contacts/pin-{tag}.vcf"
+    first, second = f"one-{tag}@example.org", f"two-{tag}@example.org"
+    vcard = (
+        f"BEGIN:VCARD\r\nVERSION:3.0\r\nUID:pin-{tag}\r\nFN:Zoe {tag}\r\n"
+        f"EMAIL;TYPE=HOME:{first}\r\nEMAIL;TYPE=WORK:{second}\r\nEND:VCARD\r\n"
+    )
+
+    def ask(search, kind="4"):
+        r = requests.get(
+            f"{target['base_url']}/ocs/v2.php/core/autocomplete/get", auth=auth,
+            headers={"OCS-APIRequest": "true"},
+            params={"format": "json", "itemType": "files", "itemId": "1",
+                    "shareTypes[]": kind, "search": search},
+        )
+        assert r.status_code == 200
+        return [(e["id"], e["label"], e["source"]) for e in r.json()["ocs"]["data"]]
+
+    assert requests.put(card, auth=auth, data=vcard, headers={"Content-Type": "text/vcard"}).status_code == 201
+    try:
+        both = [(m, f"Zoe {tag} ({m})", "emails") for m in (first, second)]
+        assert ask(tag) == both
+        assert ask(second) == both[::-1]
+        assert ask(tag, "0") == []
+        assert ask(f"someone-{tag}@else.org") == [
+            (f"someone-{tag}@else.org",) * 2 + ("emails",)]
+        # An account's address is found as the account, not as an address.
+        assert ask("bob@example.com") == []
+    finally:
+        requests.delete(card, auth=auth)

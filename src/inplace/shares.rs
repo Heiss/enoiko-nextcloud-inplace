@@ -59,8 +59,9 @@ use crate::interfaces::nextcloud::webdav_handler::{nc_resolve_or_fallback, nc_to
 
 use super::federation::outgoing;
 use super::federation::reshare as federated_reshare;
+use super::reshare::{self, Give};
 use super::share_mounts::{self, Mount};
-use super::{link_rights, reshare, share_mail};
+use super::{grant_rights, link_rights, share_mail};
 
 const V1_SHARES: &str = "/ocs/v1.php/apps/files_sharing/api/v1/shares";
 const V1_SHARE: &str = "/ocs/v1.php/apps/files_sharing/api/v1/shares/{id}";
@@ -447,6 +448,34 @@ impl Ctx {
             .unwrap_or(false)
     }
 
+    /// Nobody passes on more than they hold. Whoever may not share the item
+    /// at all is told so by the grant handler.
+    async fn may_give(
+        &self,
+        uri: &Uri,
+        resource: Resource,
+        item: &Item,
+        bits: i64,
+    ) -> Result<(), Response> {
+        if item.held & 16 == 0 {
+            return Ok(());
+        }
+        reshare::require(
+            &self.state.authorization,
+            self.session.user.id,
+            resource,
+            Give::Bits(bits),
+        )
+        .await
+        .map_err(|_| {
+            let why = format!(
+                "You cannot share \"{}\" with more permission than you have yourself.",
+                item.path
+            );
+            ocs_error(uri, StatusCode::FORBIDDEN, &why)
+        })
+    }
+
     /// As whom to look after the link `id`: its maker, when that is the
     /// caller or passed on what is the caller's. Anyone else is told that
     /// there is no such link.
@@ -578,7 +607,7 @@ impl Ctx {
         let owner = mount.map(|m| m.owner_id);
         let is_folder = matches!(r, ResolvedResource::Folder(_));
         let held = match mount {
-            Some(m) => i64::from(m.share_bits(is_folder)),
+            Some(m) => m.share_bits(is_folder),
             None if is_folder => OWNER_FOLDER_PERMS,
             None => OWNER_FILE_PERMS,
         };
@@ -704,7 +733,7 @@ impl Ctx {
                 m.granted_by,
             )
             .await;
-        let bits = i64::from(m.share_bits(m.is_folder));
+        let bits = m.share_bits(m.is_folder);
         let (with, with_name) = match &m.group_name {
             Some(g) => (g.clone(), g.clone()),
             None => (self.uid.clone(), self.display_name.clone()),
@@ -910,7 +939,8 @@ struct UserShare {
     group: bool,
     is_folder: bool,
     item_id: Uuid,
-    permissions: Vec<Permission>,
+    /// What it allows, in Nextcloud's bits, without sharing on.
+    rights: i64,
     /// Whether the recipient may pass the item on.
     resharable: bool,
     /// Who made it: the caller, or someone who passed on the caller's item.
@@ -923,7 +953,7 @@ struct UserShare {
 
 impl UserShare {
     fn bits(&self) -> i64 {
-        nc_permissions(&self.permissions, !self.is_folder) | if self.resharable { 16 } else { 0 }
+        grant_rights::on_item(self.rights, self.is_folder) | if self.resharable { 16 } else { 0 }
     }
 
     fn resource(&self) -> Resource {
@@ -1049,7 +1079,7 @@ impl Ctx {
                         group,
                         is_folder,
                         item_id: r.resource_id,
-                        permissions: g.permissions,
+                        rights: nc_permissions(&g.permissions, false) & 15,
                         resharable: false,
                         by: self.session.user.id,
                         granted_at: g.granted_at.timestamp(),
@@ -1067,8 +1097,10 @@ impl Ctx {
         if let Some(pool) = self.state.db_pool.as_deref() {
             let ids: Vec<Uuid> = out.iter().map(|g| g.id).collect();
             let again = reshare::allowed(pool, &ids).await?;
+            let rights = grant_rights::load(pool, &ids).await?;
             for g in &mut out {
                 g.resharable = again.contains(&g.id);
+                g.rights = rights.get(&g.id).copied().unwrap_or(g.rights);
             }
         }
         Ok(out)
@@ -1117,7 +1149,11 @@ impl Ctx {
             group,
             is_folder,
             item_id,
-            permissions: grant.role.expand().to_vec(),
+            rights: grant_rights::load(self.state.db_pool.as_deref()?, &[id])
+                .await
+                .ok()?
+                .remove(&id)
+                .unwrap_or_else(|| grant_rights::of_role(grant.role)),
             resharable: !reshare::allowed(self.state.db_pool.as_deref()?, &[id])
                 .await
                 .ok()?
@@ -1358,11 +1394,11 @@ async fn grant_share(
     item: &Item,
     subject: SubjectInputDto,
 ) -> Response {
-    let default_bits = if item.is_file { 19 } else { 31 };
-    let bits = p
-        .get("permissions")
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(default_bits);
+    let bits = p.get("permissions").map_or("31", String::as_str);
+    let bits = match grant_rights::asked(bits, !item.is_file, true) {
+        Ok(bits) => bits,
+        Err(why) => return ocs_error(uri, StatusCode::FORBIDDEN, why),
+    };
     let expires_at = match p.get("expireDate").filter(|s| !s.is_empty()) {
         Some(s) => match parse_expire(s) {
             Some(t) => Some(t),
@@ -1410,6 +1446,9 @@ async fn grant_share(
     {
         return ocs(uri, StatusCode::OK, "", ctx.render_user(&g, item).await);
     }
+    if let Err(refused) = ctx.may_give(uri, resource, item, bits).await {
+        return refused;
+    }
     let dto = CreateGrantDto {
         subject,
         resource: ResourceDto {
@@ -1437,7 +1476,11 @@ async fn grant_share(
     else {
         return ocs_error(uri, StatusCode::INTERNAL_SERVER_ERROR, "share not created");
     };
-    if let Err(e) = reshare::allow(ctx.state.authorization.pool(), id, bits & 16 != 0).await {
+    let engine = &ctx.state.authorization;
+    if let Err(e) = grant_rights::change(engine, id, bits).await {
+        return ocs_from(uri, e.into());
+    }
+    if let Err(e) = reshare::allow(engine.pool(), id, bits & 16 != 0).await {
         return ocs_from(uri, e.into());
     }
     match ctx.user_share(id).await {
@@ -1472,7 +1515,20 @@ async fn update_user_share(
         },
         None => g.expires_at,
     };
-    let asked = p.get("permissions").and_then(|s| s.parse::<i64>().ok());
+    let asked = match p
+        .get("permissions")
+        .map(|s| grant_rights::asked(s, g.is_folder, false))
+    {
+        Some(Err(why)) => return ocs_error(uri, StatusCode::FORBIDDEN, why),
+        Some(Ok(bits)) => Some(bits),
+        None => None,
+    };
+    if let Some(bits) = asked
+        && let Some(item) = ctx.item_by(g.is_folder, &g.item_id.to_string()).await
+        && let Err(refused) = ctx.may_give(uri, g.resource(), &item, bits).await
+    {
+        return refused;
+    }
     let role = role_for(asked.unwrap_or_else(|| g.bits()));
     let unknown = || {
         ocs_error(
@@ -1531,6 +1587,9 @@ async fn update_user_share(
     }
     if let Some(bits) = asked {
         let engine = &ctx.state.authorization;
+        if let Err(e) = grant_rights::change(engine, g.id, bits).await {
+            return ocs_from(uri, e.into());
+        }
         if let Err(e) = reshare::allow(engine.pool(), g.id, bits & 16 != 0).await {
             return ocs_from(uri, e.into());
         }
@@ -1781,6 +1840,9 @@ async fn create(
             "Wrong path, file/folder does not exist",
         );
     };
+    if let Err(refused) = ctx.may_give(&uri, resource, &item, bits).await {
+        return refused;
+    }
     let me = ctx.session.user.id;
     let engine = &ctx.state.authorization;
     if let Err(e) = link_rights::require(engine, me, resource, bits).await {

@@ -18,12 +18,19 @@ use std::sync::Arc;
 use axum::{
     body::Body,
     extract::Request,
-    http::{Method, StatusCode},
+    http::{HeaderMap, Method, StatusCode},
     response::Response,
 };
 
+use uuid::Uuid;
+
 use super::dav::delegate::{self, Upstream};
+use crate::application::adapters::webdav_adapter::QualifiedName;
+use crate::application::ports::authorization_ports::AuthorizationEngine;
 use crate::common::di::AppState;
+use crate::domain::services::authorization::{Permission, Resource, Subject};
+use crate::infrastructure::services::path_resolver_service::ResolvedResource;
+use crate::infrastructure::services::webdav_dead_property_store::ResourceRef;
 use crate::interfaces::errors::AppError;
 use crate::interfaces::nextcloud::session::{NcSession, SharedNcSession};
 use crate::interfaces::nextcloud::webdav_handler::{
@@ -324,7 +331,176 @@ pub async fn handle_copy(
     if resp.status() == StatusCode::METHOD_NOT_ALLOWED {
         tracing::warn!(target: "oxicloud::inplace", src, dst, "native COPY refused the path");
     }
+    if resp.status().is_success()
+        && let Some(pool) = state.db_pool.as_deref()
+        && let (Some(ResolvedResource::File(from)), Some(ResolvedResource::File(to))) = (
+            nc_resolve_or_fallback(&state, &src, chroot.drive_id).await,
+            nc_resolve_or_fallback(&state, &dst, chroot.drive_id).await,
+        )
+    {
+        super::dav::checksums::copied(pool, &from.id, &to.id).await;
+    }
     Ok(resp)
+}
+
+/// Whether `path` is `folder` or below it; both without the drive.
+pub fn is_below(folder: &str, path: &str) -> bool {
+    let folder = folder.trim_matches('/');
+    folder.is_empty()
+        || path
+            .trim_matches('/')
+            .strip_prefix(folder)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+}
+
+/// An `oc:filter-files` REPORT is about a folder: 404 when there is none,
+/// 415 for a file. Upstream answers for the whole drive. What is listed
+/// is the caller's own, so the probe needs no authz check either.
+pub async fn report_folder(
+    state: &Arc<AppState>,
+    session: &NcSession,
+    subpath: &str,
+) -> Result<(), AppError> {
+    if subpath.trim_matches('/').is_empty() {
+        return Ok(());
+    }
+    let chroot = session.require_chroot()?;
+    let path = nc_to_internal_path(chroot, subpath)?;
+    match nc_resolve_or_fallback(state, &path, chroot.drive_id).await {
+        Some(ResolvedResource::Folder(_)) => Ok(()),
+        Some(ResolvedResource::File(_)) => {
+            Err(AppError::unsupported_media_type("Report not supported"))
+        }
+        None => Err(AppError::not_found("Folder not found")),
+    }
+}
+
+/// The longest name Nextcloud takes, in bytes: `.d<time>`, which it puts
+/// behind the names in its trash, must fit into a file system's 255.
+const MAX_NAME: usize = 250;
+
+/// Why Nextcloud does not take `name` for a file or folder, in its words.
+/// Measured with its default settings, which the capabilities announce too.
+fn name_refusal(name: &str) -> Option<&'static str> {
+    if name.trim_matches(' ').is_empty() {
+        return Some("Empty filename is not allowed");
+    }
+    if name.bytes().any(|b| b < 0x20) {
+        return Some("Filename contains at least one invalid character");
+    }
+    if name.contains('\\') {
+        return Some(super::dav::errors::BACKSLASH);
+    }
+    if name.len() > MAX_NAME {
+        return Some("Filename is too long");
+    }
+    let lower = name.to_ascii_lowercase();
+    if lower == ".htaccess" {
+        Some("Filename is a reserved word")
+    } else if lower.ends_with(".part") {
+        Some("\".part\" is a forbidden file type.")
+    } else if lower.ends_with(".filepart") {
+        Some("\".filepart\" is a forbidden file type.")
+    } else {
+        None
+    }
+}
+
+/// Before the parts of an upload become the file `target`: its name is one
+/// Nextcloud takes, and the parts add up to what the client says it sent.
+/// Upstream makes a file of what is there.
+pub async fn assembly_refusal(
+    state: &Arc<AppState>,
+    headers: &HeaderMap,
+    session: &NcSession,
+    target: &str,
+    upload_id: &str,
+) -> Result<(), AppError> {
+    let chroot = session.require_chroot()?;
+    if let Some(why) = last_name(target).and_then(name_refusal) {
+        let path = nc_to_internal_path(chroot, target)?;
+        if nc_resolve_or_fallback(state, &path, chroot.drive_id)
+            .await
+            .is_none()
+        {
+            return Err(AppError::bad_request(why));
+        }
+    }
+    let Some(said) = headers.get("oc-total-length") else {
+        return Ok(());
+    };
+    let Some(nc) = state.nextcloud.as_ref() else {
+        return Ok(());
+    };
+    let have: u64 = nc
+        .chunked_uploads
+        .list_chunks(&session.user.username, upload_id)
+        .await
+        .map_err(|e| AppError::internal_error(format!("listing the parts: {e}")))?
+        .map_or(0, |l| l.chunks.iter().map(|c| c.size).sum());
+    match said
+        .to_str()
+        .ok()
+        .and_then(|s| s.trim().parse::<u64>().ok())
+    {
+        Some(said) if said != have => Err(AppError::bad_request(format!(
+            "Chunks on server do not sum up to {said} but to {have} bytes"
+        ))),
+        _ => Ok(()),
+    }
+}
+
+fn last_name(path: &str) -> Option<&str> {
+    path.trim_matches('/').rsplit('/').next()
+}
+
+/// The answer to a write whose target Nextcloud refuses, if any: a name
+/// it does not take (400), or MOVE onto a folder the source is in (403).
+/// A file that has such a name already, given to it elsewhere, can still be
+/// saved.
+pub fn target_refusal(
+    state: &Arc<AppState>,
+    req: &Request<Body>,
+    session: &NcSession,
+    subpath: &str,
+) -> Result<impl Future<Output = Option<Response<Body>>> + Send + use<>, AppError> {
+    let target = match req.method().as_str() {
+        "PUT" | "MKCOL" => Some(subpath.to_owned()),
+        "MOVE" | "COPY" => req
+            .headers()
+            .get("destination")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|d| extract_nc_subpath_from_dest(d, &session.raw_username)),
+        _ => None,
+    };
+    if req.method().as_str() == "MOVE"
+        && let Some(t) = &target
+        && t.trim_matches('/') != subpath.trim_matches('/')
+        && is_below(t, subpath)
+    {
+        return Err(AppError::forbidden("cannot be moved to its parent"));
+    }
+    let refused = target
+        .as_deref()
+        .filter(|t| !t.trim_matches('/').is_empty())
+        .and_then(|t| Some((t, last_name(t).and_then(name_refusal)?)));
+    let probe = match refused {
+        Some((t, why)) => {
+            let chroot = session.require_chroot()?;
+            Some((nc_to_internal_path(chroot, t).ok(), chroot.drive_id, why))
+        }
+        None => None,
+    };
+    let state = state.clone();
+    Ok(async move {
+        let (path, drive, why) = probe?;
+        if let Some(path) = path
+            && nc_resolve_or_fallback(&state, &path, drive).await.is_some()
+        {
+            return None;
+        }
+        Some(super::dav::errors::invalid_path(why))
+    })
 }
 
 /// The answer to a MKCOL that must not reach upstream's handler, if any.
@@ -434,6 +610,63 @@ pub fn validate_nc_mtime(secs: i64, now_secs: i64) -> Result<i64, NcMtimeRejecti
         return Err(NcMtimeRejection::TooFarFuture);
     }
     Ok(secs)
+}
+
+/// `d:lastmodified`, by which a client sets the date of what it has
+/// uploaded already. (`d:getlastmodified`, which shows it, is read-only.)
+/// Without a value it is refused as any other live property.
+pub fn is_date(name: &QualifiedName, value: Option<&str>) -> bool {
+    name.namespace == "DAV:"
+        && name.name == "lastmodified"
+        && value.is_some_and(|v| !v.trim().is_empty())
+}
+
+/// Give a file or folder the date `value`, in the form of `X-OC-Mtime`.
+/// Upstream has a date only together with new content.
+pub async fn set_date(
+    state: &AppState,
+    caller: Uuid,
+    item: ResourceRef,
+    value: Option<&str>,
+) -> Result<(), AppError> {
+    let secs = value
+        .and_then(parse_nc_mtime)
+        .ok_or_else(|| AppError::bad_request("lastmodified must be a unix timestamp"))?;
+    let secs = validate_nc_mtime(secs, chrono::Utc::now().timestamp())
+        .map_err(|no| AppError::bad_request(no.message()))?;
+    let (resource, id, sql) = match item {
+        ResourceRef::File(id) => (
+            Resource::File(id),
+            id,
+            "UPDATE storage.files
+                SET content_modified_at = to_timestamp($2), updated_at = now()
+              WHERE id = $1",
+        ),
+        // `updated_at` stays: the server would soon put its own date in
+        // place of the one that is shown.
+        ResourceRef::Folder(id) => (
+            Resource::Folder(id),
+            id,
+            "UPDATE storage.folders
+                SET content_modified_at = to_timestamp($2), tree_modified_at = to_timestamp($2)
+              WHERE id = $1",
+        ),
+    };
+    state
+        .authorization
+        .require(Subject::User(caller), Permission::Update, resource)
+        .await?;
+    let pool = state
+        .db_pool
+        .as_deref()
+        .ok_or_else(|| AppError::internal_error("no database"))?;
+    sqlx::query(sql)
+        .bind(id)
+        .bind(secs as f64)
+        .execute(pool)
+        .await
+        .map_err(|e| AppError::internal_error(format!("setting a date: {e}")))?;
+    Ok(())
 }
 
 /// Mirror `ETag` into `OC-ETag` where upstream set only the former.

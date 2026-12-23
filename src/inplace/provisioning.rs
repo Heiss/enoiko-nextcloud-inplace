@@ -30,7 +30,7 @@
 //!   account's groups are 998 to a non-administrator (Nextcloud hides
 //!   whether the account exists).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use axum::{
@@ -77,6 +77,10 @@ const GROUP_V1: &str = "/ocs/v1.php/cloud/groups/{groupid}";
 const GROUP_V2: &str = "/ocs/v2.php/cloud/groups/{groupid}";
 const GROUP_USERS_V1: &str = "/ocs/v1.php/cloud/groups/{groupid}/users";
 const GROUP_USERS_V2: &str = "/ocs/v2.php/cloud/groups/{groupid}/users";
+const GROUP_DETAILS_V1: &str = "/ocs/v1.php/cloud/groups/details";
+const GROUP_DETAILS_V2: &str = "/ocs/v2.php/cloud/groups/details";
+const MEMBER_DETAILS_V1: &str = "/ocs/v1.php/cloud/groups/{groupid}/users/details";
+const MEMBER_DETAILS_V2: &str = "/ocs/v2.php/cloud/groups/{groupid}/users/details";
 const APPS_V1: &str = "/ocs/v1.php/cloud/apps";
 const APP_V1: &str = "/ocs/v1.php/cloud/apps/{app}";
 const OWN_APPS_V1: &str = "/ocs/v1.php/cloud/user/apps";
@@ -99,7 +103,7 @@ enum Who {
     Roster,
 }
 
-const POLICIES: [(&str, &str, Who); 40] = [
+const POLICIES: [(&str, &str, Who); 44] = [
     ("GET", USERS_V1, Who::AdminRead),
     ("GET", USERS_V2, Who::AdminRead),
     ("POST", USERS_V1, Who::AdminWrite),
@@ -140,6 +144,10 @@ const POLICIES: [(&str, &str, Who); 40] = [
     ("GET", USER_SUBADMINS_V2, Who::AdminRead),
     ("GET", GROUP_SUBADMINS_V1, Who::AdminRead),
     ("GET", GROUP_SUBADMINS_V2, Who::AdminRead),
+    ("GET", GROUP_DETAILS_V1, Who::AdminRead),
+    ("GET", GROUP_DETAILS_V2, Who::AdminRead),
+    ("GET", MEMBER_DETAILS_V1, Who::AdminRead),
+    ("GET", MEMBER_DETAILS_V2, Who::AdminRead),
 ];
 
 /// Nextcloud's administrators, a role here.
@@ -200,6 +208,10 @@ pub fn routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
         .route(USER_SUBADMINS_V2, get(subadmin_groups))
         .route(GROUP_SUBADMINS_V1, get(group_subadmins))
         .route(GROUP_SUBADMINS_V2, get(group_subadmins))
+        .route(GROUP_DETAILS_V1, get(group_details))
+        .route(GROUP_DETAILS_V2, get(group_details))
+        .route(MEMBER_DETAILS_V1, get(member_details))
+        .route(MEMBER_DETAILS_V2, get(member_details))
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
             crate::interfaces::middleware::policy::policy_gate_layer,
@@ -517,7 +529,8 @@ async fn search_uids(pool: &PgPool, search: Option<&String>) -> Result<Vec<Strin
            LEFT JOIN inplace.nc_uids n ON n.user_id = u.id
            LEFT JOIN inplace.nc_profiles p ON p.user_id = u.id
           WHERE NOT u.is_external AND u.username IS NOT NULL
-            AND (coalesce(n.nc_uid, u.username) ILIKE $1 OR u.email ILIKE $1
+            AND (coalesce(n.nc_uid, u.username) ILIKE $1
+                 OR (u.email ILIKE $1 AND u.email NOT LIKE '%@no-email.invalid')
                  OR coalesce(p.display_name, '') ILIKE $1)
           ORDER BY lower(coalesce(n.nc_uid, u.username))",
     )
@@ -578,14 +591,23 @@ async fn user_details(
         try_db!(search_uids(pool, p.get("search")).await, uri),
         paging(&p),
     );
+    let users = try_db!(details_of_all(pool, auth.id, uids).await, uri);
+    ok(&uri, json!({ "users": users }))
+}
+
+async fn details_of_all(
+    pool: &PgPool,
+    caller: Uuid,
+    uids: Vec<String>,
+) -> Result<Map<String, Value>, sqlx::Error> {
     let mut users = Map::new();
     for uid in uids {
-        if let Some(a) = try_db!(account(pool, &uid).await, uri) {
-            let v = try_db!(details(pool, auth.id, &a).await, uri);
+        if let Some(a) = account(pool, &uid).await? {
+            let v = details(pool, caller, &a).await?;
             users.insert(a.uid.clone(), v);
         }
     }
-    ok(&uri, json!({ "users": users }))
+    Ok(users)
 }
 
 #[derive(sqlx::FromRow)]
@@ -713,6 +735,9 @@ async fn create_user(
             None => return fail(&uri, 101, "Invalid quota value"),
         },
     };
+    // Every account here has an address. The importer's placeholder is not
+    // shown as one; upstream's, which it would make up, is.
+    let email = email.or_else(|| Some(format!("{}@no-email.invalid", uuid::Uuid::new_v4())));
     let dto = AdminCreateUserDto {
         username: uid.to_ascii_lowercase(),
         password,
@@ -1107,21 +1132,75 @@ async fn remove_from_group(
 async fn list_groups(State(state): State<Arc<AppState>>, uri: Uri, headers: HeaderMap) -> Response {
     let pool = pool_or_500!(state, uri);
     let p = params(&uri, &headers, &[]);
-    let search = p.get("search").cloned().unwrap_or_default();
-    let mut names: Vec<String> = try_db!(
+    let names = try_db!(search_groups(pool, p.get("search")).await, uri);
+    ok(&uri, json!({ "groups": page(names, paging(&p)) }))
+}
+
+async fn search_groups(pool: &PgPool, search: Option<&String>) -> Result<Vec<String>, sqlx::Error> {
+    let mut names: Vec<String> =
         sqlx::query_scalar("SELECT name::text FROM auth.subject_groups WHERE id <> $1")
             .bind(INTERNAL_GROUP_ID)
             .fetch_all(pool)
-            .await,
-        uri
-    );
+            .await?;
     if !names.iter().any(|n| n == ADMIN_GROUP) {
         names.push(ADMIN_GROUP.to_owned());
     }
-    let needle = search.to_lowercase();
+    let needle = search.map(|s| s.to_lowercase()).unwrap_or_default();
     names.retain(|n| n.to_lowercase().contains(&needle));
     names.sort_by_key(|n| n.to_lowercase());
-    ok(&uri, json!({ "groups": page(names, paging(&p)) }))
+    Ok(names)
+}
+
+/// `GET cloud/groups/details`: the groups with how many accounts are in
+/// each, and how many of those are disabled.
+async fn group_details(
+    State(state): State<Arc<AppState>>,
+    uri: Uri,
+    headers: HeaderMap,
+) -> Response {
+    let pool = pool_or_500!(state, uri);
+    let p = params(&uri, &headers, &[]);
+    let names = page(
+        try_db!(search_groups(pool, p.get("search")).await, uri),
+        paging(&p),
+    );
+    let counts: Vec<(String, i64, i64)> = try_db!(
+        sqlx::query_as(
+            "SELECT g.name::text, count(u.id), count(u.id) FILTER (WHERE NOT u.active)
+               FROM auth.subject_groups g
+               LEFT JOIN auth.subject_group_members m ON m.group_id = g.id
+               LEFT JOIN auth.users u ON u.id = m.member_user_id AND u.username IS NOT NULL
+              WHERE g.name::text = ANY($1) AND g.name::text <> $2
+              GROUP BY g.name
+             UNION ALL
+             SELECT $2, count(*), count(*) FILTER (WHERE NOT active)
+               FROM auth.users
+              WHERE role::text IN ('admin', 'owner') AND username IS NOT NULL",
+        )
+        .bind(&names)
+        .bind(ADMIN_GROUP)
+        .fetch_all(pool)
+        .await,
+        uri
+    );
+    let groups: Vec<Value> = names
+        .iter()
+        .map(|name| {
+            let (all, disabled) = counts
+                .iter()
+                .find(|(n, _, _)| n == name)
+                .map_or((0, 0), |(_, all, disabled)| (*all, *disabled));
+            json!({
+                "id": name,
+                "displayname": name,
+                "usercount": all,
+                "disabled": disabled,
+                "canAdd": true,
+                "canRemove": true,
+            })
+        })
+        .collect();
+    ok(&uri, json!({ "groups": groups }))
 }
 
 async fn create_group(
@@ -1157,37 +1236,65 @@ async fn group_members(
     uri: Uri,
 ) -> Response {
     let pool = pool_or_500!(state, uri);
-    let users: Vec<String> = if gid == ADMIN_GROUP {
-        try_db!(
-            sqlx::query_scalar(
-                "SELECT coalesce(n.nc_uid, u.username) FROM auth.users u
-                   LEFT JOIN inplace.nc_uids n ON n.user_id = u.id
-                  WHERE u.role::text IN ('admin', 'owner') AND u.username IS NOT NULL
-                  ORDER BY lower(coalesce(n.nc_uid, u.username))"
-            )
-            .fetch_all(pool)
-            .await,
-            uri
-        )
-    } else {
-        let Some(g) = try_db!(group_id(pool, &gid).await, uri) else {
-            return fail(&uri, 404, "The requested group could not be found");
-        };
-        try_db!(
-            sqlx::query_scalar(
-                "SELECT coalesce(n.nc_uid, u.username) FROM auth.subject_group_members m
-                   JOIN auth.users u ON u.id = m.member_user_id
-                   LEFT JOIN inplace.nc_uids n ON n.user_id = u.id
-                  WHERE m.group_id = $1 AND u.username IS NOT NULL
-                  ORDER BY lower(coalesce(n.nc_uid, u.username))"
-            )
-            .bind(g)
-            .fetch_all(pool)
-            .await,
-            uri
-        )
+    match try_db!(members(pool, &gid).await, uri) {
+        Some(users) => ok(&uri, json!({ "users": users })),
+        None => fail(&uri, 404, "The requested group could not be found"),
+    }
+}
+
+/// `GET cloud/groups/{groupid}/users/details`.
+async fn member_details(
+    State(state): State<Arc<AppState>>,
+    auth: AuthUser,
+    Path(gid): Path<String>,
+    uri: Uri,
+    headers: HeaderMap,
+) -> Response {
+    let pool = pool_or_500!(state, uri);
+    let p = params(&uri, &headers, &[]);
+    let Some(mut uids) = try_db!(members(pool, &gid).await, uri) else {
+        return fail(&uri, 998, "The requested group could not be found");
     };
+    if p.contains_key("search") {
+        let found: HashSet<String> = try_db!(search_uids(pool, p.get("search")).await, uri)
+            .into_iter()
+            .collect();
+        uids.retain(|u| found.contains(u));
+    }
+    let users = try_db!(
+        details_of_all(pool, auth.id, page(uids, paging(&p))).await,
+        uri
+    );
     ok(&uri, json!({ "users": users }))
+}
+
+/// The accounts directly in a group, `None` when there is no such group.
+async fn members(pool: &PgPool, gid: &str) -> Result<Option<Vec<String>>, sqlx::Error> {
+    if gid == ADMIN_GROUP {
+        return sqlx::query_scalar(
+            "SELECT coalesce(n.nc_uid, u.username) FROM auth.users u
+               LEFT JOIN inplace.nc_uids n ON n.user_id = u.id
+              WHERE u.role::text IN ('admin', 'owner') AND u.username IS NOT NULL
+              ORDER BY lower(coalesce(n.nc_uid, u.username))",
+        )
+        .fetch_all(pool)
+        .await
+        .map(Some);
+    }
+    let Some(g) = group_id(pool, gid).await? else {
+        return Ok(None);
+    };
+    sqlx::query_scalar(
+        "SELECT coalesce(n.nc_uid, u.username) FROM auth.subject_group_members m
+           JOIN auth.users u ON u.id = m.member_user_id
+           LEFT JOIN inplace.nc_uids n ON n.user_id = u.id
+          WHERE m.group_id = $1 AND u.username IS NOT NULL
+          ORDER BY lower(coalesce(n.nc_uid, u.username))",
+    )
+    .bind(g)
+    .fetch_all(pool)
+    .await
+    .map(Some)
 }
 
 async fn delete_group(

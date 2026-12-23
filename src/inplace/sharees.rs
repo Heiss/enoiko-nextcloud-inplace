@@ -117,7 +117,8 @@ fn group_entry(name: &str) -> Value {
     json!({ "label": name, "value": { "shareType": GROUP, "shareWith": name } })
 }
 
-/// An address from one of the caller's address books.
+/// An address from one of the caller's address books. A contact that is
+/// found is offered with all of its addresses.
 #[derive(Debug, Clone, sqlx::FromRow)]
 struct Contact {
     uid: String,
@@ -150,10 +151,11 @@ async fn contacts(state: &AppState, owner: Uuid, search: &str, limit: i64) -> Ve
         "SELECT c.uid, coalesce(c.full_name, '') AS name, e.value->>'email' AS email
            FROM carddav.contacts c
            JOIN carddav.address_books b ON b.id = c.address_book_id
-           CROSS JOIN LATERAL jsonb_array_elements(c.email) e
+           CROSS JOIN LATERAL jsonb_array_elements(c.email) WITH ORDINALITY AS e(value, nth)
           WHERE b.owner_id = $1 AND coalesce(e.value->>'email', '') <> ''
-            AND (c.full_name ILIKE $2 OR e.value->>'email' ILIKE $2)
-          ORDER BY lower(coalesce(c.full_name, '')), lower(e.value->>'email')
+            AND (c.full_name ILIKE $2 OR EXISTS (
+                SELECT 1 FROM jsonb_array_elements(c.email) a WHERE a.value->>'email' ILIKE $2))
+          ORDER BY lower(coalesce(c.full_name, '')), c.uid, e.nth
           LIMIT $3",
     )
     .bind(owner)
@@ -320,8 +322,8 @@ fn answer(
     })
 }
 
-/// `GET /ocs/v{1,2}.php/core/autocomplete/get`: people (and groups, when
-/// asked for) in one list, for mentions and pickers.
+/// `GET /ocs/v{1,2}.php/core/autocomplete/get`: people (and groups or
+/// addresses, when asked for) in one list, for mentions and pickers.
 pub async fn complete(
     State(state): State<Arc<AppState>>,
     user: AuthUser,
@@ -382,6 +384,36 @@ pub async fn complete(
                     })
                 }),
         );
+    }
+    if q.wants(share_mail::SHARE_TYPE_MAIL) {
+        let same = |email: &str| email.eq_ignore_ascii_case(&q.search);
+        let typed = share_mail::valid(&q.search);
+        // The address of an account is shared with as that account.
+        let account = typed
+            && people(&state, &q.search, limit)
+                .await
+                .iter()
+                .any(|p| same(&p.email));
+        if !account {
+            let mut found = contacts(&state, user.id, &q.search, limit).await;
+            // The address that was typed comes first.
+            found.sort_by_key(|c| !same(&c.email));
+            let entry = |email: &str, label: &Value| {
+                json!({
+                    "id": email,
+                    "label": label,
+                    "icon": "",
+                    "source": "emails",
+                    "status": "",
+                    "subline": "",
+                    "shareWithDisplayNameUnique": "",
+                })
+            };
+            if typed && !found.first().is_some_and(|c| same(&c.email)) {
+                out.push(entry(&q.search, &json!(q.search)));
+            }
+            out.extend(found.iter().map(|c| entry(&c.email, &c.entry()["label"])));
+        }
     }
     ocs(&uri, StatusCode::OK, "", Value::Array(out))
 }

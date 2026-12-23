@@ -72,8 +72,8 @@ respect.
 
 # Consequences
 
-* Some shares give less than before, also counted: recipients of a folder can
-  add and change but not delete.
+* A share allows what it allowed, to the bit
+  ([nc-share-rights](nc-share-rights.md)).
 * Where a recipient had the item in their own tree, or that they had removed it
   from there, is kept (`inplace.nc_share_targets`) for the day shared items appear in the
   recipient's Nextcloud tree; until then they are under "Shared" in the web UI,

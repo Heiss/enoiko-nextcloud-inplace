@@ -19,6 +19,8 @@
 use sqlx::PgPool;
 use uuid::Uuid;
 
+use super::grant_rights;
+use super::shares::role_for;
 use crate::application::dtos::grant_dto::SubjectInputDto;
 use crate::application::ports::authorization_ports::AuthorizationEngine;
 use crate::common::errors::{DomainError, ErrorKind};
@@ -32,6 +34,8 @@ pub enum Give {
     Role(Subject, Role),
     /// A public link that can do what this role can (`link_rights`).
     Link(Role),
+    /// These bits, to somebody or through a link.
+    Bits(i64),
     /// Something only `Permission::Share` allows.
     Other,
 }
@@ -65,24 +69,56 @@ fn db(e: sqlx::Error) -> DomainError {
     DomainError::internal_error("Reshare", e.to_string())
 }
 
-/// The roles `caller` holds on `resource` with the right to pass them on.
-pub async fn roles(
+/// What a caller holds with the right to pass it on.
+#[derive(Debug, Clone, Copy)]
+pub struct Held {
+    pub role: Role,
+    /// Nextcloud's bits, which may be fewer or more than the role's.
+    pub bits: i64,
+}
+
+impl Held {
+    pub const OWNER: Self = Self {
+        role: Role::Owner,
+        bits: 15,
+    };
+
+    pub fn covers(self, role: Role) -> bool {
+        covers(self.role, role) && self.allows(grant_rights::of_role(role))
+    }
+
+    fn allows(self, bits: i64) -> bool {
+        // The right to pass it on is what it is held with.
+        bits & !16 & !self.bits == 0
+    }
+}
+
+/// What `caller` holds on `resource` with the right to pass it on.
+pub async fn held(
     pool: &PgPool,
     caller: Uuid,
     resource: Resource,
-) -> Result<Vec<Role>, DomainError> {
+) -> Result<Vec<Held>, DomainError> {
     if !matches!(resource, Resource::File(_) | Resource::Folder(_)) {
         return Ok(Vec::new());
     }
-    let roles: Vec<String> =
-        sqlx::query_scalar("SELECT r::text FROM inplace.nc_reshare_roles($1, $2, $3) r")
+    let rows: Vec<(String, i32)> =
+        sqlx::query_as("SELECT role::text, bits FROM inplace.nc_reshare_rights($1, $2, $3)")
             .bind(caller)
             .bind(resource.type_str())
             .bind(resource.id())
             .fetch_all(pool)
             .await
             .map_err(db)?;
-    Ok(roles.iter().filter_map(|r| Role::parse(r)).collect())
+    Ok(rows
+        .iter()
+        .filter_map(|(role, bits)| {
+            Some(Held {
+                role: Role::parse(role)?,
+                bits: (*bits).into(),
+            })
+        })
+        .collect())
 }
 
 /// Seam (`grant_handler`, `ShareService`): in place of requiring
@@ -100,7 +136,7 @@ pub async fn require(
     let pool = engine.pool();
     let held = match give {
         Give::Other => Vec::new(),
-        _ => roles(pool, caller, resource).await?,
+        _ => held(pool, caller, resource).await?,
     };
     if held.is_empty() {
         // The ordinary refusal, with its audit line.
@@ -109,9 +145,14 @@ pub async fn require(
     let (subject, role) = match give {
         Give::Role(subject, role) => (Some(subject), role),
         Give::Link(role) => (None, role),
+        Give::Bits(bits) => (None, role_for(bits).into()),
         Give::Other => (None, Role::Owner),
     };
-    let reason = if !held.iter().any(|h| covers(*h, role)) {
+    let enough = match give {
+        Give::Bits(bits) => held.iter().any(|h| h.allows(bits)),
+        _ => held.iter().any(|h| h.covers(role)),
+    };
+    let reason = if !enough {
         "more_than_own"
     } else if let Some(s) = subject
         && taken(pool, caller, resource, s).await?

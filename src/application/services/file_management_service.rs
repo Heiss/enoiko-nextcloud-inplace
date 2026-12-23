@@ -428,6 +428,8 @@ impl FileManagementUseCase for FileManagementService {
             .await?;
         self.require_target_folder_perm(folder_id.as_deref(), Permission::Create, caller_id)
             .await?;
+        // inplace seam: out of a Nextcloud share only with the right to delete.
+        crate::inplace::grant_rights::file_may_leave(&self.authz, caller_id, file_id).await?;
 
         // D5 `forbid_cross_drive_move` + D6 `resource.moved_between_drives` audit
         // share the same src/dst drive_id lookup: the gate refuses
