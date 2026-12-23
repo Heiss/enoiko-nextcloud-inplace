@@ -513,6 +513,8 @@ def theming(base: str) -> dict:
     t = data["ocs"]["data"]["capabilities"]["theming"]
     out = {k: v for k, v in t.items() if k.startswith(("color", "background-", "inverted"))}
     out |= {k: t[k] for k in ("name", "slogan", "url", "primaryColor")}
+    # Nextcloud answers a colour as it was typed, Enoiko in small letters.
+    out = {k: v.lower() if "olor" in k else v for k, v in out.items()}
     for k in ("logo", "background"):
         path = urllib.parse.urlparse(t[k]).path
         out[k] = [path.removeprefix("/index.php"), hashlib.sha256(get(base + path)).hexdigest()]
