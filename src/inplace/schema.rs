@@ -1451,6 +1451,108 @@ const STEPS: &[(i32, &str)] = &[
         "ALTER TABLE inplace.nc_mail_shares
              ADD COLUMN others TEXT[] NOT NULL DEFAULT '{}';",
     ),
+    // Resharing (`reshare`). A row says that the recipient of the grant may
+    // pass the item on. `nc_reshare_roles` are the roles `who` holds with
+    // that right on an item or a folder above it, themselves or through a
+    // group; one they gave a group of their own does not count. The role
+    // `owner` has the right by itself.
+    //
+    // Who no longer has the item loses what they made of it, whichever way
+    // that came: shares with people become the owner's, links end.
+    (
+        208,
+        "CREATE TABLE inplace.nc_resharable (
+             grant_id UUID PRIMARY KEY REFERENCES storage.role_grants(id) ON DELETE CASCADE
+         );
+         CREATE FUNCTION inplace.nc_reshare_roles(who UUID, kind TEXT, item UUID)
+         RETURNS SETOF storage.grant_role AS $$
+             WITH RECURSIVE groups(id) AS (
+                 SELECT group_id FROM auth.subject_group_members WHERE member_user_id = who
+                 UNION
+                 SELECT m.group_id FROM auth.subject_group_members m
+                   JOIN groups ON m.member_group_id = groups.id
+             ),
+             above(id, parent_id) AS (
+                 SELECT f.id, f.parent_id FROM storage.folders f
+                  WHERE f.id = CASE WHEN kind = 'folder' THEN item
+                                    ELSE (SELECT folder_id FROM storage.files WHERE id = item) END
+                 UNION
+                 SELECT f.id, f.parent_id FROM storage.folders f JOIN above ON f.id = above.parent_id
+             )
+             SELECT g.role FROM storage.role_grants g
+              WHERE ((g.subject_type::text = 'user' AND g.subject_id = who)
+                  OR (g.subject_type::text = 'group' AND g.subject_id IN (SELECT id FROM groups)))
+                AND ((g.resource_type::text = kind AND g.resource_id = item)
+                  OR (g.resource_type::text = 'folder' AND g.resource_id IN (SELECT id FROM above)))
+                AND (g.expires_at IS NULL OR g.expires_at > now())
+                AND g.granted_by <> who
+                AND (g.role = 'owner'
+                  OR EXISTS (SELECT 1 FROM inplace.nc_resharable r WHERE r.grant_id = g.id))
+         $$ LANGUAGE sql STABLE;
+         CREATE FUNCTION inplace.nc_settle_reshares(who UUID) RETURNS VOID AS $$
+         DECLARE
+             s RECORD;
+         BEGIN
+             FOR s IN
+                 SELECT g.id, g.subject_type::text AS subject_type, g.subject_id,
+                        d.default_for_user AS owner
+                   FROM storage.role_grants g
+                   LEFT JOIN storage.folders fo
+                          ON g.resource_type::text = 'folder' AND fo.id = g.resource_id
+                   LEFT JOIN storage.files fi
+                          ON g.resource_type::text = 'file' AND fi.id = g.resource_id
+                   JOIN storage.drives d ON d.id = COALESCE(fo.drive_id, fi.drive_id)
+                  WHERE g.granted_by = who
+                    AND d.kind = 'personal' AND d.default_for_user <> who
+                    AND NOT EXISTS (
+                        SELECT 1 FROM inplace.nc_reshare_roles(
+                            who, g.resource_type::text, g.resource_id))
+             LOOP
+                 IF s.subject_type = 'token' THEN
+                     DELETE FROM storage.shares WHERE id = s.subject_id;
+                 ELSE
+                     UPDATE storage.role_grants SET granted_by = s.owner WHERE id = s.id;
+                 END IF;
+             END LOOP;
+         END;
+         $$ LANGUAGE plpgsql;
+         CREATE FUNCTION inplace.nc_reshares_after_grant() RETURNS TRIGGER AS $$
+         BEGIN
+             IF OLD.subject_type::text = 'user' THEN
+                 PERFORM inplace.nc_settle_reshares(OLD.subject_id);
+             ELSE
+                 PERFORM inplace.nc_settle_reshares(m.who) FROM (
+                     WITH RECURSIVE inside(id) AS (
+                         SELECT OLD.subject_id
+                         UNION
+                         SELECT m.member_group_id FROM auth.subject_group_members m
+                           JOIN inside ON m.group_id = inside.id
+                          WHERE m.member_group_id IS NOT NULL
+                     )
+                     SELECT DISTINCT m.member_user_id AS who
+                       FROM auth.subject_group_members m JOIN inside ON m.group_id = inside.id
+                      WHERE m.member_user_id IS NOT NULL
+                 ) m;
+             END IF;
+             RETURN NULL;
+         END;
+         $$ LANGUAGE plpgsql;
+         CREATE TRIGGER inplace_nc_reshares_after_grant
+             AFTER DELETE ON storage.role_grants
+             FOR EACH ROW WHEN (OLD.subject_type::text IN ('user', 'group')
+                                AND OLD.resource_type::text IN ('file', 'folder'))
+             EXECUTE FUNCTION inplace.nc_reshares_after_grant();
+         CREATE FUNCTION inplace.nc_reshares_after_member() RETURNS TRIGGER AS $$
+         BEGIN
+             PERFORM inplace.nc_settle_reshares(OLD.member_user_id);
+             RETURN NULL;
+         END;
+         $$ LANGUAGE plpgsql;
+         CREATE TRIGGER inplace_nc_reshares_after_member
+             AFTER DELETE ON auth.subject_group_members
+             FOR EACH ROW WHEN (OLD.member_user_id IS NOT NULL)
+             EXECUTE FUNCTION inplace.nc_reshares_after_member();",
+    ),
 ];
 
 /// Arbitrary, fixed: the advisory-lock key of the layer's migrator.

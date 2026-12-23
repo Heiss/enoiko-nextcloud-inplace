@@ -189,7 +189,7 @@ fn files_sharing() -> Value {
         // new user share.
         "default_permissions": 31,
         "exclude_reshare_from_edit": false,
-        "resharing": false,
+        "resharing": true,
         // Shares with groups are role grants (`super::shares`).
         "group_sharing": true,
         "public": {

@@ -1,0 +1,230 @@
+//! Resharing: a recipient passes a shared item on
+//! ([decision](../../inplace/docs/decisions/nc-resharing.md)).
+//!
+//! On Nextcloud the share bit (16) is independent of the others. Upstream's
+//! roles have it in `Owner` only, together with deleting and managing, so
+//! the layer keeps it beside the grant (`inplace.nc_resharable`).
+//!
+//! [`require`] is the one gate. It lets a caller without
+//! `Permission::Share` through when they hold a grant with the share bit on
+//! the item or a folder above it, and then only
+//!
+//! * for a role no stronger than one they hold with that bit,
+//! * for a user or group (a link is always read-only), and
+//! * where it does not replace a grant that someone else made: a recipient
+//!   has one grant per item, and writing it again would take it over.
+//!
+//! What happens to reshares when the right ends is in the schema (step 208).
+
+use sqlx::PgPool;
+use uuid::Uuid;
+
+use crate::application::dtos::grant_dto::SubjectInputDto;
+use crate::application::ports::authorization_ports::AuthorizationEngine;
+use crate::common::errors::{DomainError, ErrorKind};
+use crate::domain::services::authorization::{Permission, Resource, Role, Subject};
+use crate::infrastructure::services::pg_acl_engine::PgAclEngine;
+
+/// What a caller wants to hand out.
+#[derive(Debug, Clone, Copy)]
+pub enum Give {
+    /// A role for a user or group.
+    Role(Subject, Role),
+    /// A public link, which can only read.
+    Link,
+    /// Something only `Permission::Share` allows.
+    Other,
+}
+
+impl Give {
+    /// Seam (`grant_handler::create_grant`): an invitation by email and a
+    /// grant for a link's token stay with whoever has `Permission::Share`.
+    pub fn from_input(subject: &SubjectInputDto, role: Role) -> Self {
+        match subject {
+            SubjectInputDto::User { id } => Self::Role(Subject::User(*id), role),
+            SubjectInputDto::Group { id } => Self::Role(Subject::Group(*id), role),
+            _ => Self::Other,
+        }
+    }
+
+    /// Seam (`grant_handler::set_role`).
+    pub fn role(subject: Subject, role: Role) -> Self {
+        match subject {
+            Subject::User(_) | Subject::Group(_) => Self::Role(subject, role),
+            _ => Self::Other,
+        }
+    }
+}
+
+/// Whether `held` includes everything `asked` allows.
+pub fn covers(held: Role, asked: Role) -> bool {
+    asked.expand().iter().all(|p| held.expand().contains(p))
+}
+
+fn db(e: sqlx::Error) -> DomainError {
+    DomainError::internal_error("Reshare", e.to_string())
+}
+
+/// The roles `caller` holds on `resource` with the right to pass them on.
+pub async fn roles(
+    pool: &PgPool,
+    caller: Uuid,
+    resource: Resource,
+) -> Result<Vec<Role>, DomainError> {
+    if !matches!(resource, Resource::File(_) | Resource::Folder(_)) {
+        return Ok(Vec::new());
+    }
+    let roles: Vec<String> =
+        sqlx::query_scalar("SELECT r::text FROM inplace.nc_reshare_roles($1, $2, $3) r")
+            .bind(caller)
+            .bind(resource.type_str())
+            .bind(resource.id())
+            .fetch_all(pool)
+            .await
+            .map_err(db)?;
+    Ok(roles.iter().filter_map(|r| Role::parse(r)).collect())
+}
+
+/// Seam (`grant_handler`, `ShareService`): in place of requiring
+/// `Permission::Share` where a user, group or link gets access.
+pub async fn require(
+    engine: &PgAclEngine,
+    caller: Uuid,
+    resource: Resource,
+    give: Give,
+) -> Result<(), DomainError> {
+    let who = Subject::User(caller);
+    if engine.check(who, Permission::Share, resource).await? {
+        return Ok(());
+    }
+    let pool = engine.pool();
+    let held = match give {
+        Give::Other => Vec::new(),
+        _ => roles(pool, caller, resource).await?,
+    };
+    if held.is_empty() {
+        // The ordinary refusal, with its audit line.
+        return engine.require(who, Permission::Share, resource).await;
+    }
+    let (subject, role) = match give {
+        Give::Role(subject, role) => (Some(subject), role),
+        _ => (None, Role::Viewer),
+    };
+    let reason = if !held.iter().any(|h| covers(*h, role)) {
+        "more_than_own"
+    } else if let Some(s) = subject
+        && taken(pool, caller, resource, s).await?
+    {
+        "made_by_someone_else"
+    } else {
+        return Ok(());
+    };
+    tracing::info!(
+        target: "audit",
+        event = "nc_reshare.rejected",
+        reason,
+        caller_id = %caller,
+        resource_type = resource.type_str(),
+        resource_id = %resource.id(),
+        subject_type = subject.map(|s| s.type_str()),
+        subject_id = subject.map(|s| s.id().to_string()),
+        role = role.as_str(),
+        "👮🏻‍♂️ reshare refused",
+    );
+    Err(DomainError::new(
+        ErrorKind::AccessDenied,
+        "Share",
+        if reason == "more_than_own" {
+            "You cannot share this with more permission than you have yourself."
+        } else {
+            "This is shared with them already."
+        },
+    ))
+}
+
+/// Whether `subject` owns the item or has a grant on it from someone else.
+async fn taken(
+    pool: &PgPool,
+    caller: Uuid,
+    resource: Resource,
+    subject: Subject,
+) -> Result<bool, DomainError> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (
+             SELECT 1 FROM storage.role_grants
+              WHERE subject_type::text = $1 AND subject_id = $2
+                AND resource_type::text = $3 AND resource_id = $4 AND granted_by <> $5)
+             OR EXISTS (
+             SELECT 1 FROM storage.drives d
+              WHERE $1 = 'user' AND d.default_for_user = $2
+                AND d.id = CASE WHEN $3 = 'folder'
+                    THEN (SELECT drive_id FROM storage.folders WHERE id = $4)
+                    ELSE (SELECT drive_id FROM storage.files WHERE id = $4) END)",
+    )
+    .bind(subject.type_str())
+    .bind(subject.id())
+    .bind(resource.type_str())
+    .bind(resource.id())
+    .bind(caller)
+    .fetch_one(pool)
+    .await
+    .map_err(db)
+}
+
+/// Give the grant `id` the share bit, or take it. Whoever changes the grant
+/// has been authorized for that.
+pub async fn allow(pool: &PgPool, id: Uuid, on: bool) -> Result<(), DomainError> {
+    let sql = if on {
+        "INSERT INTO inplace.nc_resharable (grant_id) VALUES ($1) ON CONFLICT DO NOTHING"
+    } else {
+        "DELETE FROM inplace.nc_resharable WHERE grant_id = $1"
+    };
+    sqlx::query(sql).bind(id).execute(pool).await.map_err(db)?;
+    Ok(())
+}
+
+/// Which of the grants `ids` have the share bit.
+pub async fn allowed(pool: &PgPool, ids: &[Uuid]) -> Result<Vec<Uuid>, DomainError> {
+    sqlx::query_scalar("SELECT grant_id FROM inplace.nc_resharable WHERE grant_id = ANY($1)")
+        .bind(ids)
+        .fetch_all(pool)
+        .await
+        .map_err(db)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Nobody hands out more than they hold: the order the gate relies on.
+    #[test]
+    fn a_role_covers_only_what_it_allows() {
+        assert!(covers(Role::Viewer, Role::Viewer));
+        assert!(!covers(Role::Viewer, Role::Contributor));
+        assert!(!covers(Role::Contributor, Role::Editor));
+        assert!(covers(Role::Editor, Role::Contributor));
+        for held in [
+            Role::Viewer,
+            Role::Contributor,
+            Role::Commenter,
+            Role::Editor,
+        ] {
+            assert!(!covers(held, Role::Owner));
+        }
+    }
+
+    // A token's or a mail address's grant is not a reshare: it could be a
+    // link that writes, or an account made on the way.
+    #[test]
+    fn only_users_and_groups_can_be_reshared_with() {
+        let id = Uuid::nil();
+        assert!(matches!(
+            Give::from_input(&SubjectInputDto::Token { id }, Role::Viewer),
+            Give::Other
+        ));
+        assert!(matches!(
+            Give::role(Subject::Token(id), Role::Viewer),
+            Give::Other
+        ));
+    }
+}
