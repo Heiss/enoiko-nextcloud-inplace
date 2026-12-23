@@ -57,6 +57,7 @@ pub mod sso;
 pub mod subscriptions;
 pub mod suspicious_login;
 pub mod text_preview;
+pub mod theming;
 pub mod totp;
 pub mod totp_api;
 pub mod trash;
@@ -218,6 +219,26 @@ pub fn start_background(state: Arc<crate::common::di::AppState>) {
                 if let Err(e) = suspicious_login::expire(&p).await {
                     tracing::warn!(target: "oxicloud::inplace", error = %e,
                         "sign-in history not expired");
+                }
+            }
+            tokio::time::sleep(ACTIVITY_TICK).await;
+        }
+    });
+    let (s, p) = (state.clone(), pool.clone());
+    tokio::spawn(async move {
+        let mut last_expiry = std::time::Instant::now() - ACTIVITY_EXPIRY;
+        loop {
+            match dav::contacts_interaction::drain(&s, &p).await {
+                Ok(n) if n > 0 => continue,
+                Ok(_) => {}
+                Err(e) => tracing::warn!(target: "oxicloud::inplace", error = %e,
+                    "recently contacted not updated"),
+            }
+            if last_expiry.elapsed() >= ACTIVITY_EXPIRY {
+                last_expiry = std::time::Instant::now();
+                if let Err(e) = dav::contacts_interaction::expire(&p).await {
+                    tracing::warn!(target: "oxicloud::inplace", error = %e,
+                        "recently contacted not expired");
                 }
             }
             tokio::time::sleep(ACTIVITY_TICK).await;

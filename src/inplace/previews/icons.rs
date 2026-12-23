@@ -67,10 +67,12 @@ pub fn redirect(mime: &str) -> Response {
 
 /// `/core/img/<group>/<name>.svg`
 pub async fn icon(Path((group, name)): Path<(String, String)>) -> Response {
-    let Some(svg) = name
-        .strip_suffix(".svg")
-        .and_then(|name| draw(&format!("{group}/{name}")))
-    else {
+    // The instance logo shares the address space (`crate::inplace::theming`).
+    let logo = crate::inplace::theming::picture(&group, &name).map(str::to_owned);
+    let Some(svg) = logo.or_else(|| {
+        name.strip_suffix(".svg")
+            .and_then(|name| draw(&format!("{group}/{name}")))
+    }) else {
         return StatusCode::NOT_FOUND.into_response();
     };
     (

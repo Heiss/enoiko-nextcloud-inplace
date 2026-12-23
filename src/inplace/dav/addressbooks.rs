@@ -35,7 +35,7 @@ const PREFIX: &str = "/remote.php/dav/addressbooks/users/";
 const DEFAULT_URI: &str = "contacts";
 const DEFAULT_NAME: &str = Name::Contacts.english();
 
-const RECENT: &str = "z-app-generated--contactsinteraction--recent";
+pub(in crate::inplace) const RECENT: &str = "z-app-generated--contactsinteraction--recent";
 const SYSTEM: &str = "z-server-generated--system";
 
 const RECENT_PRIVS: Privileges = &[
@@ -111,14 +111,21 @@ pub async fn handle(State(state): State<Arc<AppState>>, req: Request) -> Respons
             for b in &books.list {
                 out.push(view.book(b, &names).await);
             }
+            // "Recently contacted" is a real book once someone was
+            // contacted (`super::contacts_interaction`), listed above.
+            let recent_real = books.mapped.values().any(|u| u == RECENT);
             for name in [RECENT, SYSTEM] {
+                if name == RECENT && recent_real {
+                    continue;
+                }
                 out.push(synthetic_response(&uid, &home, name, language, &names));
             }
         }
         return super::multistatus_response(xml::multistatus(&out));
     };
 
-    if [RECENT, SYSTEM].contains(&book_uri.as_str()) {
+    let recent_real = books.mapped.values().any(|u| u == RECENT);
+    if book_uri == SYSTEM || (book_uri == RECENT && !recent_real) {
         if !object.is_empty() {
             return super::status(StatusCode::NOT_FOUND);
         }
@@ -154,6 +161,18 @@ pub async fn handle(State(state): State<Arc<AppState>>, req: Request) -> Respons
         let resp = view.book(b, &names).await;
         return super::multistatus_response(xml::multistatus(&[resp]));
     }
+    // Nextcloud lets the owner read "Recently contacted" and remove a card
+    // from it, nothing else.
+    if book_uri == RECENT {
+        let removing_card = req.method() == axum::http::Method::DELETE && !object.is_empty();
+        if !matches!(
+            req.method().as_str(),
+            "GET" | "HEAD" | "PROPFIND" | "REPORT"
+        ) && !removing_card
+        {
+            return super::status(StatusCode::FORBIDDEN);
+        }
+    }
     let rest = object.join("/");
     forward_with_stored_cards(&state, pool, req, id, &rest, &href).await
 }
@@ -173,7 +192,8 @@ async fn forward_with_stored_cards(
 ) -> Response {
     use super::{vcal_header, vcard};
     let get = req.method().as_str() == "GET" && !rest.is_empty();
-    let report = req.method().as_str() == "REPORT";
+    // A PROPFIND asking for address-data is answered like a REPORT.
+    let report = matches!(req.method().as_str(), "REPORT" | "PROPFIND");
     if !get && !report {
         return delegate::forward(state, Upstream::Card, req, id, rest, href).await;
     }
@@ -202,19 +222,27 @@ async fn forward_with_stored_cards(
     let Ok(bytes) = axum::body::to_bytes(body, delegate::MAX_REWRITE_BODY).await else {
         return super::status(StatusCode::INTERNAL_SERVER_ERROR);
     };
+    // Cards are stored by UID; a client may call one otherwise (`super::names`).
+    let renamed = super::names::all(pool, id).await;
+    let upstream_of = |name: &str| -> String {
+        renamed
+            .iter()
+            .find(|(_, n)| n.as_str() == name)
+            .map_or_else(|| name.to_owned(), |(up, _)| up.clone())
+    };
     let out = if get {
-        let uid = vcard::uid_of(rest).to_owned();
+        let uid = vcard::uid_of(&upstream_of(rest)).to_owned();
         let cards = vcard::load(pool, id, std::slice::from_ref(&uid)).await;
         cards.get(&uid).map(|c| vcard::render(c, v4))
     } else {
         let text = String::from_utf8_lossy(&bytes);
         let uids: Vec<String> = vcal_header::names_in(&text, href)
             .iter()
-            .map(|n| vcard::uid_of(n).to_owned())
+            .map(|n| vcard::uid_of(&upstream_of(n)).to_owned())
             .collect();
         let cards = vcard::load(pool, id, &uids).await;
         Some(vcard::restore_multistatus(&text, &cards, v4, |h| {
-            vcal_header::object_name(h, href)
+            vcal_header::object_name(h, href).map(|n| upstream_of(&n))
         }))
     };
     let Some(out) = out else {
@@ -255,14 +283,16 @@ async fn visible_books(
     let mut mapped = uris::list(pool, Kind::AddressBook, caller)
         .await
         .map_err(|e| fail("reading address-book URIs")(&e))?;
-    if !mapped.is_empty() {
+    // "Recently contacted" alone does not count: it is no book of the
+    // account's own making.
+    if mapped.values().any(|u| u != RECENT) {
         return Ok(Books { list, mapped });
     }
 
     let owner = caller.to_string();
     let oldest = list
         .iter()
-        .filter(|b| b.owner_id == owner)
+        .filter(|b| b.owner_id == owner && !mapped.contains_key(&b.id.parse().unwrap_or_default()))
         .min_by_key(|b| b.created_at);
     let id = match oldest {
         Some(b) => b.id.clone(),
@@ -290,6 +320,39 @@ async fn visible_books(
         .await
         .map_err(|e| fail("listing address books")(&e))?;
     Ok(Books { list, mapped })
+}
+
+/// The account's "Recently contacted" book, created and named the first
+/// time it is needed (`super::contacts_interaction`).
+pub(super) async fn recent_book(
+    state: &Arc<AppState>,
+    pool: &sqlx::PgPool,
+    owner: Uuid,
+) -> Result<Uuid, String> {
+    let mapped = uris::list(pool, Kind::AddressBook, owner)
+        .await
+        .map_err(|e| e.to_string())?;
+    if let Some((id, _)) = mapped.iter().find(|(_, u)| u.as_str() == RECENT) {
+        return Ok(*id);
+    }
+    let service = state
+        .contact_use_case
+        .as_ref()
+        .ok_or("contacts are not enabled")?;
+    let book = service
+        .create_address_book(CreateAddressBookDto {
+            name: "Recently contacted".into(),
+            owner_id: owner.to_string(),
+            description: None,
+            color: None,
+        })
+        .await
+        .map_err(|e| e.to_string())?;
+    let id: Uuid = book.id.parse().map_err(|_| "address book id".to_owned())?;
+    uris::insert(pool, Kind::AddressBook, id, owner, RECENT)
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(id)
 }
 
 /// The caller's address book named `uri` (Nextcloud's `contacts` when
@@ -368,6 +431,7 @@ impl View<'_> {
             None => None,
         };
         let privileges: Privileges = match shared {
+            None if uri == RECENT => RECENT_PRIVS,
             None => HOME,
             Some((_, true)) => ADDRESSBOOK_SHARED_RW,
             Some((_, false)) => ADDRESSBOOK_SHARED_RO,

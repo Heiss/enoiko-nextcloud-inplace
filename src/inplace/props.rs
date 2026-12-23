@@ -11,8 +11,11 @@
 //! * `oc:data-fingerprint` empty: Nextcloud only sets it after a backup
 //!   restore; empty means "no restore happened".
 //! * `nc:hidden` `false`, `nc:sharees` empty, `oc:comments-unread` `0`.
+//! * `nc:share-attributes` `[]`: shares here carry no attributes (no
+//!   "download disabled" on user shares); `nc:is-federated` empty: no
+//!   federation; `oc:tags` empty: the old per-user tags are not kept.
 //! * files: `oc:downloadURL` empty (no direct-download backend).
-//! * folders: `nc:rich-workspace` empty (no `Readme.md` workspace yet), and
+//! * folders: `nc:rich-workspace` and `nc:rich-workspace-file` empty (no `Readme.md` workspace yet), and
 //!   `nc:creation_time` `0`, Nextcloud's own "unknown", the same value
 //!   upstream writes for a file whose content claims no date.
 //!
@@ -40,13 +43,18 @@ fn write_common<W: std::io::Write>(xml: &mut Writer<W>) -> Result<(), String> {
     write_text_element(xml, "nc:hidden", "false")?;
     xml.write_event(Event::Empty(BytesStart::new("nc:sharees")))
         .map_err(|e| e.to_string())?;
-    write_text_element(xml, "oc:comments-unread", "0")
+    write_text_element(xml, "oc:comments-unread", "0")?;
+    write_text_element(xml, "nc:share-attributes", "[]")?;
+    write_text_element(xml, "nc:is-federated", "")?;
+    xml.write_event(Event::Empty(BytesStart::new("oc:tags")))
+        .map_err(|e| e.to_string())
 }
 
 /// The extra properties of a collection.
 pub fn write_folder_extras<W: std::io::Write>(xml: &mut Writer<W>) -> Result<(), String> {
     write_common(xml)?;
     write_text_element(xml, "nc:rich-workspace", "")?;
+    write_text_element(xml, "nc:rich-workspace-file", "")?;
     write_text_element(xml, "nc:creation_time", "0")
 }
 
@@ -142,6 +150,8 @@ mod tests {
             "<nc:is-mount-root>false<",
             "<nc:lock></nc:lock>",
             "<nc:sharees/>",
+            "<nc:share-attributes>[]<",
+            "<oc:tags/>",
         ] {
             assert!(folder.contains(both) && file.contains(both), "{both}");
         }
