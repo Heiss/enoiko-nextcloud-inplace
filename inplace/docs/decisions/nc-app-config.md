@@ -32,7 +32,8 @@ every rule that depends on one acted as the default.
 * A key that was never set has no row; deleting a key removes the row and
   the reader's default applies again.
 * `app_config::ACTED_ON` lists the keys the layer reads. The importer takes
-  over exactly those, so nothing looks in force that is not; a unit test
+  over exactly those, once, with the first account
+  ([import](importer-shares-last.md)), so nothing looks in force that is not; a unit test
   checks that the share code reads no key missing from the list.
 * First readers: the expiry of new shares (`shares::new_expiry`), Nextcloud's
   share manager rules for user and group shares and for links: a default
