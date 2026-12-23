@@ -115,7 +115,9 @@ def test_a_due_reminder_becomes_a_notification(alice, file, target):
     deadline = time.time() + 60
     while True:
         r = alice.get(url)
-        got = [n for n in data(r) if n["subjectRichParameters"]["name"]["id"] == str(fileid)]
+        # Alice may have others, of shares for example.
+        reminders = [n for n in data(r) if n["app"] == "files_reminders"]
+        got = [n for n in reminders if n["subjectRichParameters"]["name"]["id"] == str(fileid)]
         if got or time.time() > deadline:
             break
         time.sleep(1)
@@ -131,7 +133,7 @@ def test_a_due_reminder_becomes_a_notification(alice, file, target):
     assert [(a["type"], a["primary"]) for a in n["actions"]] == [("WEB", True)]
     # It is sent once, and none for a file in the trash.
     assert data(alice.get(f"{alice.base}{API}/{fileid}")) == {"dueDate": None}
-    assert str(gone) not in [x["subjectRichParameters"]["name"]["id"] for x in data(r)]
+    assert str(gone) not in [x["subjectRichParameters"]["name"]["id"] for x in reminders]
 
     # Clients poll with the ETag they have.
     assert alice.get(url, headers={"If-None-Match": r.headers["ETag"]}).status_code == 304

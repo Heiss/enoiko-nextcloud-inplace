@@ -8678,6 +8678,16 @@
                 }
               }
             }
+          },
+          "429": {
+            "description": "Too many wrong codes (`TotpLocked`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -8770,6 +8780,16 @@
           },
           "403": {
             "description": "Wrong code (`TotpInvalid`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many wrong codes (`TotpLocked`)",
             "content": {
               "application/json": {
                 "schema": {

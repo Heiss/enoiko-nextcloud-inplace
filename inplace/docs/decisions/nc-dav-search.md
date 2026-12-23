@@ -48,7 +48,8 @@ probe (`OPTIONS`, `GET`, `HEAD`) stays public. A refused foreign scope
 writes `nc_search.rejected`.
 
 At most 1000 results are returned whatever `nresults` asks, and they
-are rendered eight at a time.
+are rendered eight at a time. A query nested deeper than 64 elements is
+malformed.
 
 # Differences that stay
 

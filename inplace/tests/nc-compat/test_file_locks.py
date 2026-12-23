@@ -104,3 +104,32 @@ def test_capability(target):
     r = s.get(f"{target['base_url']}/ocs/v2.php/cloud/capabilities?format=json", headers=OCS)
     files = r.json()["ocs"]["data"]["capabilities"]["files"]
     assert files["locking"] == "1.0" and files["api-feature-lock-type"] is True
+
+
+def test_a_reader_cannot_lock(target):
+    """A lock keeps others from writing, so taking one needs the right to
+    write. Regression it would catch: only the lock itself was looked at."""
+    base = target["base_url"]
+    bob, alice = _session(target, "bob"), _session(target, "Alice")
+    alice_uid = target["users"]["Alice"]["login"]
+    d = f"lockro-{uuid.uuid4().hex[:8]}"
+    bob_file = f"{base}/remote.php/dav/files/bob/{d}/doc.txt"
+    assert bob.request("MKCOL", bob_file.rsplit("/", 1)[0]).status_code == 201
+    assert bob.put(bob_file, data=b"one").status_code == 201
+    try:
+        _share(target, "bob", "Alice", d, editor=False)
+        alice_file = f"{base}/remote.php/dav/files/{alice_uid}/{d}/doc.txt"
+        assert alice.request("PROPFIND", alice_file, headers={"Depth": "0"}).status_code == 207
+
+        r = alice.request("LOCK", alice_file, headers=USER_LOCK)
+        p = alice.request("PROPFIND", alice_file, headers={"Depth": "0"}, data=PROPS)
+        fid = _prop(p.text.replace("oc:fileid", "nc:fileid"), "fileid")
+        o = alice.put(f"{base}/ocs/v2.php/apps/files_lock/lock/{fid}?format=json", headers=OCS)
+        # The reference refuses too, as an error of its own.
+        reference = target.get("target") != "enoiko"
+        assert r.status_code == (500 if reference else 403), r.text
+        assert o.status_code == (500 if reference else 404), o.text
+        assert _prop(p.text, "lock") == ""
+        assert bob.put(bob_file, data=b"two").status_code == 204
+    finally:
+        bob.delete(bob_file.rsplit("/", 1)[0])

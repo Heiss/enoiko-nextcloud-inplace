@@ -85,7 +85,8 @@ The fork gets native TOTP for **password accounts**, in the layer:
   TotpInvalid` and does count.
 * **Enrolment API** `/api/auth/totp` (status, setup, confirm, disable,
   backup-codes), scope `security` like app passwords, so an app password
-  cannot switch TOTP off. Changes to an enabled setup take a current code.
+  cannot switch TOTP off. Changes to an enabled setup take a current code,
+  with as many wrong ones as at the sign-in, then `429 TotpLocked`.
 
 # Order of work
 

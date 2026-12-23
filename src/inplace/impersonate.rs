@@ -212,6 +212,20 @@ pub async fn impersonate(
             "Cannot impersonate yourself",
         ));
     }
+    // Upstream's rule for every change an administrator makes to an account:
+    // signing in as it allows all of them.
+    let outranks = super::provisioning::may_modify(&state, caller.id, target)
+        .await
+        .map_err(|e| AppError::internal_error(format!("impersonation rank: {e}")))?;
+    if !outranks {
+        return Err(deny(
+            caller.id,
+            target,
+            "rank",
+            StatusCode::FORBIDDEN,
+            "Insufficient permissions to impersonate user",
+        ));
+    }
     if user.last_login_at().is_none() {
         return Err(deny(
             caller.id,

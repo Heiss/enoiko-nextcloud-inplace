@@ -12200,6 +12200,10 @@ export type RegenerateTotpBackupCodesErrors = {
      * Wrong code (`TotpInvalid`)
      */
     403: ApiErrorBody;
+    /**
+     * Too many wrong codes (`TotpLocked`)
+     */
+    429: ApiErrorBody;
 };
 
 export type RegenerateTotpBackupCodesError = RegenerateTotpBackupCodesErrors[keyof RegenerateTotpBackupCodesErrors];
@@ -12250,6 +12254,10 @@ export type DisableTotpErrors = {
      * Wrong code (`TotpInvalid`)
      */
     403: ApiErrorBody;
+    /**
+     * Too many wrong codes (`TotpLocked`)
+     */
+    429: ApiErrorBody;
 };
 
 export type DisableTotpError = DisableTotpErrors[keyof DisableTotpErrors];

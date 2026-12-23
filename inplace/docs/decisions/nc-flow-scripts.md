@@ -57,6 +57,11 @@ Measured on the reference (35.0.4, `workflow_script` 6.1.0), pinned by
     and its program is started directly. One static program in a volume,
     `/scripts/scan %f`, is then enough. Pipes, redirections, variables and
     the like are refused when the rule is saved, not passed on as text.
+* **Values are variables**: the shell gets the line with
+  `${ENOIKO_FLOW_n}` in place of `%n` and the value in the command's
+  environment. In a longer quoted text, which may be a line for another
+  shell (`sh -c 'scan %f'`), the value is a quoted word, as on Nextcloud.
+  A line that hands an unquoted placeholder to `eval` is not supported.
 * **Commands do not see the server's environment**, which holds the
   database's address and the signing keys: only `PATH`, `HOME`, `LANG` and
   `TZ`. They start in an empty directory of their own that is deleted after

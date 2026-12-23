@@ -36,6 +36,9 @@ pub use size::Wanted;
 
 /// The largest document read for the picture inside.
 const DOCUMENT_LIMIT: u64 = 128 << 20;
+/// The largest picture read. One within upstream's limit of pixels is hardly
+/// ever this long.
+const PICTURE_LIMIT: u64 = 128 << 20;
 /// How much of a photo is read for its size.
 const START: u64 = 256 << 10;
 
@@ -207,11 +210,15 @@ async fn picture(
     wanted: Wanted,
     as_: Written,
 ) -> Option<(Written, Bytes)> {
+    if source.size > PICTURE_LIMIT {
+        return None;
+    }
     let blobs = &state.core.blob_handler;
     let head = start(state, source, START).await?;
     let mut full: Option<(u32, u32)> = blocking(move || shown(&head)).await;
     if full.is_none() && source.size > START {
         // The size can come after a long description of the colours.
+        let _turn = AT_ONCE.acquire().await.ok()?;
         let file = blobs.read_blob_bytes(&source.hash).await.ok()?;
         full = blocking(move || shown(&file)).await;
     }

@@ -27,6 +27,8 @@ Measured on the reference (35.0.4, files_lock 35.0.1):
 * Someone else's `PUT`, `DELETE`, `MOVE`, `LOCK` or `UNLOCK` is 423 with
   Sabre's `Locked` error and `d:lock-token-submitted`. The owner writes as
   usual.
+* Someone who may only read the file cannot lock it (500 with an exception,
+  over WebDAV and OCS).
 * PROPFIND gives `nc:lock` (`1` or empty) and the other properties.
 * `PUT` / `DELETE /ocs/v2.php/apps/files_lock/lock/{fileId}` lock and
   unlock over OCS.
@@ -48,7 +50,8 @@ Measured on the reference (35.0.4, files_lock 35.0.1):
 * The properties are added to a PROPFIND answer that asks for them, by
   `oc:fileid`, replacing the empty `nc:lock` upstream writes.
 * OCS lock and unlock check `Update` on the file through the
-  authorization engine; a file the caller may not change is 404.
+  authorization engine; a file the caller may not change is 404. A user
+  `LOCK` checks the same and answers 403.
 
 # Consequences
 

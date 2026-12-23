@@ -3409,7 +3409,8 @@ impl BlobHandler {
             }
         };
 
-        let mut data = Vec::with_capacity(expected_size);
+        // inplace seam: no content of any size in memory (src/inplace/limits.rs).
+        let mut data = Vec::with_capacity(crate::inplace::limits::held(expected_size)?);
         while let Some(chunk) = stream.next().await {
             let chunk = chunk.map_err(|e| {
                 DomainError::internal_error("Dedup", format!("Failed to read blob chunk: {}", e))
