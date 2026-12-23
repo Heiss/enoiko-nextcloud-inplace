@@ -364,6 +364,26 @@ async fn target_taken(pool: &PgPool, recipient: Uuid, target: &str) -> Result<bo
     Ok(row.is_some())
 }
 
+/// Whose quota a write into `drive` counts against: on Nextcloud the
+/// owner's, also when a recipient writes into a share. A drive that is no
+/// one's personal drive keeps upstream's rule (the caller's).
+/// Seam: the PUT of `interfaces::nextcloud::webdav_handler`.
+pub async fn quota_owner(state: &AppState, drive: Uuid, caller: Uuid) -> Uuid {
+    let Some(pool) = state.db_pool.as_deref() else {
+        return caller;
+    };
+    sqlx::query_scalar::<_, Option<Uuid>>(
+        "SELECT default_for_user FROM storage.drives WHERE id = $1 AND kind = 'personal'",
+    )
+    .bind(drive)
+    .fetch_optional(pool)
+    .await
+    .ok()
+    .flatten()
+    .flatten()
+    .unwrap_or(caller)
+}
+
 /// The mount `subpath` is in, and the rest of the path below its root.
 /// The longest target wins (a share may be placed inside a shared
 /// folder's target path only by its own recipient, but be exact anyway).
@@ -464,6 +484,19 @@ pub async fn enter(
         return Ok(Entered::Own(req, session, subpath, listing));
     };
     let mount = mount.clone();
+    let attributes = crate::inplace::share_attributes::load_one(state, mount.grant_id).await;
+    if crate::inplace::share_attributes::refuses(state, &method, attributes.as_ref()).await {
+        tracing::info!(
+            target: "audit",
+            event = "nc_share.rejected",
+            reason = "view_only",
+            caller_id = %session.user.id,
+            grant_id = %mount.grant_id,
+            method = %method,
+            "👮🏻‍♂️ download or copy below a view-only share refused",
+        );
+        return Ok(Entered::Done(crate::inplace::share_attributes::refusal()));
+    }
     if rest.is_empty() {
         match method.as_str() {
             "DELETE" => return hide(state, &session, &mount).await.map(Entered::Done),
@@ -526,12 +559,13 @@ pub async fn enter(
         (Some(file_name), _) => file_name,
         (None, _) => rest,
     };
-    let rules = rules_for(
+    let mut rules = rules_for(
         &session.raw_username,
         &session.user.username,
         &mount,
         at_root,
     );
+    rules.extend(attributes_rule(attributes.as_ref()));
     Ok(Entered::Inside(req, inner, inner_sub, Inside { rules }))
 }
 
@@ -758,6 +792,22 @@ struct Rule {
     from: Vec<u8>,
     to: Vec<u8>,
     once: bool,
+}
+
+/// `nc:share-attributes` below a share: the share's list
+/// (`crate::inplace::share_attributes`), where upstream writes `[]`.
+fn attributes_rule(stored: Option<&crate::inplace::share_attributes::Stored>) -> Option<Rule> {
+    let list = crate::inplace::share_attributes::prop(stored);
+    (list != "[]").then(|| {
+        rule(
+            "<nc:share-attributes>[]</nc:share-attributes>",
+            format!(
+                "<nc:share-attributes>{}</nc:share-attributes>",
+                crate::inplace::dav::xml::escape(&list)
+            ),
+            false,
+        )
+    })
 }
 
 fn rule(from: impl Into<Vec<u8>>, to: impl Into<Vec<u8>>, once: bool) -> Rule {
@@ -1097,10 +1147,10 @@ async fn mount_entry(
     )
     .await
     .ok()?;
-    let r = rewrite(
-        r,
-        rules_for(&session.raw_username, &session.user.username, m, true),
-    );
+    let mut rules = rules_for(&session.raw_username, &session.user.username, m, true);
+    let attributes = crate::inplace::share_attributes::load_one(state, m.grant_id).await;
+    rules.extend(attributes_rule(attributes.as_ref()));
+    let r = rewrite(r, rules);
     let body = axum::body::to_bytes(r.into_body(), 1 << 20).await.ok()?;
     let start = crate::inplace::multistatus::find_bytes(&body, b"<d:response>")?;
     let end = crate::inplace::multistatus::find_bytes(&body, b"</d:multistatus>")?;
@@ -1310,13 +1360,9 @@ mod tests {
             true,
         );
         let out = String::from_utf8(out).unwrap();
+        assert!(out.contains("<d:href>/remote.php/dav/files/Alice/Work/Shared%20(2)/</d:href>"));
         assert!(
-            out.contains("<d:href>/remote.php/dav/files/Alice/Work/Shared%20%282%29/</d:href>")
-        );
-        assert!(
-            out.contains(
-                "<d:href>/remote.php/dav/files/Alice/Work/Shared%20%282%29/in.txt</d:href>"
-            )
+            out.contains("<d:href>/remote.php/dav/files/Alice/Work/Shared%20(2)/in.txt</d:href>")
         );
         assert!(out.contains("<oc:owner-id>bob</oc:owner-id>"));
     }
