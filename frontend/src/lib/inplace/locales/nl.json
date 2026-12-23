@@ -116,5 +116,19 @@
 	"share.link_edit_failed": "Dat is niet gelukt. Misschien is de naam al in gebruik.",
 	"share.may_share_on": "Mag verder delen. Klik om dat te stoppen",
 	"share.may_share_off": "Mag niet verder delen. Klik om het toe te staan",
-	"share.not_yours": "Alleen de eigenaar kan dit delen."
+	"share.not_yours": "Alleen de eigenaar kan dit delen.",
+	"theming.title": "Naam en kleuren in de apps",
+	"theming.hint": "Wat de Nextcloud-apps op telefoons en computers van deze server tonen. Lege velden krijgen de standaardwaarde.",
+	"theming.name": "Naam",
+	"theming.slogan": "Slogan",
+	"theming.url": "Website",
+	"theming.imprint": "Juridische kennisgeving",
+	"theming.privacy": "Privacybeleid",
+	"theming.primary_color": "Hoofdkleur",
+	"theming.background_color": "Achtergrondkleur",
+	"theming.logo": "Logo",
+	"theming.background": "Achtergrondafbeelding",
+	"theming.default": "Standaard gebruiken",
+	"theming.save": "Naam en kleuren opslaan",
+	"theming.saved": "Opgeslagen. De apps tonen het zodra ze opnieuw verbinding maken."
 }

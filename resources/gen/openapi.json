@@ -3636,19 +3636,10 @@
           }
         ],
         "requestBody": {
+          "description": "The file, up to 5 MB",
           "content": {
-            "application/octet-stream": {
-              "schema": {
-                "type": "array",
-                "items": {
-                  "type": "integer",
-                  "format": "int32",
-                  "minimum": 0
-                }
-              }
-            }
-          },
-          "required": true
+            "application/octet-stream": {}
+          }
         },
         "responses": {
           "200": {

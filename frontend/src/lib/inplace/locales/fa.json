@@ -116,5 +116,19 @@
 	"share.link_edit_failed": "انجام نشد. شاید این نام قبلاً استفاده شده باشد.",
 	"share.may_share_on": "می‌تواند دوباره هم‌رسانی کند. برای جلوگیری کلیک کنید",
 	"share.may_share_off": "نمی‌تواند دوباره هم‌رسانی کند. برای اجازه دادن کلیک کنید",
-	"share.not_yours": "فقط مالک می‌تواند این را هم‌رسانی کند."
+	"share.not_yours": "فقط مالک می‌تواند این را هم‌رسانی کند.",
+	"theming.title": "نام و رنگ‌ها در برنامه‌ها",
+	"theming.hint": "آنچه برنامه‌های Nextcloud در تلفن‌ها و رایانه‌ها از این سرور نشان می‌دهند. فیلدهای خالی مقدار پیش‌فرض دارند.",
+	"theming.name": "نام",
+	"theming.slogan": "شعار",
+	"theming.url": "وب‌سایت",
+	"theming.imprint": "اطلاعیهٔ حقوقی",
+	"theming.privacy": "سیاست حفظ حریم خصوصی",
+	"theming.primary_color": "رنگ اصلی",
+	"theming.background_color": "رنگ پس‌زمینه",
+	"theming.logo": "نشان",
+	"theming.background": "تصویر پس‌زمینه",
+	"theming.default": "استفاده از پیش‌فرض",
+	"theming.save": "ذخیرهٔ نام و رنگ‌ها",
+	"theming.saved": "ذخیره شد. برنامه‌ها در اتصال بعدی آن را نشان می‌دهند."
 }

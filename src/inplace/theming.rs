@@ -649,7 +649,7 @@ fn kind_of(name: &str) -> Result<Kind, AppError> {
     put,
     path = "/api/admin/nextcloud/theming/{kind}",
     params(("kind" = String, Path, description = "`logo` or `background`")),
-    request_body(content = Vec<u8>, content_type = "application/octet-stream"),
+    request_body(content_type = "application/octet-stream", description = "The file, up to 5 MB"),
     responses(
         (status = 200, description = "The settings", body = ThemingStateDto),
         (status = 400, description = "Not a picture, or too large", body = ApiErrorBody),

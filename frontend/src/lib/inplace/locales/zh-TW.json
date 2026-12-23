@@ -116,5 +116,19 @@
 	"share.link_edit_failed": "無法完成，名稱可能已被使用。",
 	"share.may_share_on": "可以再次分享。點擊以禁止",
 	"share.may_share_off": "不可以再次分享。點擊以允許",
-	"share.not_yours": "只有擁有者可以分享此項目。"
+	"share.not_yours": "只有擁有者可以分享此項目。",
+	"theming.title": "應用程式中的名稱和顏色",
+	"theming.hint": "手機和電腦上的 Nextcloud 應用程式所顯示的此伺服器資訊。留空則使用預設值。",
+	"theming.name": "名稱",
+	"theming.slogan": "標語",
+	"theming.url": "網站",
+	"theming.imprint": "法律聲明",
+	"theming.privacy": "隱私權政策",
+	"theming.primary_color": "主要顏色",
+	"theming.background_color": "背景顏色",
+	"theming.logo": "標誌",
+	"theming.background": "背景圖片",
+	"theming.default": "使用預設值",
+	"theming.save": "儲存名稱和顏色",
+	"theming.saved": "已儲存。應用程式下次連線時會顯示。"
 }

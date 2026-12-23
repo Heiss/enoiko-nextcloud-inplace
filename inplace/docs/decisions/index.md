@@ -53,6 +53,7 @@
 * [Accounts that had TOTP in Nextcloud keep a second factor](nc-totp.md) - native TOTP for password accounts: login second step, enrolment, backup codes; the importer keeps the secrets; app passwords and OIDC unaffected.
 * [Nextcloud OAuth2 clients keep working against the fork](nc-oauth2.md) - authorize and token endpoints of the oauth2 app, measured on the reference; every grant is backed by an Enoiko app password.
 * [Administrators can impersonate an account](nc-impersonate.md) - Nextcloud's impersonate app: switch from the users table and back, its refusals and messages kept; audit lines for every attempt.
+* [What one request may cost, and what the layer checks beside its caller](layer-limits.md) - limits on the work a small request can cause, and acting for someone else.
 * [Accounts are told about sign-ins from unusual networks](nc-suspicious-login.md) - Nextcloud's suspicious_login: a rule over sixty days of sign-in history in place of its model; notification, mail and throttling as measured.
 * [Files can be sent to Paperless-ngx](nc-paperless.md) - Nextcloud's integration_paperless: its two OCS calls as measured, a settings card and a file menu entry; local addresses only when the operator allows them.
 * ["Import contacts" from a vCard file](nc-contacts-import.md) - the Contacts app's import call as measured, advertised through client_integration for the desktop client's file menu.
@@ -66,6 +67,7 @@
 * [File locks like Nextcloud's files_lock](nc-files-lock.md) - user locks over WebDAV and OCS, nc:lock properties, 423 for everyone but the owner.
 * [File properties the clients ask for are answered as Nextcloud does](nc-asked-props.md) - lock types, reminder dates, share attributes.
 * [The apps find a logo where the capabilities say](nc-theming-logo.md) - account header logo in the apps.
+* [The instance's own name, colours and logo reach the apps](nc-theming.md) - Nextcloud's theming settings, set on the appearance page and answered in the capabilities.
 * [Download limits of public links over files_downloadlimit](nc-download-limit.md) - Nextcloud's download-limit API over Enoiko's per-link cap.
 * [Recipients share on, and links take uploads, beside upstream's roles](nc-resharing-and-link-uploads.md) - The share bit and link rights in the layer, the one gate for both, and public.php/dav.
 * [Shares by mail as upstream links that remember their recipient](nc-share-by-mail.md) - sharebymail (shareType 4) over Enoiko's links.

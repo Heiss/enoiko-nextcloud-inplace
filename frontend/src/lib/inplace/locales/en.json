@@ -116,5 +116,19 @@
 	"share.link_edit_failed": "Could not be done. Perhaps the name is taken.",
 	"share.may_share_on": "May share it on. Click to stop that",
 	"share.may_share_off": "May not share it on. Click to allow it",
-	"share.not_yours": "Only the owner can share this."
+	"share.not_yours": "Only the owner can share this.",
+	"theming.title": "Name and colours in the apps",
+	"theming.hint": "What the Nextcloud apps on phones and computers show of this server. Empty fields have the default.",
+	"theming.name": "Name",
+	"theming.slogan": "Slogan",
+	"theming.url": "Website",
+	"theming.imprint": "Legal notice",
+	"theming.privacy": "Privacy policy",
+	"theming.primary_color": "Main colour",
+	"theming.background_color": "Background colour",
+	"theming.logo": "Logo",
+	"theming.background": "Background picture",
+	"theming.default": "Use default",
+	"theming.save": "Save name and colours",
+	"theming.saved": "Saved. The apps show it the next time they connect."
 }

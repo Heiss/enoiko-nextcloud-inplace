@@ -8,6 +8,8 @@
 	import { useAsyncAction } from '$lib/composables/useAsyncAction.svelte';
 	import { t } from '$lib/i18n/index.svelte';
 	import { errorMessage } from '$lib/utils/errors';
+	// inplace seam: name and colours in the Nextcloud apps.
+	import ThemingCard from '$lib/inplace/ThemingCard.svelte';
 
 	let appearance = $state<AppearanceDto | null>(null);
 	let selected = $state('');
@@ -145,6 +147,7 @@
 			{/if}
 		</form>
 	{:else}<p role="status">{t('common.loading', 'Loading…')}</p>{/if}
+	<ThemingCard />
 </div>
 
 <style>
