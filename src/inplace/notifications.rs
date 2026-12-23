@@ -229,6 +229,9 @@ struct Words {
     action: Option<&'static str>,
     /// Where the action leads, when not to `link`.
     action_link: Option<String>,
+    /// An OCS address answered by `POST` (Accept) or `DELETE` (Decline),
+    /// as a pending remote share is.
+    answers: Option<String>,
     /// Whether the plain subject writes the user as `@name`.
     at: bool,
     /// The subject of a notification that has no rich one.
@@ -265,6 +268,7 @@ async fn words(pool: &PgPool, base: &str, n: &Notification, language: &str) -> O
                     "View file"
                 }),
                 action_link: None,
+                answers: None,
                 plain: None,
                 at: false,
                 message: None,
@@ -272,6 +276,7 @@ async fn words(pool: &PgPool, base: &str, n: &Notification, language: &str) -> O
         }
         super::dav::comments::MENTION_KIND => Some(mention_words(base, &n.payload)?),
         super::suspicious_login::KIND => Some(suspicious_words(&n.payload, language)),
+        super::federation::incoming::KIND => Some(remote_share_words(base, &n.payload)?),
         kind::SHARE_GRANTED => {
             let p: SharegrantedPayload = serde_json::from_value(n.payload.clone()).ok()?;
             // Measured: Nextcloud announces files and folders only.
@@ -305,6 +310,7 @@ async fn words(pool: &PgPool, base: &str, n: &Notification, language: &str) -> O
                 link: format!("{base}/shared-with-me"),
                 action: None,
                 action_link: None,
+                answers: None,
                 plain: None,
                 at: false,
                 message: None,
@@ -366,6 +372,7 @@ fn mention_words(base: &str, p: &Value) -> Option<Words> {
         link,
         action: Some("Go to file"),
         action_link: None,
+        answers: None,
         plain: None,
         at: true,
         message: Some((plain, rich, Value::Object(params))),
@@ -374,6 +381,43 @@ fn mention_words(base: &str, p: &Value) -> Option<Words> {
 
 /// Nextcloud's warning about a sign-in from an unusual address; it sets
 /// only the parsed lines, so the rich ones are empty.
+/// A share another server made, waiting for an answer, as the reference
+/// words it: the sender by cloud id, Accept and Decline on the pending
+/// share (decision `nc-federation.md`).
+fn remote_share_words(base: &str, p: &Value) -> Option<Words> {
+    let id = p
+        .get("remote_share_id")
+        .and_then(Value::as_i64)?
+        .to_string();
+    let sender = param(p, "sender");
+    let user = sender.rsplit_once('@').map_or(sender, |(u, _)| u);
+    Some(Words {
+        app: "files_sharing",
+        object_type: "remote_share",
+        object_id: id.clone(),
+        subject: "You received {share} as a remote share from {user}",
+        params: vec![
+            (
+                "share",
+                json!({ "type": "pending-federated-share", "id": id, "name": param(p, "name") }),
+            ),
+            (
+                "user",
+                json!({ "type": "user", "id": user, "name": sender, "server": param(p, "server") }),
+            ),
+        ],
+        link: String::new(),
+        action: None,
+        action_link: None,
+        answers: Some(format!(
+            "{base}/ocs/v2.php/apps/files_sharing/api/v1/remote_shares/pending/{id}"
+        )),
+        at: true,
+        plain: None,
+        message: None,
+    })
+}
+
 fn suspicious_words(p: &Value, language: &str) -> Words {
     let ip = param(p, "ip").to_owned();
     Words {
@@ -385,6 +429,7 @@ fn suspicious_words(p: &Value, language: &str) -> Words {
         link: String::new(),
         action: Some(super::suspicious_login::OPEN),
         action_link: Some(super::suspicious_login::lookup_link(&ip)),
+        answers: None,
         plain: Some("New login detected"),
         at: false,
         message: Some((
@@ -431,7 +476,7 @@ impl Words {
             .iter()
             .map(|(k, v)| ((*k).to_owned(), v.clone()))
             .collect();
-        let actions: Vec<Value> = self
+        let mut actions: Vec<Value> = self
             .action
             .iter()
             .map(|label| {
@@ -439,6 +484,16 @@ impl Words {
                 json!({ "label": language::phrase(language, label), "link": link, "type": "WEB", "primary": true })
             })
             .collect();
+        if let Some(link) = &self.answers {
+            for (label, kind, primary) in [("Accept", "POST", true), ("Decline", "DELETE", false)] {
+                actions.push(json!({
+                    "label": language::phrase(language, label),
+                    "link": link,
+                    "type": kind,
+                    "primary": primary,
+                }));
+            }
+        }
         json!({
             "notification_id": id,
             "app": self.app,
@@ -644,6 +699,7 @@ mod tests {
             link: "https://x/files/1".into(),
             action: Some("View file"),
             action_link: None,
+            answers: None,
             plain: None,
             at: false,
             message: None,

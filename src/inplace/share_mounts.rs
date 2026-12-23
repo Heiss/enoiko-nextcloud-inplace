@@ -938,6 +938,31 @@ impl Listing {
     }
 }
 
+/// Append rendered `<d:response>`s to a multistatus (remote mounts in a
+/// listing, `federation::mount`).
+pub(crate) fn append_entries(r: Response<Body>, entries: Vec<u8>) -> Response<Body> {
+    if entries.is_empty() || r.status() != StatusCode::MULTI_STATUS {
+        return r;
+    }
+    let mut close = entries;
+    close.extend_from_slice(b"</d:multistatus>");
+    rewrite(r, vec![rule("</d:multistatus>", close, true)])
+}
+
+/// Fold the ETags of mounts below a listing (`(subpath, etag)`) into
+/// their ancestors' ETags, as [`Listing::append`] does for share mounts.
+pub(crate) fn fold_etags(
+    r: Response<Body>,
+    root: String,
+    etags: Vec<(String, String)>,
+) -> Response<Body> {
+    if etags.is_empty() || r.status() != StatusCode::MULTI_STATUS {
+        return r;
+    }
+    let folder = Folder { root, etags };
+    crate::inplace::multistatus::map_responses(r, move |block| folder.fold(block))
+}
+
 /// The ETags of the mounts below a listing, keyed by target subpath.
 struct Folder {
     /// `{base}/remote.php/dav/files/{user}/`, encoded as hrefs are.
