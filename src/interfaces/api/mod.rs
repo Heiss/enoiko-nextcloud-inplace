@@ -436,6 +436,8 @@ use crate::interfaces::middleware::server_status::{HeaderPayload, ProgressHeader
         crate::inplace::link_web::get_link_access,
         crate::inplace::link_web::set_link_access,
         crate::inplace::link_web::get_public_link_rights,
+        crate::inplace::share_web::get_sharing,
+        crate::inplace::share_web::set_may_share,
         // inplace seam: TOTP enrolment (src/inplace/totp_api.rs).
         crate::inplace::totp_api::get_totp,
         crate::inplace::totp_api::setup_totp,
@@ -617,6 +619,8 @@ use crate::interfaces::middleware::server_status::{HeaderPayload, ProgressHeader
             crate::inplace::link_rights::LinkAccess,
             crate::inplace::link_web::LinkAccessDto,
             crate::inplace::link_web::PublicLinkRightsDto,
+            crate::inplace::share_web::MayShareDto,
+            crate::inplace::share_web::SharingDto,
             // inplace seam: TOTP enrolment DTOs.
             crate::inplace::totp_api::TotpStatusDto,
             crate::inplace::totp_api::TotpSetupDto,

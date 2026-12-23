@@ -378,3 +378,105 @@ def test_uploads_of_one_name_at_once_are_all_kept(target, alice, folder):
     assert set(codes) == {201}
     names = _names(alice, folder)
     assert len([n for n in names if n.startswith("/same")]) == 8, names
+
+
+class Parts:
+    """A file sent in parts, by whoever has the link."""
+
+    def __init__(self, base, link):
+        self.name = f"web-file-upload-{uuid.uuid4().hex}"
+        self.token = link["token"]
+        self.root = f"{base}/public.php/dav/uploads/{self.token}/{self.name}"
+        self.files = f"{base}/public.php/dav/files/{self.token}"
+
+    def do(self, method, path="", **headers):
+        body = headers.pop("body", None)
+        return requests.request(method, self.root + path, data=body,
+                                headers={k.replace("_", "-"): v for k, v in headers.items()})
+
+    def send(self, *parts):
+        assert self.do("MKCOL").status_code == 201
+        for n, part in enumerate(parts, 1):
+            assert self.do("PUT", f"/{n}", body=part).status_code == 201
+        return self
+
+    def finish(self, to, **headers):
+        return self.do("MOVE", "/.file", Destination=self.files + to, **headers).status_code
+
+
+def test_a_large_file_in_parts(target, alice, folder):
+    base = target["base_url"]
+    v, link = _visitor(alice, folder, permissions=31)
+    parts = Parts(base, link).send(b"a" * 3000, b"b" * 5)
+    r = parts.do("PROPFIND", Depth="1")
+    assert r.status_code == 207
+    hrefs = re.findall("<d:href>([^<]*)", r.text)
+    # What a visitor resumes from: which parts are there, under their address.
+    assert any(h.endswith(f"/uploads/{link['token']}/{parts.name}/1") for h in hrefs), hrefs
+    assert not any("remote.php" in h or "link-" in h for h in hrefs)
+    assert parts.do("GET", "/1").status_code == 405
+    assert parts.finish("/big.bin", OC_Total_Length="9") == 400
+    assert parts.finish("/big.bin", OC_Total_Length="3005") == 201
+    assert alice.dav("GET", f"{folder}/big.bin").content == b"a" * 3000 + b"b" * 5
+    assert parts.do("PROPFIND", Depth="0").status_code == 404
+    # An existing file is replaced where the link may change it.
+    assert Parts(base, link).send(b"new").finish("/f.txt") == 204
+    assert alice.dav("GET", f"{folder}/f.txt").content == b"new"
+    assert Parts(base, link).send(b"x").finish("/f.txt", Overwrite="F") == 412
+    assert alice.dav("GET", f"{folder}/f.txt").content == b"new"
+    # Given up.
+    gone = Parts(base, link).send(b"x")
+    assert gone.do("DELETE").status_code == 204
+    assert gone.do("DELETE").status_code == 404
+
+
+def test_parts_for_an_upload_only_link(target, alice, folder):
+    base = target["base_url"]
+    _, link = _visitor(alice, folder, permissions=4)
+    assert Parts(base, link).send(b"new").finish("/f.txt") == 201
+    assert Parts(base, link).send(b"hers").finish("/n.txt", X_NC_Nickname="J%C3%B6") == 201
+    assert alice.dav("GET", f"{folder}/f.txt").content == b"original"
+    assert _names(alice, folder)[:2] == ["/Jö/", "/f (2).txt"]
+    assert alice.dav("GET", f"{folder}/Jö/n.txt").content == b"hers"
+
+
+def test_parts_do_no_more_than_the_link_allows(target, alice, folder):
+    base = target["base_url"]
+    before = _names(alice, folder)
+    for bits, to in ((17, "/new.txt"), (17, "/f.txt"), (21, "/f.txt"), (19, "/new.txt")):
+        _, link = _visitor(alice, folder, permissions=bits)
+        parts = Parts(base, link)
+        # Nextcloud takes the parts of any link and refuses at the end.
+        if parts.do("MKCOL").status_code == 201:
+            assert parts.do("PUT", "/1", body=b"x").status_code == 201
+        assert parts.finish(to) in (403, 404), bits
+    _, link = _visitor(alice, f"{folder}/sub", permissions=31)
+    for out in ("/../f.txt", "/%2e%2e/f.txt"):
+        assert Parts(base, link).send(b"x").finish(out) >= 400
+    assert _names(alice, folder) == before
+    assert alice.dav("GET", f"{folder}/f.txt").content == b"original"
+    _, link = _visitor(alice, folder, permissions=31, password="Nc-compat-link-9!")
+    assert Parts(base, link).do("MKCOL").status_code == 401
+
+
+def test_parts_belong_to_one_link(target, alice, folder):
+    """On Nextcloud they belong to the owner, whose other links reach them."""
+    _signed_in(target, OWNER)
+    base = target["base_url"]
+    _, one = _visitor(alice, folder, permissions=31)
+    _, two = _visitor(alice, folder, permissions=31)
+    mine = Parts(base, one).send(b"secret")
+    other = Parts(base, two)
+    other.root = other.root.replace(other.name, mine.name)
+    assert other.do("PROPFIND", Depth="1").status_code == 404
+    assert other.finish("/taken.txt") == other.do("DELETE").status_code == 404
+    own = f"{base}/remote.php/dav/uploads/{alice.login}/own-{uuid.uuid4().hex}"
+    assert alice.s.request("MKCOL", own).status_code == 201
+    other.root = other.root.replace(mine.name, own.rsplit("/", 1)[1])
+    assert other.do("PROPFIND", Depth="1").status_code == 404
+    for name in ("..", ".x", "a%2Fb", "a%5Cb"):
+        other.root = f"{base}/public.php/dav/uploads/{two['token']}/{name}"
+        assert other.do("MKCOL").status_code >= 400
+    # A link that takes nothing does not keep anything either.
+    _, look = _visitor(alice, folder)
+    assert Parts(base, look).do("MKCOL").status_code == 403

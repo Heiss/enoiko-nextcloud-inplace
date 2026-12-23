@@ -12,7 +12,7 @@
 	import { fileDownloadUrl } from '$lib/api/endpoints/files';
 	import { folderZipUrl } from '$lib/api/endpoints/folders';
 	import { fetchSharedWithMe, type IncomingGrantItem } from '$lib/api/endpoints/grants';
-	import type { FileItem, FolderItem } from '$lib/api/types';
+	import type { FileItem, FolderItem, ItemType } from '$lib/api/types';
 	import { lazyComponent } from '$lib/composables/lazyComponent.svelte';
 	import { useOwnerCache } from '$lib/composables/useOwnerCache.svelte';
 	import ResourceList, {
@@ -270,6 +270,14 @@
 	// folders show "Download as ZIP" (server-side archive). Two entries
 	// with `visible?` predicates rather than one label that changes,
 	// so the `.icon` reads correctly per kind too.
+	// inplace seam: passing a share on, where its owner allows it.
+	const shareDialog = lazyComponent(() => import('$lib/components/ShareDialog.svelte'));
+	let shareOpen = $state(false);
+	let shareTarget = $state<{ id: string; name: string; kind: ItemType } | null>(null);
+	$effect(() => {
+		if (shareOpen) void shareDialog.load();
+	});
+
 	const contextActions: ContextAction[] = [
 		// "Open parent folder", from the shared factory — the same entry
 		// `/files`, `/recent`, `/favorites` and `/changes` carry, and the only
@@ -295,6 +303,15 @@
 			icon: 'download',
 			visible: (item) => !isFile(item),
 			run: downloadItem
+		},
+		{
+			key: 'share',
+			label: t('files.share', 'Share'),
+			icon: 'share-alt',
+			run: (item) => {
+				shareTarget = { id: item.id, name: item.name, kind: isFile(item) ? 'file' : 'folder' };
+				shareOpen = true;
+			}
 		}
 	];
 
@@ -322,6 +339,11 @@
 			{t('upgrade.banner_cta', 'Upgrade')}
 		</a>
 	</div>
+{/if}
+
+{#if shareDialog.component}
+	{@const ShareDialog = shareDialog.component}
+	<ShareDialog bind:open={shareOpen} item={shareTarget} />
 {/if}
 
 <ResourceList
