@@ -5,6 +5,7 @@
 //! reach it only through the seams registered in
 //! `inplace/docs/progress/seams.md`.
 
+pub mod account_removal;
 pub mod activity;
 mod admin_password;
 mod bulk_upload;
@@ -15,6 +16,7 @@ mod dashboard;
 pub mod dav;
 mod direct_editing;
 pub mod download_limit;
+pub mod file_api;
 pub mod file_locks;
 pub mod files;
 pub mod flow;

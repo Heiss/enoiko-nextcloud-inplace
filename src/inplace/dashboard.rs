@@ -635,7 +635,7 @@ fn list_param(uri: &Uri, headers: &HeaderMap, body: &[u8], name: &str) -> Vec<St
 
 /// Nextcloud keeps widget ids of letters, digits, `-`, `_` and `.`, each
 /// once.
-fn sanitized(list: Vec<String>) -> Vec<String> {
+pub(super) fn sanitized(list: Vec<String>) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for id in list {
         let ok = !id.is_empty()

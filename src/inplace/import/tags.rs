@@ -72,7 +72,7 @@ pub async fn import(
 
 /// Bring over the tags that are not here yet. Returns Nextcloud's id →
 /// Enoiko's; `None` for a tag deleted in Enoiko, which does not come back.
-async fn tags(src: &Source, dst: &Target) -> Result<HashMap<i64, Option<i64>>, String> {
+pub(super) async fn tags(src: &Source, dst: &Target) -> Result<HashMap<i64, Option<i64>>, String> {
     let mut known: HashMap<i64, Option<i64>> =
         sqlx::query_as::<_, (i64, Option<i64>)>("SELECT nc_id, tag_id FROM inplace.nc_import_tags")
             .fetch_all(dst.pool.as_ref())

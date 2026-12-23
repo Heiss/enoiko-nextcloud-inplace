@@ -3031,6 +3031,13 @@ export type FileDto = {
     updated_by?: string | null;
 };
 
+export type FileReminderDto = {
+    /**
+     * Absent when there is none.
+     */
+    due_at?: string | null;
+};
+
 /**
  * Single crumb in the walk from the drive root (or share-boundary) down
  * to the leaf. Present only for ancestors the caller has Read on; the
@@ -4121,6 +4128,18 @@ export type MoveToTrashRequest = {
  * and nothing else.
  */
 export type Mutates = 'never' | 'always' | 'on_repair_only';
+
+export type NextcloudFileDto = {
+    /**
+     * Absent for a folder.
+     */
+    file_id?: string | null;
+    /**
+     * The folder to show: the one itself, or the one the file is in. Absent
+     * when the caller may see the file but not its folder.
+     */
+    folder_id?: string | null;
+};
 
 /**
  * Wire shape for one notification row. `payload` stays a raw JSON
@@ -5493,6 +5512,8 @@ export type RegistrationDto = {
     enabled: boolean;
 };
 
+export type ReminderTarget = 'file' | 'folder';
+
 /**
  * DTO for file rename requests.
  *
@@ -6499,6 +6520,13 @@ export type SessionsPageDto = {
     sessions: Array<SessionSummaryDto>;
 };
 
+export type SetFileReminderDto = {
+    /**
+     * In the future.
+     */
+    due_at: string;
+};
+
 /**
  * DTO for the one-time initial admin setup endpoint (`/api/setup`).
  * Available only when the system is not yet initialized (no admin exists).
@@ -7348,7 +7376,92 @@ export type UpdatePlaylistDto = {
     name?: string | null;
 };
 
+/**
+ * Partial-update body for `PATCH /api/auth/me/profile` (PR 24).
+ *
+ * Each field is **optional**:
+ * - **absent** → no change to that field.
+ * - **present** → set / claim.
+ *
+ * **Username is claim-once, immutable.** This endpoint accepts
+ * `username` only when the caller currently has none — passing it
+ * when one is already claimed is rejected with `409 UsernameImmutable`.
+ * The immutability avoids the NextCloud / DAV client breakage that
+ * would otherwise come from renaming (paths under
+ * `/remote.php/dav/files/{user}/…` and the `verify_url_user` check
+ * both bake the username in as a stable identifier). If a user really
+ * typoed their handle and needs to fix it, an admin override is the
+ * escape hatch.
+ *
+ * **Given / family name** are freely settable. Any non-empty value
+ * replaces the current one. Clearing back to `None` is out of scope
+ * for v1.
+ *
+ * **OIDC-linked users are rejected wholesale with 403** — their
+ * profile fields are managed at the IdP. The IdP is the source of
+ * truth; mirroring writes here would just create a divergence.
+ */
 export type UpdateProfileDto = {
+    /**
+     * New last/family name. Same semantics as `given_name`.
+     */
+    family_name?: string | null;
+    /**
+     * New first/given name. Any non-empty value sets/replaces the
+     * current value. Absent → no change.
+     */
+    given_name?: string | null;
+    /**
+     * Whether to receive an email when someone shares a resource with
+     * the user. Absent → no change (existing setting preserved). Pass
+     * `true` to opt in, `false` to opt out. Honored only on the
+     * plain-notification path; magic-link first-invitations to externals
+     * always send.
+     */
+    notify_on_share?: boolean | null;
+    /**
+     * New preferred locale (BCP-47 shape, e.g. `"fr"`, `"zh-TW"`).
+     * Must resolve against the server's `LocaleRegistry` — unknown
+     * codes are rejected with 400. Pass an empty string to clear the
+     * preference back to the server default (the application layer
+     * normalises `""` → `None`).
+     */
+    preferred_locale?: string | null;
+    /**
+     * Partial patch into the opaque UI preferences bag. **Must be a
+     * JSON object.** Applied via a SHALLOW merge on the server:
+     * keys present here overwrite existing top-level keys; keys not
+     * present survive. A key value of `null` REMOVES that key from
+     * the bag (implemented via `jsonb_strip_nulls` after the merge).
+     *
+     * Example: current bag `{"a":1,"b":2}`, patch `{"b":3,"c":4}`
+     * → merged `{"a":1,"b":3,"c":4}`. Patch `{"a":null}` → `{"b":2}`.
+     *
+     * Absent → no change to the bag. This is a UI-only surface;
+     * server never inspects the keys.
+     *
+     * `#[schema(value_type = Option<Object>)]`: see
+     * `drive_dto.rs::policies` for the full rationale — tightens the
+     * emitted schema from "any JSON value" to "an object with
+     * unknown keys", so inbound-DTO TS SDK consumers get an optional
+     * `{ [key: string]: unknown }` instead of an optional `unknown`.
+     */
+    ui_preferences?: {
+        [key: string]: unknown;
+    } | null;
+    /**
+     * Handle to claim (2-64 chars, `[A-Za-z0-9._-]+`, no `@`).
+     * Accepted only when the caller currently has no username. Once
+     * claimed the handle is permanent for the lifetime of the
+     * account; subsequent attempts to set or change it via this
+     * endpoint are rejected with 409. Admin override (via the
+     * admin-create-user / admin-update-user surface, future PR) is
+     * the escape hatch for genuine typos.
+     */
+    username?: string | null;
+};
+
+export type UpdateProfileFieldsDto = {
     fields: Array<ChangeProfileFieldDto>;
 };
 
@@ -15194,6 +15307,192 @@ export type TranslateResponses = {
 
 export type TranslateResponse = TranslateResponses[keyof TranslateResponses];
 
+export type FindNextcloudFolderData = {
+    body?: never;
+    path?: never;
+    query: {
+        /**
+         * A folder's path in Nextcloud, `/Documents/2026`.
+         */
+        dir: string;
+    };
+    url: '/api/nextcloud/files';
+};
+
+export type FindNextcloudFolderErrors = {
+    /**
+     * Not signed in
+     */
+    401: ApiErrorBody;
+    /**
+     * No folder the caller may see
+     */
+    404: ApiErrorBody;
+};
+
+export type FindNextcloudFolderError = FindNextcloudFolderErrors[keyof FindNextcloudFolderErrors];
+
+export type FindNextcloudFolderResponses = {
+    /**
+     * Where it is
+     */
+    200: NextcloudFileDto;
+};
+
+export type FindNextcloudFolderResponse = FindNextcloudFolderResponses[keyof FindNextcloudFolderResponses];
+
+export type FindNextcloudFileData = {
+    body?: never;
+    path: {
+        /**
+         * Nextcloud's file id
+         */
+        nc_id: number;
+    };
+    query?: never;
+    url: '/api/nextcloud/files/{nc_id}';
+};
+
+export type FindNextcloudFileErrors = {
+    /**
+     * Not signed in
+     */
+    401: ApiErrorBody;
+    /**
+     * Nothing the caller may see
+     */
+    404: ApiErrorBody;
+};
+
+export type FindNextcloudFileError = FindNextcloudFileErrors[keyof FindNextcloudFileErrors];
+
+export type FindNextcloudFileResponses = {
+    /**
+     * Where it is
+     */
+    200: NextcloudFileDto;
+};
+
+export type FindNextcloudFileResponse = FindNextcloudFileResponses[keyof FindNextcloudFileResponses];
+
+export type DeleteFileReminderData = {
+    body?: never;
+    path: {
+        /**
+         * `file` or `folder`
+         */
+        kind: ReminderTarget;
+        /**
+         * Its id
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/api/nextcloud/reminders/{kind}/{id}';
+};
+
+export type DeleteFileReminderErrors = {
+    /**
+     * Not signed in
+     */
+    401: ApiErrorBody;
+    /**
+     * Nothing the caller may see
+     */
+    404: ApiErrorBody;
+};
+
+export type DeleteFileReminderError = DeleteFileReminderErrors[keyof DeleteFileReminderErrors];
+
+export type DeleteFileReminderResponses = {
+    /**
+     * There is none now
+     */
+    204: void;
+};
+
+export type DeleteFileReminderResponse = DeleteFileReminderResponses[keyof DeleteFileReminderResponses];
+
+export type GetFileReminderData = {
+    body?: never;
+    path: {
+        /**
+         * `file` or `folder`
+         */
+        kind: ReminderTarget;
+        /**
+         * Its id
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/api/nextcloud/reminders/{kind}/{id}';
+};
+
+export type GetFileReminderErrors = {
+    /**
+     * Not signed in
+     */
+    401: ApiErrorBody;
+    /**
+     * Nothing the caller may see
+     */
+    404: ApiErrorBody;
+};
+
+export type GetFileReminderError = GetFileReminderErrors[keyof GetFileReminderErrors];
+
+export type GetFileReminderResponses = {
+    /**
+     * The caller's reminder, if any
+     */
+    200: FileReminderDto;
+};
+
+export type GetFileReminderResponse = GetFileReminderResponses[keyof GetFileReminderResponses];
+
+export type SetFileReminderData = {
+    body: SetFileReminderDto;
+    path: {
+        /**
+         * `file` or `folder`
+         */
+        kind: ReminderTarget;
+        /**
+         * Its id
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/api/nextcloud/reminders/{kind}/{id}';
+};
+
+export type SetFileReminderErrors = {
+    /**
+     * The date is not in the future
+     */
+    400: ApiErrorBody;
+    /**
+     * Not signed in
+     */
+    401: ApiErrorBody;
+    /**
+     * Nothing the caller may see
+     */
+    404: ApiErrorBody;
+};
+
+export type SetFileReminderError = SetFileReminderErrors[keyof SetFileReminderErrors];
+
+export type SetFileReminderResponses = {
+    /**
+     * Set, in place of an earlier one
+     */
+    200: FileReminderDto;
+};
+
+export type SetFileReminderResponse = SetFileReminderResponses[keyof SetFileReminderResponses];
+
 export type ListNotificationsData = {
     body?: never;
     path?: never;
@@ -16457,7 +16756,7 @@ export type GetOwnProfileResponses = {
 export type GetOwnProfileResponse = GetOwnProfileResponses[keyof GetOwnProfileResponses];
 
 export type UpdateOwnProfileData = {
-    body: UpdateProfileDto;
+    body: UpdateProfileFieldsDto;
     path?: never;
     query?: never;
     url: '/api/profile';

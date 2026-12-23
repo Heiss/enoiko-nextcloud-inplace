@@ -10,7 +10,7 @@ use uuid::Uuid;
 use super::report::Report;
 use super::source::{Arg, Source};
 use super::target::Target;
-use super::{activity, comments, files, oauth, pim, two_factor};
+use super::{activity, comments, files, flow, oauth, pim, two_factor};
 use crate::application::ports::auth_ports::AppPasswordStoragePort;
 use crate::application::ports::scope_ports::{Scope, ScopeSet};
 use crate::domain::entities::app_password::{AppPassword, AppPasswordOrigin};
@@ -214,6 +214,10 @@ pub async fn import(
     files::import(src, dst, &acc.uid, id, &drive.drive, &mut rep).await?;
     pim::import(src, dst, &acc.uid, id, &mut rep).await?;
     online_status(src, dst, &acc.uid, id).await?;
+    dashboard(src, dst, &acc.uid, id).await?;
+    let rules = flow::import(src, dst, flow::Owner::Account(&acc.uid, id), None).await?;
+    rep.tag_rules = rules.rules;
+    rep.notes.extend(rules.notes);
     comments::import(src, dst, &acc.uid, id, &mut rep).await?;
     activities(src, dst, &acc.uid, id, &mut rep).await?;
     left_behind(src, &acc, &mut rep).await?;
@@ -302,19 +306,7 @@ async fn remove(pool: &PgPool, user: Uuid) -> Result<(), sqlx::Error> {
     .bind(user)
     .execute(&mut *tx)
     .await?;
-    // They would go with the account, but only after it had been taken out of
-    // each as author, one by one.
-    sqlx::query(
-        "DELETE FROM storage.files WHERE drive_id IN
-            (SELECT id FROM storage.drives WHERE default_for_user = $1)",
-    )
-    .bind(user)
-    .execute(&mut *tx)
-    .await?;
-    sqlx::query("DELETE FROM auth.users WHERE id = $1")
-        .bind(user)
-        .execute(&mut *tx)
-        .await?;
+    crate::inplace::account_removal::delete(&mut tx, user).await?;
     tx.commit().await
 }
 
@@ -553,6 +545,29 @@ fn token_scopes(default: ScopeSet, scope: Option<&str>) -> ScopeSet {
             .filter(|(s, _)| !matches!(s, Scope::Files | Scope::Sharing))
             .fold(ScopeSet::empty(), |set, (s, a)| set.with(s, a))
     }
+}
+
+/// Which widgets the dashboard shows, in which order. Nextcloud keeps each list
+/// as `a,b,c`.
+async fn dashboard(src: &Source, dst: &Target, uid: &str, user: Uuid) -> Result<(), String> {
+    let list = async |key: &str| -> Result<Option<Vec<String>>, String> {
+        let stored = src.preference(uid, "dashboard", key).await?;
+        Ok(stored.map(|v| {
+            crate::inplace::dashboard::sanitized(v.split(',').map(str::to_owned).collect())
+        }))
+    };
+    let (layout, statuses) = (list("layout").await?, list("statuses").await?);
+    if layout.is_none() && statuses.is_none() {
+        return Ok(());
+    }
+    sqlx::query("INSERT INTO inplace.nc_dashboard (user_id, layout, statuses) VALUES ($1, $2, $3)")
+        .bind(user)
+        .bind(layout)
+        .bind(statuses)
+        .execute(dst.pool.as_ref())
+        .await
+        .map(|_| ())
+        .map_err(|e| format!("dashboard: {e}"))
 }
 
 /// The online status and its message (decision `nc-user-status.md`). Not the

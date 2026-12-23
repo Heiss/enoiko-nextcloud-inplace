@@ -97,6 +97,18 @@
     "calendars": "Agenda's",
     "profile_sections": "Profielonderdelen"
   },
+  "reminders": {
+    "set": "Herinnering instellen",
+    "later_today": "Later vandaag",
+    "tomorrow": "Morgen",
+    "weekend": "Dit weekend",
+    "next_week": "Volgende week",
+    "custom": "Aangepaste datum en tijd",
+    "is_set": "Herinnering aan {{name}}: {{when}}.",
+    "due": "Herinnering ingesteld: {{when}}",
+    "clear": "Herinnering wissen",
+    "cleared": "Geen herinnering meer voor {{name}}."
+  },
   "photos": {
     "empty_state": "Nog geen foto's",
     "empty_hint": "Upload afbeeldingen of video's om ze hier te zien",

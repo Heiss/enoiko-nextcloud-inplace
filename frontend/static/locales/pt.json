@@ -97,6 +97,18 @@
     "calendars": "Calendários",
     "profile_sections": "Seções do perfil"
   },
+  "reminders": {
+    "set": "Definir lembrete",
+    "later_today": "Hoje, mais tarde",
+    "tomorrow": "Amanhã",
+    "weekend": "Este fim de semana",
+    "next_week": "Próxima semana",
+    "custom": "Data e hora personalizadas",
+    "is_set": "Lembrete de {{name}}: {{when}}.",
+    "due": "Lembrete definido: {{when}}",
+    "clear": "Remover lembrete",
+    "cleared": "{{name}} já não tem lembrete."
+  },
   "photos": {
     "empty_state": "Nenhuma foto ainda",
     "empty_hint": "Envie imagens ou vídeos para vê-los aqui",

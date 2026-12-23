@@ -5404,6 +5404,11 @@ impl AuthApplicationService {
             .begin()
             .await
             .map_err(|e| DomainError::internal_error("Auth", format!("begin tx: {}", e)))?;
+        // inplace seam: no 30 s limit, a large account takes longer
+        // (src/inplace/account_removal.rs).
+        crate::inplace::account_removal::unhurried(&mut tx)
+            .await
+            .map_err(|e| DomainError::internal_error("Auth", format!("begin tx: {}", e)))?;
 
         // Hooks run inside the tx, BEFORE the user DELETE. They see the
         // row still present and can write cleanup queries against the
@@ -5416,9 +5421,8 @@ impl AuthApplicationService {
         // Now the DELETE — FK CASCADE handles the downstream cleanup
         // (sessions, folders, files, …) for anything the hooks didn't
         // explicitly remove.
-        sqlx::query("DELETE FROM auth.users WHERE id = $1")
-            .bind(user_id)
-            .execute(&mut *tx)
+        // inplace seam: the files first, which is faster.
+        crate::inplace::account_removal::delete(&mut tx, user_id)
             .await
             .map_err(|e| DomainError::internal_error("Auth", format!("delete user: {}", e)))?;
 
