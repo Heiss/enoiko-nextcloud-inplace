@@ -122,16 +122,8 @@ pub fn nextcloud_routes_with_state(state: Arc<AppState>) -> Router<Arc<AppState>
             "/ocs/v2.php/cloud/user",
             get(crate::inplace::ocs_user::user_info),
         )
-        .route(
-            "/ocs/v1.php/cloud/users/{userid}",
-            // inplace seam: the whole account (src/inplace/provisioning.rs).
-            get(crate::inplace::provisioning::one_user),
-        )
-        .route(
-            "/ocs/v2.php/cloud/users/{userid}",
-            // inplace seam: the whole account (src/inplace/provisioning.rs).
-            get(crate::inplace::provisioning::one_user),
-        )
+        // inplace seam: `cloud/users/{userid}` is served with the rest of the
+        // provisioning API (src/inplace/provisioning.rs).
         // Both OCS versions, as upstream serves them and as
         // `cloud/user` and `cloud/users/{userid}` already do here. The
         // client deletes its own app password through this on disconnect,
@@ -158,7 +150,8 @@ pub fn nextcloud_routes_with_state(state: Arc<AppState>) -> Router<Arc<AppState>
         )
         .route(
             "/ocs/v2.php/apps/recommendations/api/v1/recommendations",
-            get(ocs_handler::handle_recommendations),
+            // inplace seam: recommended files (src/inplace/recommendations.rs).
+            get(crate::inplace::recommendations::list),
         )
         .route(
             "/ocs/v2.php/apps/files_sharing/api/v1/sharees",
@@ -269,6 +262,8 @@ pub fn nextcloud_routes_with_state(state: Arc<AppState>) -> Router<Arc<AppState>
         .merge(public)
         .merge(protected.layer(middleware::map_response(crate::inplace::files::oc_etag)))
         .merge(crate::inplace::routes(state_for_inplace))
+        // XML for the OCS API unless JSON is asked for (src/inplace/ocs_format.rs).
+        .layer(middleware::from_fn(crate::inplace::ocs_format::layer))
 }
 
 // ──────────────── Handler glue ────────────────

@@ -49,10 +49,9 @@ document someone reads.
 * **Nextcloud's Behat suites**[^nc-integration] create every fixture
   through the provisioning API as `admin:admin` with user password
   `123456`, call the `testing` app, and authenticate DAV with the login
-  password. Enoiko has none of that yet, so today every scenario would
-  fail in its `Given` step and measure nothing the differential suite does
-  not. They become useful right after the provisioning API lands; that is
-  a work item on the [roadmap](../progress/roadmap.md).
+  password. Enoiko had none of that when this was decided. The provisioning
+  API has since landed ([decision](nc-provisioning.md)); what still keeps the
+  suites out is on the [roadmap](../progress/roadmap.md).
 * **CalDAVTester** is Python-2-era tooling; the existing python-caldav
   suite (`tests/caldav/`) plus the CalDAV scenarios here cover discovery
   and round trips. Revisit with the `/remote.php/dav` calendar work.

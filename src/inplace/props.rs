@@ -15,7 +15,8 @@
 //!   "download disabled" on user shares); `nc:is-federated` empty: no
 //!   federation; `oc:tags` empty: the old per-user tags are not kept.
 //! * files: `oc:downloadURL` empty (no direct-download backend).
-//! * folders: `nc:rich-workspace` and `nc:rich-workspace-file` empty (no `Readme.md` workspace yet), and
+//! * folders: `nc:rich-workspace` and `nc:rich-workspace-file` empty
+//!   (`super::rich_workspace` fills in the `Readme.md` when asked), and
 //!   `nc:creation_time` `0`, Nextcloud's own "unknown", the same value
 //!   upstream writes for a file whose content claims no date.
 //!

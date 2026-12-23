@@ -53,10 +53,11 @@ const ACTIVITY: &str = "activity";
 const CALENDAR: &str = "calendar";
 const FAVORITES: &str = "files-favorites";
 const NOTES: &str = "notes";
+const RECOMMENDATIONS: &str = "recommendations";
 const USER_STATUS: &str = "user_status";
 
 /// Nextcloud's default layout when an account has none.
-const DEFAULT_LAYOUT: [&str; 4] = ["recommendations", "spreed", "mail", "calendar"];
+const DEFAULT_LAYOUT: [&str; 4] = [RECOMMENDATIONS, "spreed", "mail", "calendar"];
 const DEFAULT_LIMIT: i64 = 7;
 const MAX_LIMIT: i64 = 30;
 
@@ -184,6 +185,17 @@ fn widget_list(base: &str, notes: usize, language: &str) -> Value {
             "item_api_versions": [1],
             "reload_interval": 0,
             "buttons": note_buttons,
+        },
+        RECOMMENDATIONS: {
+            "id": RECOMMENDATIONS,
+            "title": say("Recommended files"),
+            "order": 0,
+            "icon_class": "icon-files-dark",
+            "icon_url": format!("{base}/apps/files/img/app-dark.svg"),
+            "widget_url": null,
+            "item_icons_round": false,
+            "item_api_versions": [1],
+            "reload_interval": 0,
         },
         USER_STATUS: {
             "id": USER_STATUS,
@@ -365,6 +377,28 @@ async fn fill(
             favorites(state, user.id, &base, limit).await,
             "No favorites",
         )),
+        RECOMMENDATIONS if !v2 => {
+            let files = super::recommendations::recommended(state, session)
+                .await
+                .unwrap_or_default();
+            let since: i64 = since.and_then(|s| s.parse().ok()).unwrap_or(0);
+            let items = files
+                .into_iter()
+                .filter(|f| f.at > since)
+                .take(limit as usize)
+                .map(|f| {
+                    let number = f.number;
+                    let icon = if super::previews::has(&f.mime, &f.name, f.size) {
+                        format!("{base}/index.php/core/preview?fileId={number}&x=256&y=256")
+                    } else {
+                        super::previews::icons::address(&base, &f.mime)
+                    };
+                    let link = format!("{base}/f/{number}");
+                    item(&f.name, "", &link, &icon, &f.at.to_string(), "")
+                })
+                .collect();
+            Some((items, ""))
+        }
         USER_STATUS => {
             let pool = state.db_pool.as_deref()?;
             let since = since.and_then(|s| s.parse().ok());

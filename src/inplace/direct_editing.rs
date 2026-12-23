@@ -340,7 +340,7 @@ fn rejected(reason: &'static str) -> Response {
 // ───────────────────────────── open and create ─────────────────────────
 
 /// The Enoiko id of the file with Nextcloud number `nc_id`.
-async fn by_number(state: &AppState, nc_id: i64) -> Option<Uuid> {
+pub(super) async fn by_number(state: &AppState, nc_id: i64) -> Option<Uuid> {
     let pool = state.db_pool.as_deref()?;
     sqlx::query_scalar(
         "SELECT object_id FROM storage.nextcloud_object_ids WHERE id = $1 AND object_type = 'file'",
@@ -354,7 +354,11 @@ async fn by_number(state: &AppState, nc_id: i64) -> Option<Uuid> {
 
 /// The Nextcloud number of the file at `path` in the account's tree, as
 /// its clients see it (share mounts included); none for a folder.
-async fn number_at(state: &Arc<AppState>, session: &SharedNcSession, path: &str) -> Option<i64> {
+pub(super) async fn number_at(
+    state: &Arc<AppState>,
+    session: &SharedNcSession,
+    path: &str,
+) -> Option<i64> {
     match super::files::number_at(state, session, path).await? {
         (n, false) => Some(n),
         (_, true) => None,
@@ -362,7 +366,7 @@ async fn number_at(state: &Arc<AppState>, session: &SharedNcSession, path: &str)
 }
 
 /// The link to the editor for file `file`, once the account may read it.
-async fn link_for(state: &AppState, user: Uuid, file: Uuid) -> Option<String> {
+pub(super) async fn link_for(state: &AppState, user: Uuid, file: Uuid) -> Option<String> {
     let dto = state
         .applications
         .file_retrieval_service
@@ -415,6 +419,32 @@ async fn open(
     }
 }
 
+/// Make an empty text at `path`; the reason when that fails.
+pub(super) async fn new_file(
+    state: &Arc<AppState>,
+    session: &SharedNcSession,
+    path: &str,
+) -> Result<(), String> {
+    let put = super::files::own_dav(
+        state,
+        session,
+        "PUT",
+        path.trim_start_matches('/'),
+        &[
+            ("if-none-match", "*".to_owned()),
+            ("content-type", "text/markdown".to_owned()),
+        ],
+        Body::empty(),
+    )
+    .await;
+    match put {
+        Ok(r) if r.status().is_success() => Ok(()),
+        Ok(r) if r.status() == StatusCode::PRECONDITION_FAILED => Err("File already exists".into()),
+        Ok(r) => Err(r.status().as_u16().to_string()),
+        Err(e) => Err(e.message),
+    }
+}
+
 async fn create(
     State(state): State<Arc<AppState>>,
     session: SharedNcSession,
@@ -432,30 +462,8 @@ async fn create(
     if path == "/" {
         return refused(&uri, "Failed to create file: Invalid path");
     }
-    let put = super::files::own_dav(
-        &state,
-        &session,
-        "PUT",
-        path.trim_start_matches('/'),
-        &[
-            ("if-none-match", "*".to_owned()),
-            ("content-type", "text/markdown".to_owned()),
-        ],
-        Body::empty(),
-    )
-    .await;
-    match put {
-        Ok(r) if r.status().is_success() => {}
-        Ok(r) if r.status() == StatusCode::PRECONDITION_FAILED => {
-            return refused(&uri, "Failed to create file: File already exists");
-        }
-        Ok(r) => {
-            return refused(
-                &uri,
-                &format!("Failed to create file: {}", r.status().as_u16()),
-            );
-        }
-        Err(e) => return refused(&uri, &format!("Failed to create file: {}", e.message)),
+    if let Err(why) = new_file(&state, &session, &path).await {
+        return refused(&uri, &format!("Failed to create file: {why}"));
     }
     let file = match number_at(&state, &session, &path).await {
         Some(nc_id) => by_number(&state, nc_id).await,

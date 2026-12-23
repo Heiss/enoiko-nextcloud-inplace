@@ -47,7 +47,8 @@ def ocs(s, path, language):
     ("user_status/api/v1/predefined_statuses",
      lambda d: {p["id"]: p["message"] for p in d}),
     ("dashboard/api/v1/widgets",
-     lambda d: {(w, i): t for w in ("activity", "calendar", "files-favorites", "notes", "user_status")
+     lambda d: {(w, i): t for w in ("activity", "calendar", "files-favorites", "notes", "user_status",
+                          "recommendations")
                 for i, t in enumerate([d[w]["title"], *(b["text"] for b in d[w].get("buttons") or [])])}),
 ])
 def test_lists_are_translated(alice, path, words):

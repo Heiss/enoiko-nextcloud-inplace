@@ -229,6 +229,11 @@ use crate::interfaces::middleware::server_status::{HeaderPayload, ProgressHeader
         crate::inplace::photos::albums_api::add_album_photos,
         crate::inplace::photos::albums_api::remove_album_photo,
         crate::inplace::photos::albums_api::get_album_photo,
+        crate::inplace::photos::library::photos_on_this_day,
+        crate::inplace::photos::library::list_archived_photos,
+        crate::inplace::photos::library::archive_photos,
+        crate::inplace::photos::library::list_photo_folders,
+        crate::inplace::photos::library::set_photo_folders,
         // People / face-clustering handlers — mounted only when
         // `OXICLOUD_ENABLE_FACES` is on; each handler is defensive
         // (`disabled()` returns 404 otherwise). All work is strictly
@@ -635,6 +640,10 @@ use crate::interfaces::middleware::server_status::{HeaderPayload, ProgressHeader
             crate::inplace::photos::albums_api::AddAlbumPhotosDto,
             crate::inplace::photos::albums_api::AddedAlbumPhotosDto,
             crate::inplace::photos::albums_api::AlbumPhotoSize,
+            crate::inplace::photos::library::PhotosOfYearDto,
+            crate::inplace::photos::library::ArchivePhotosDto,
+            crate::inplace::photos::library::PhotoFolderDto,
+            crate::inplace::photos::library::SetPhotoFoldersDto,
             // inplace seam: file links and reminders.
             crate::inplace::file_api::NextcloudFileDto,
             crate::inplace::file_api::ReminderTarget,
