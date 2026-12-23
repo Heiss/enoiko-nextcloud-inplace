@@ -140,3 +140,32 @@ def test_same_name_from_two_people(target):
     finally:
         for s, url in made:
             s.request("DELETE", url)
+
+
+def test_write_into_share_counts_against_owner(target):
+    """A recipient without space of their own can still change a file
+    shared with them: on Nextcloud it is the owner's quota that counts.
+    Enoiko checked the recipient's and answered 507 (Behat "Check quota of
+    owners parent directory of a shared file")."""
+    base = target["base_url"]
+    alice, bob = _session(target, "Alice"), _session(target, "bob")
+    admin = requests.Session()
+    admin.auth = (target["users"]["admin"]["login"], target["users"]["admin"]["password"])
+    admin.headers.update({"OCS-APIRequest": "true"})
+    bob_uid, uid = target["users"]["bob"]["login"], target["users"]["Alice"]["login"]
+    users = f"{base}/ocs/v2.php/cloud/users/{bob_uid}"
+    name = f"quota-{uuid.uuid4().hex[:8]}.txt"
+    assert alice.put(f"{base}/remote.php/dav/files/{uid}/{name}", data=b"x").status_code in (201, 204)
+    try:
+        r = alice.post(f"{base}{SHARES}", params=J, data={
+            "path": f"/{name}", "shareType": 0, "shareWith": bob_uid, "permissions": 19})
+        assert r.status_code == 200, r.text
+        r = bob.get(f"{base}{SHARES}", params={**J, "shared_with_me": "true"})
+        mine = next(s["file_target"] for s in r.json()["ocs"]["data"]
+                    if s["uid_owner"] == uid and s["file_target"].lstrip("/").startswith("quota-"))
+        assert admin.put(users, params=J, data={"key": "quota", "value": "0"}).status_code == 200
+        r = bob.put(f"{base}/remote.php/dav/files/{bob_uid}{mine}", data=b"changed by bob")
+        assert r.status_code == 204, r.text
+    finally:
+        admin.put(users, params=J, data={"key": "quota", "value": "none"})
+        alice.delete(f"{base}/remote.php/dav/files/{uid}/{name}")

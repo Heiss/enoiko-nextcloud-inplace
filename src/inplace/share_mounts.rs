@@ -381,6 +381,26 @@ async fn target_taken(pool: &PgPool, recipient: Uuid, target: &str) -> Result<bo
     Ok(row.is_some())
 }
 
+/// Whose quota a write into `drive` counts against: on Nextcloud the
+/// owner's, also when a recipient writes into a share. A drive that is no
+/// one's personal drive keeps upstream's rule (the caller's).
+/// Seam: the PUT of `interfaces::nextcloud::webdav_handler`.
+pub async fn quota_owner(state: &AppState, drive: Uuid, caller: Uuid) -> Uuid {
+    let Some(pool) = state.db_pool.as_deref() else {
+        return caller;
+    };
+    sqlx::query_scalar::<_, Option<Uuid>>(
+        "SELECT default_for_user FROM storage.drives WHERE id = $1 AND kind = 'personal'",
+    )
+    .bind(drive)
+    .fetch_optional(pool)
+    .await
+    .ok()
+    .flatten()
+    .flatten()
+    .unwrap_or(caller)
+}
+
 /// The mount `subpath` is in, and the rest of the path below its root.
 /// The longest target wins (a share may be placed inside a shared
 /// folder's target path only by its own recipient, but be exact anyway).

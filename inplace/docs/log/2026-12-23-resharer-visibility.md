@@ -17,3 +17,8 @@ generated: { by: claude-code/claude-opus-5-5, at: "2026-12-23T16:20:00Z" }
   `nc_href_into`, `inplace::dav::delegate::encode_segment`).
 * Pinned in `test_share_visibility.py` and `test_shares.py`, all against the
   reference too. Found with Nextcloud's Behat sharing suite.
+* **Fix**: a write into a share counts against the owner's quota, not the
+  recipient's (seam in the PUT of `/remote.php/dav`,
+  `share_mounts::quota_owner`).
+* **Fix**: the four typed sharing switches are stored and read as Nextcloud
+  35 does ("1"/"0"), see the app config decision.
