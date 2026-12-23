@@ -11,6 +11,7 @@ pub mod ocs;
 pub mod web;
 
 use std::collections::HashMap;
+use std::sync::LazyLock;
 
 use chrono::{Offset, Utc};
 use chrono_tz::Tz;
@@ -34,7 +35,7 @@ pub struct Field {
 )]
 #[serde(rename_all = "snake_case")]
 pub enum Visibility {
-    /// To everyone with the address; here that is whoever is signed in.
+    /// To everyone who has the address of the page.
     Show,
     ShowUsersOnly,
     Hide,
@@ -57,6 +58,46 @@ impl Visibility {
             _ => Self::Hide,
         }
     }
+}
+
+/// Who looks at a profile page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Viewer {
+    /// The account it is about.
+    Own,
+    /// Someone who is signed in.
+    User,
+    /// Anyone else.
+    Visitor,
+}
+
+impl Viewer {
+    pub fn of(caller: Uuid, target: Uuid) -> Self {
+        if caller == target {
+            Self::Own
+        } else {
+            Self::User
+        }
+    }
+}
+
+/// A switch of the operator's that is on unless it is turned off.
+fn unless_off(name: &str) -> bool {
+    !std::env::var(name).is_ok_and(|v| v == "false" || v == "0")
+}
+
+/// Nextcloud's `profile.enabled`: whether this server has profile pages.
+pub fn on_here() -> bool {
+    static ON: LazyLock<bool> = LazyLock::new(|| unless_off("ENOIKO_NEXTCLOUD_PROFILES"));
+    *ON
+}
+
+/// Nextcloud's `profile_enabled_by_default`: whether an account that has not
+/// chosen has a page.
+fn on_by_default() -> bool {
+    static ON: LazyLock<bool> =
+        LazyLock::new(|| unless_off("ENOIKO_NEXTCLOUD_PROFILES_BY_DEFAULT"));
+    *ON
 }
 
 const LOCAL: &str = "v2-local";
@@ -213,7 +254,11 @@ impl Profile {
     }
 
     pub fn value(&self, field: &str) -> &str {
-        let otherwise = if field == "profile_enabled" { "1" } else { "" };
+        let otherwise = match field {
+            "profile_enabled" if on_by_default() => "1",
+            "profile_enabled" => "0",
+            _ => "",
+        };
         self.0
             .get(field)
             .and_then(|r| r.value.as_deref())
@@ -238,14 +283,26 @@ impl Profile {
 
     /// Whether there is a profile page at all.
     pub fn is_on(&self) -> bool {
-        matches!(self.value("profile_enabled"), "1" | "true")
+        on_here()
+            && match self
+                .0
+                .get("profile_enabled")
+                .and_then(|r| r.value.as_deref())
+            {
+                Some(value) => matches!(value, "1" | "true"),
+                None => on_by_default(),
+            }
     }
 
-    /// Whether the profile page shows this field to someone signed in; what
-    /// is private only the account itself sees.
-    pub fn shows(&self, name: &str, own: bool) -> bool {
+    /// Whether the profile page shows this field to `viewer`.
+    pub fn shows(&self, name: &str, viewer: Viewer) -> bool {
         field_of(name).is_some_and(|f| {
-            self.visibility(f) != Visibility::Hide && (own || self.scope(f) != PRIVATE)
+            let visible = match self.visibility(f) {
+                Visibility::Show => true,
+                Visibility::ShowUsersOnly => viewer != Viewer::Visitor,
+                Visibility::Hide => false,
+            };
+            visible && (viewer == Viewer::Own || self.scope(f) != PRIVATE)
         })
     }
 
@@ -361,7 +418,7 @@ pub struct Link {
 }
 
 /// The links of the profile page, in Nextcloud's order, titled in `language`.
-pub fn links(profile: &Profile, email: Option<&str>, own: bool, language: &str) -> Vec<Link> {
+pub fn links(profile: &Profile, email: Option<&str>, viewer: Viewer, language: &str) -> Vec<Link> {
     let say = |english, hole, value: &str| phrase(language, english).replace(hole, value);
     let link = |id, icon, title, target| Link {
         id,
@@ -378,7 +435,7 @@ pub fn links(profile: &Profile, email: Option<&str>, own: bool, language: &str) 
         ("bluesky", profile.value("bluesky")),
     ];
     all.into_iter()
-        .filter(|(id, v)| !v.is_empty() && profile.shows(id, own))
+        .filter(|(id, v)| !v.is_empty() && profile.shows(id, viewer))
         .filter_map(|(id, v)| {
             Some(match id {
                 "email" => link(
@@ -500,21 +557,23 @@ mod tests {
             ("twitter", "bob_t", None, Some("a word of the future")),
             ("bluesky", "bob", None, None),
         ]);
-        let ids = |own| -> Vec<&str> {
-            links(&p, Some("b@b.example"), own, "en")
+        let ids = |viewer| -> Vec<&str> {
+            links(&p, Some("b@b.example"), viewer, "en")
                 .iter()
                 .map(|l| l.id)
                 .collect()
         };
-        assert_eq!(ids(false), ["email", "bluesky"]);
-        assert_eq!(ids(true), ["email", "phone", "bluesky"]);
+        assert_eq!(ids(Viewer::User), ["email", "bluesky"]);
+        assert_eq!(ids(Viewer::Own), ["email", "phone", "bluesky"]);
+        // The address starts as "people with an account".
+        assert_eq!(ids(Viewer::Visitor), ["bluesky"]);
         // Regression: the titles were English whatever the reader's language,
         // and the fediverse came last and without its first "@".
         let p = profile(&[
             ("fediverse", "b@m.example", None, None),
             ("bluesky", "b.bsky.social", None, None),
         ]);
-        let titles: Vec<_> = links(&p, None, true, "de")
+        let titles: Vec<_> = links(&p, None, Viewer::Own, "de")
             .into_iter()
             .map(|l| l.title)
             .collect();

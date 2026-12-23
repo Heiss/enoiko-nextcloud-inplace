@@ -10,6 +10,9 @@ own pages (``/api/profile``).
 
 from __future__ import annotations
 
+import base64
+import html
+import json
 import re
 import time
 
@@ -244,3 +247,45 @@ def test_an_administrator_changes_a_profile(target, bob):
     # How far it travels only the person decides.
     assert put("roleScope", "v2-local") == 113
     assert bob.ocs("cloud/user")[2]["role"] == "Chef"
+
+
+def _visit(person, uid):
+    """What the profile page tells someone who is not signed in: the page
+    brings it along on Nextcloud and fetches it on Enoiko. ``None`` when
+    there is nothing to see."""
+    if person.is_enoiko:
+        r = requests.get(f"{person.base}/api/public-profile/{uid}")
+        assert r.status_code in (200, 404), r.text
+        if r.status_code == 404:
+            return None
+        d = r.json()
+        return {"name": d["display_name"], "role": d["role"],
+                "links": [x["id"] for x in d["links"]]}
+    r = requests.get(f"{person.base}/u/{uid}", allow_redirects=False)
+    assert r.status_code == 200
+    state = re.search(r'id="initial-state-profile-profileParameters" value="([^"]*)"', r.text)
+    d = json.loads(base64.b64decode(html.unescape(state[1]))) if state else {}
+    if not d:
+        return None
+    return {"name": d["displayname"], "role": d["role"], "links": [a["id"] for a in d["actions"]]}
+
+
+def test_a_visitor_sees_what_is_for_everyone(target, bob):
+    """Without a sign-in only ``show`` counts. Regression it would catch: an
+    address or phone number for "people with an account" on the open page."""
+    assert bob.say("role", "Baker") == 200
+    assert bob.say("phone", "+4915112345678") == 200
+    assert bob.say("website", "https://bob.example") == 200
+    # Address and phone start as "people with an account".
+    seen = _visit(bob, bob.uid)
+    assert seen == {"name": seen["name"], "role": "Baker", "links": ["website"]} and seen["name"]
+    assert bob.show("phone", "show") == 200
+    assert bob.show("role", "show_users_only") == 200
+    assert bob.show("website", "hide") == 200
+    assert bob.show("displayname", "hide") == 200
+    assert _visit(bob, bob.uid) == {"name": None, "role": None, "links": ["phone"]}
+    assert bob.scope("phone", "v2-private") == 200
+    assert _visit(bob, bob.uid)["links"] == []
+    # No page looks like no account.
+    assert bob.say("profile_enabled", "0") == 200
+    assert _visit(bob, bob.uid) is None and _visit(bob, "nobody-here") is None

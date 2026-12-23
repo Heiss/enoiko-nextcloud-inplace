@@ -2221,7 +2221,7 @@
     "saved": "Profil gespeichert.",
     "invalid": "Das ist nicht gültig: {{field}}",
     "title": "Persönliche Angaben",
-    "hint": "Andere auf diesem Server sehen das auf Ihrer Profilseite. Sie entscheiden bei jedem Eintrag, wer.",
+    "hint": "Das steht auf Ihrer Profilseite, die sich auch ohne Anmeldung öffnen lässt. Sie entscheiden bei jedem Eintrag, wer ihn sieht.",
     "enabled": "Meine Profilseite zeigen",
     "view": "Meine Profilseite ansehen",
     "visible": "Wer es sieht",

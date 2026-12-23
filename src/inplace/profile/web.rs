@@ -1,22 +1,30 @@
 //! The profile on Enoiko's own pages: `/api/profile` for one's own, with
 //! everything about every field, `/api/profile/<uid>` for what someone
-//! shows.
+//! shows to people with an account, `/api/public-profile/<uid>` for what they
+//! show to everybody.
 
 use std::sync::Arc;
 
 use axum::Json;
-use axum::extract::{Path, State};
+use axum::extract::{Path, Request, State};
 use axum::http::StatusCode;
+use axum::middleware::Next;
+use axum::response::Response;
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
 use utoipa::ToSchema;
 
-use super::{Change, FIELDS, Profile, Visibility, cleaned, field_of, links, ocs, save, scope_of};
+use super::{
+    Change, FIELDS, Profile, Viewer, Visibility, cleaned, field_of, links, ocs, save, scope_of,
+};
 use crate::application::ports::scope_ports::{Condition, MinRole, Scope};
 use crate::common::di::AppState;
 use crate::interfaces::api::policy_router::{GatedRouter, get, put};
 use crate::interfaces::errors::AppError;
 use crate::interfaces::middleware::auth::AuthUser;
+use crate::interfaces::middleware::rate_limit::{
+    RateLimiter, extract_client_ip, too_many_requests,
+};
 
 /// Seam (routes.rs): nested at `/api/profile`.
 pub fn routes() -> GatedRouter<Arc<AppState>> {
@@ -34,6 +42,32 @@ pub fn routes() -> GatedRouter<Arc<AppState>> {
         .route("/", get(get_own_profile).policy(own()))
         .route("/", put(update_own_profile).policy(own()))
         .route("/{uid}", get(get_profile).policy(others))
+}
+
+/// Seam (routes.rs): nested at `/api/public-profile`, for visitors. Asking
+/// for one name after the other is slowed down, as looking up accounts is.
+pub fn public_routes(state: &AppState) -> GatedRouter<Arc<AppState>> {
+    let limits = &state.core.config.auth.rate_limit;
+    let limiter = Arc::new(RateLimiter::new(
+        limits.user_profile_max_requests,
+        limits.user_profile_window_secs,
+        100_000,
+    ));
+    GatedRouter::new().route(
+        "/{uid}",
+        get(get_public_profile)
+            .policy([Condition::public(), Condition::scopeless()])
+            .layer(axum::middleware::from_fn_with_state(limiter, limit)),
+    )
+}
+
+async fn limit(State(limiter): State<Arc<RateLimiter>>, req: Request, next: Next) -> Response {
+    let ip = extract_client_ip(&req);
+    if limiter.check_and_increment(&ip).is_err() {
+        tracing::warn!(ip = %ip, endpoint = "public-profile", "Rate limit exceeded");
+        return too_many_requests(limiter.retry_after());
+    }
+    next.run(req).await
 }
 
 /// A field of one's own profile.
@@ -56,6 +90,8 @@ pub struct ProfileFieldDto {
 pub struct OwnProfileDto {
     /// The name in the address of the page.
     pub uid: String,
+    /// Whether this server has profile pages.
+    pub pages: bool,
     pub fields: Vec<ProfileFieldDto>,
 }
 
@@ -134,6 +170,7 @@ async fn own(state: &AppState, user: &AuthUser) -> Result<OwnProfileDto, AppErro
     });
     Ok(OwnProfileDto {
         fields: fields.collect(),
+        pages: super::on_here(),
         uid: seen.uid,
     })
 }
@@ -236,27 +273,67 @@ pub async fn get_profile(
     let seen = ocs::look(&state, user.id, &uid)
         .await
         .filter(|s| s.profile.is_on())
-        .ok_or_else(|| AppError::new(StatusCode::NOT_FOUND, "no profile", "NotFound"))?;
+        .ok_or_else(none)?;
+    let viewer = Viewer::of(user.id, seen.id);
+    Ok(Json(shown(seen, viewer)))
+}
+
+/// The same answer whether there is no such account or no page.
+fn none() -> AppError {
+    AppError::new(StatusCode::NOT_FOUND, "no profile", "NotFound")
+}
+
+/// What someone shows to everybody, signed in or not.
+#[utoipa::path(
+    get,
+    path = "/api/public-profile/{uid}",
+    params(("uid" = String, Path, description = "The account's name")),
+    responses(
+        (status = 200, body = PublicProfileDto),
+        (status = 404, body = crate::interfaces::errors::ApiErrorBody),
+        (status = 429, description = "Too many profiles asked for")
+    ),
+    tag = "profile"
+)]
+pub async fn get_public_profile(
+    State(state): State<Arc<AppState>>,
+    Path(uid): Path<String>,
+) -> Result<Json<PublicProfileDto>, AppError> {
+    let Some(seen) = ocs::visit(&state, &uid).await else {
+        tracing::info!(
+            target: "audit",
+            event = "nc_profile.rejected",
+            reason = "no_public_profile",
+            target_uid = %uid,
+            "👮🏻‍♂️ profile page refused to a visitor: no such account, or it has no page",
+        );
+        return Err(none());
+    };
+    Ok(Json(shown(seen, Viewer::Visitor)))
+}
+
+fn shown(seen: ocs::Seen, viewer: Viewer) -> PublicProfileDto {
     let p: &Profile = &seen.profile;
-    let own = seen.id == user.id;
     let said = |field: &str| {
         let value = p.value(field);
-        (!value.is_empty() && p.shows(field, own)).then(|| value.to_owned())
+        (!value.is_empty() && p.shows(field, viewer)).then(|| value.to_owned())
     };
     let text = |id: &str| match id {
         "email" => seen.email.clone().unwrap_or_default(),
         _ => p.value(id).to_owned(),
     };
-    Ok(Json(PublicProfileDto {
-        display_name: p.shows("displayname", own).then(|| seen.name.to_string()),
-        image: seen.image.clone().filter(|_| p.shows("avatar", own)),
+    PublicProfileDto {
+        display_name: p
+            .shows("displayname", viewer)
+            .then(|| seen.name.to_string()),
+        image: seen.image.clone().filter(|_| p.shows("avatar", viewer)),
         pronouns: said("pronouns"),
         organisation: said("organisation"),
         role: said("role"),
         headline: said("headline"),
         biography: said("biography"),
         address: said("address"),
-        links: links(p, seen.email.as_deref(), own, "en")
+        links: links(p, seen.email.as_deref(), viewer, "en")
             .into_iter()
             .map(|l| ProfileLinkDto {
                 text: text(l.id),
@@ -264,7 +341,7 @@ pub async fn get_profile(
                 target: l.target,
             })
             .collect(),
-        own,
+        own: viewer == Viewer::Own,
         uid: seen.uid,
-    }))
+    }
 }

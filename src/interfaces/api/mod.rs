@@ -466,6 +466,7 @@ use crate::interfaces::middleware::server_status::{HeaderPayload, ProgressHeader
         crate::inplace::profile::web::get_own_profile,
         crate::inplace::profile::web::update_own_profile,
         crate::inplace::profile::web::get_profile,
+        crate::inplace::profile::web::get_public_profile,
     ),
     components(
         // ── DO NOT delete a registration just because a linter calls it
