@@ -21,6 +21,10 @@ just inplace upstream-setup   # remote 'upstream', rerere on, rr-cache trained f
    [seams](../progress/seams.md) can conflict, and the registry says how —
    then `git add` and `git commit --no-edit`. rerere records the new
    resolution for the next sync.
+   The generated API files (`openapi.json` and the TypeScript SDK) conflict
+   almost every time; the script takes upstream's side, and
+   `just gen-openapi` writes them anew. If upstream changed a type the layer
+   uses, that run is also where it stops compiling.
 3. `just inplace seams` must pass: a seam upstream made unnecessary is
    removed from the code and from the registry.
 4. `just inplace nc-compat` — an upstream change may close or open a

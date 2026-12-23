@@ -23,6 +23,9 @@ UPSTREAM_URL="${UPSTREAM_URL:-https://github.com/Enoiko/enoiko.git}"
 UPSTREAM_BRANCH="${UPSTREAM_BRANCH:-main}"
 ROOT="$(git rev-parse --show-toplevel)"
 SEAMS="$ROOT/inplace/docs/progress/seams.md"
+# Written by `just gen-openapi` from the code, never by hand. They conflict on
+# nearly every sync, and no resolution but a new run is ever right.
+GENERATED=(resources/gen/openapi.json frontend/src/lib/api/generated)
 
 log() { echo "[upstream] $*"; }
 die() { echo "[upstream] ERROR: $*" >&2; exit 1; }
@@ -81,10 +84,16 @@ sync() {
     if git merge --no-ff -m "Merge upstream Enoiko $(git rev-parse --short FETCH_HEAD) into the inplace layer" FETCH_HEAD; then
         log "merged cleanly"
     else
-        local left
+        local left generated
+        generated="$(git diff --name-only --diff-filter=U -- "${GENERATED[@]}")"
+        if [[ -n "$generated" ]]; then
+            xargs -d '\n' git checkout -q --theirs -- <<<"$generated"
+            xargs -d '\n' git add -- <<<"$generated"
+            log "took upstream's side of generated files; run 'just gen-openapi' and 'git add' them before the commit"
+        fi
         left="$(git diff --name-only --diff-filter=U)"
         if [[ -z "$left" ]]; then
-            log "every conflict was resolved by rerere — review, then: git commit --no-edit"
+            log "every other conflict was resolved by rerere — review, then: git commit --no-edit"
         else
             log "unresolved (rerere had no resolution for these):"
             echo "$left" | sed 's/^/    /'
