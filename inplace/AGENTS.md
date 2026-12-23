@@ -9,8 +9,9 @@ It is a **layer on top of upstream Enoiko**: everything in the root
    without writing a new decision that supersedes the old one.
 2. **Do not edit upstream files** except at a seam registered in
    `inplace/docs/progress/seams.md`. New code goes in new files (`inplace/`,
-   `src/inplace/`, `.github/workflows/inplace-*.yml`). `just inplace seams`
-   must pass.
+   `src/inplace/`, `.github/workflows/inplace-*.yml`). Strings of the web pages go into
+   `frontend/src/lib/inplace/locales/`, not into upstream's. `just inplace
+   seams` must pass.
 3. **Nextcloud is the spec.** A behaviour question is settled by what the
    reference instance answers (`just inplace nc-reference-up`), not by an
    RFC or by reading Nextcloud's PHP.

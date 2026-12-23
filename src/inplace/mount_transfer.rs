@@ -153,6 +153,7 @@ pub async fn transfer(
                     &f.id,
                     MoveFolderDto {
                         parent_id: Some(parent.id.clone()),
+                        on_conflict: Default::default(),
                     },
                     caller,
                 )
