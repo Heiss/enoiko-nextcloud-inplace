@@ -26,6 +26,7 @@ pub mod impersonate;
 pub mod import;
 mod language;
 pub mod legacy_webdav;
+pub mod limits;
 pub mod link_rights;
 pub mod link_web;
 pub mod links;

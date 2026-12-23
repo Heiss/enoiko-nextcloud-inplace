@@ -35,16 +35,19 @@ pub fn capture(body: &[u8]) -> Option<String> {
     }
     let mut out = String::from("BEGIN:VCALENDAR\r\n");
     let mut has_version = false;
+    // A line may start with characters of several bytes.
+    let starts = |line: &str, with: &str| {
+        line.get(..with.len())
+            .is_some_and(|l| l.eq_ignore_ascii_case(with))
+    };
     for line in lines {
-        if line.len() >= 6 && line[..6].eq_ignore_ascii_case("BEGIN:")
-            || line.len() >= 4 && line[..4].eq_ignore_ascii_case("END:")
-        {
+        if starts(line, "BEGIN:") || starts(line, "END:") {
             break;
         }
         if line.is_empty() {
             continue;
         }
-        has_version |= line.len() >= 8 && line[..8].eq_ignore_ascii_case("VERSION:");
+        has_version |= starts(line, "VERSION:");
         out.push_str(line);
         out.push_str("\r\n");
         if out.len() > MAX_HEADER {
@@ -257,6 +260,8 @@ mod tests {
             capture(CLIENT.as_bytes()).unwrap(),
             "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//nc-compat//EN\r\nX-WR-CALNAME:Home\r\n"
         );
+        let named = CLIENT.replace("X-WR-CALNAME:Home", "äöü:€");
+        assert!(capture(named.as_bytes()).unwrap().ends_with("äöü:€\r\n"));
         assert_eq!(capture(UPSTREAM_HEADER.as_bytes()), None);
         assert_eq!(capture(b"BEGIN:VCARD\nEND:VCARD"), None);
     }

@@ -167,6 +167,9 @@ static HTTP: LazyLock<reqwest::Client> = LazyLock::new(|| {
         // A redirect could lead to an address the check never saw.
         .redirect(reqwest::redirect::Policy::none())
         .user_agent("Nextcloud-Server-Crawler/35.0.4")
+        .connect_timeout(std::time::Duration::from_secs(10))
+        // Between two signs of life; a large document may take its time.
+        .read_timeout(std::time::Duration::from_secs(120))
         .build()
         .unwrap_or_default()
 });

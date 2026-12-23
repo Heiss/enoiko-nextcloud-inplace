@@ -10,7 +10,7 @@
 //!
 //! Decision: `inplace/docs/decisions/nc-vcards-as-written.md`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -174,6 +174,11 @@ fn to_v3(card: &str) -> String {
     }
     let mut out = String::with_capacity(card.len());
     let mut items = 0;
+    // The groups the card uses already.
+    let groups: HashSet<String> = all
+        .iter()
+        .filter_map(|l| Some(l.split_once('.')?.0.to_ascii_lowercase()))
+        .collect();
     for raw in &all {
         let Some(l) = parse(raw) else {
             push_folded(&mut out, raw);
@@ -232,11 +237,7 @@ fn to_v3(card: &str) -> String {
                     params.push("VALUE=DATE-AND-OR-TIME".into());
                     loop {
                         items += 1;
-                        let taken = format!("item{items}.");
-                        if !all
-                            .iter()
-                            .any(|o| o.to_ascii_lowercase().starts_with(&taken))
-                        {
+                        if !groups.contains(&format!("item{items}")) {
                             break;
                         }
                     }
@@ -322,6 +323,18 @@ pub fn keep_unknown(old: &str, rebuilt: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_label_takes_a_group_that_is_free() {
+        let card = "BEGIN:VCARD\r\nVERSION:4.0\r\nItem1.TEL:1\r\nitem2.TEL:2\r\n\
+                    ANNIVERSARY:20100607\r\nANNIVERSARY:20110607\r\nEND:VCARD\r\n";
+        let v3 = to_v3(card);
+        assert!(
+            v3.contains("ITEM3.X-ABDATE") && v3.contains("ITEM4.X-ABDATE"),
+            "{v3}"
+        );
+        assert!(!v3.contains("ITEM1.") && !v3.contains("ITEM2."), "{v3}");
+    }
 
     const V4: &str = "BEGIN:VCARD\r\nVERSION:4.0\r\nUID:a\r\nFN:Ann\r\n\
         TEL;TYPE=cell;PREF=1:+49 1\r\nPHOTO:data:image/png;base64,iVBO\r\n Rw0K\r\n\

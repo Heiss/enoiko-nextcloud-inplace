@@ -78,6 +78,9 @@ fn allow_local() -> bool {
     *ALLOWED
 }
 
+/// The longest answer of a proxy that is read.
+const MAX_ANSWER: usize = 1024 * 1024;
+
 static HTTP: LazyLock<reqwest::Client> = LazyLock::new(|| {
     super::outbound::public_only(allow_local())
         .timeout(std::time::Duration::from_secs(10))
@@ -626,7 +629,7 @@ async fn send(pool: &PgPool, proxy: &str, entries: &[String]) {
         .form(&form)
         .send()
         .await;
-    let res = match res {
+    let mut res = match res {
         Ok(r) => r,
         Err(e) => {
             tracing::warn!(target: "oxicloud::inplace", error = %e, "push proxy not reached");
@@ -634,7 +637,14 @@ async fn send(pool: &PgPool, proxy: &str, entries: &[String]) {
         }
     };
     let status = res.status();
-    let body: Value = res.json().await.unwrap_or(Value::Null);
+    let mut body = Vec::new();
+    while let Ok(Some(chunk)) = res.chunk().await {
+        if body.len() + chunk.len() > MAX_ANSWER {
+            break;
+        }
+        body.extend_from_slice(&chunk);
+    }
+    let body: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
     if !status.is_success() {
         tracing::warn!(target: "oxicloud::inplace", status = %status, "push proxy refused notifications");
     }

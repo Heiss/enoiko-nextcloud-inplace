@@ -204,11 +204,13 @@ async fn execute(state: &AppState, pool: &PgPool, run: Run) -> Result<(), String
             _ => return None,
         })
     };
+    let mut variables = Vec::new();
     let mut command = match &*SHELL {
         Some(shell) => {
+            let (line, values) = shell_line(&run.command, value);
             let mut c = Command::new(shell);
-            c.arg("-c")
-                .arg(fill(&run.command, |p| value(p).map(|v| quoted(&v))));
+            c.arg("-c").arg(line);
+            variables = values;
             c
         }
         None => {
@@ -229,6 +231,7 @@ async fn execute(state: &AppState, pool: &PgPool, run: Run) -> Result<(), String
                 .filter_map(|k| Some((k, std::env::var_os(k)?))),
         )
         .env("PATH", search_path())
+        .envs(variables)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
@@ -350,6 +353,104 @@ fn fill(command: &str, value: impl Fn(char) -> Option<String>) -> String {
     out + rest
 }
 
+/// What the shell is in the middle of.
+#[derive(Clone, Copy, PartialEq)]
+enum Within {
+    Nothing,
+    Single,
+    Double,
+    /// `(…)` or `$(…)`, where quoting starts afresh.
+    Parens,
+    Backticks,
+}
+
+/// The line for a shell, with a variable for each placeholder, and the
+/// variables. A value is never part of the line, so the line means the same
+/// whatever the value.
+///
+/// Where the line quotes a longer text around the placeholder, that text may
+/// itself be a line for another shell (`sh -c 'scan %f'`), so the value goes
+/// in as a quoted word there.
+fn shell_line(
+    command: &str,
+    value: impl Fn(char) -> Option<String>,
+) -> (String, Vec<(String, String)>) {
+    let mut line = String::new();
+    let mut variables: Vec<(String, String)> = Vec::new();
+    let mut within = vec![Within::Nothing];
+    // Where the text in single quotes starts.
+    let mut opened = 0;
+    let mut chars = command.char_indices().peekable();
+    while let Some((at, c)) = chars.next() {
+        let now = within.last().copied().unwrap_or(Within::Nothing);
+        if c == '%'
+            && let Some(&(_, p)) = chars.peek()
+            && let Some(v) = value(p)
+        {
+            chars.next();
+            let as_word = match now {
+                Within::Single => {
+                    let text = command[opened..].split('\'').next().unwrap_or_default();
+                    !text
+                        .chars()
+                        .all(|c| c.is_alphanumeric() || "%/._-+:=,@".contains(c))
+                }
+                Within::Double => true,
+                _ => false,
+            };
+            let (name, v) = if as_word {
+                (format!("ENOIKO_FLOW_{p}_WORD"), quoted(&v))
+            } else {
+                (format!("ENOIKO_FLOW_{p}"), v)
+            };
+            match now {
+                Within::Single => line.push_str(&format!("'\"${{{name}}}\"'")),
+                Within::Double => line.push_str(&format!("${{{name}}}")),
+                _ => line.push_str(&format!("\"${{{name}}}\"")),
+            }
+            if !variables.iter().any(|(n, _)| *n == name) {
+                variables.push((name, v));
+            }
+            continue;
+        }
+        line.push(c);
+        match (now, c) {
+            (Within::Single, '\'') | (Within::Double, '"') | (Within::Parens, ')') => {
+                within.pop();
+            }
+            (Within::Single, _) => {}
+            (_, '\\') => {
+                // Escaped, so it neither opens nor closes anything.
+                if let Some((_, next)) = chars.next_if(|(_, next)| *next != '%') {
+                    line.push(next);
+                }
+            }
+            (_, '`') => {
+                if now == Within::Backticks {
+                    within.pop();
+                } else {
+                    within.push(Within::Backticks);
+                }
+            }
+            (Within::Double, '$') => {
+                if let Some((_, open)) = chars.next_if(|(_, next)| *next == '(') {
+                    line.push(open);
+                    within.push(Within::Parens);
+                }
+            }
+            (Within::Double, _) => {}
+            (_, '\'') => {
+                opened = at + 1;
+                within.push(Within::Single);
+            }
+            (_, '"') => within.push(Within::Double),
+            (_, '(') => within.push(Within::Parens),
+            _ => {}
+        }
+    }
+    (line, variables)
+}
+
 /// One word for a POSIX shell, whatever is in it.
 fn quoted(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\\''"))
@@ -446,6 +547,57 @@ mod tests {
         assert_eq!(fill("x %n %a %% %z %", value), "x %a it's %% %z %");
         assert_eq!(fill("%%n", value), "%%a");
         assert_eq!(quoted("it's $(id)"), r"'it'\''s $(id)'");
+    }
+
+    /// Runs the line as `execute` does.
+    fn said(command: &str, name: &str) -> String {
+        let value = |p: char| (p == 'n').then(|| name.to_owned());
+        let (line, variables) = shell_line(command, value);
+        let out = std::process::Command::new("/bin/sh")
+            .arg("-c")
+            .arg(&line)
+            .env_clear()
+            .env("PATH", PATH)
+            .envs(variables)
+            .output()
+            .expect("a shell");
+        String::from_utf8(out.stdout).expect("text")
+    }
+
+    /// Regression it would catch: a value written into the line's text, where
+    /// quotes around the placeholder change what it means.
+    #[test]
+    fn a_value_stays_a_value() {
+        for name in [
+            "a b.txt",
+            "a \"b\" c.txt",
+            "it's 'so'",
+            "a; b & c",
+            "$HOME",
+            "a\\",
+            "*",
+        ] {
+            for line in [
+                "printf %s %n",
+                "printf %s '%n'",
+                "printf %s x%n | cut -c2-",
+                "printf %s \"$(printf %s %n)\"",
+                "printf %s \"`printf %s %n`\"",
+                "(printf %s %n)",
+                "sh -c 'printf %s %n'",
+                "sh -c \"printf %s %n\"",
+            ] {
+                assert_eq!(said(line, name).trim_end_matches('\n'), name, "{line}");
+            }
+            // As on Nextcloud, a placeholder in a quoted text is a quoted word.
+            for line in ["printf %s \"%n\"", "printf %s 'to %n' | cut -c4-"] {
+                assert_eq!(
+                    said(line, name).trim_end_matches('\n'),
+                    quoted(name),
+                    "{line}"
+                );
+            }
+        }
     }
 
     #[test]
