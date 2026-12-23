@@ -21,6 +21,7 @@ pub(in crate::inplace) mod calendar_settings;
 mod calendars;
 mod collection;
 pub mod comments;
+pub mod contacts_import;
 pub(crate) mod delegate;
 pub mod live_photos;
 mod photo_props;

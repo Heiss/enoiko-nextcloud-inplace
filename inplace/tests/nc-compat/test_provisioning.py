@@ -271,3 +271,24 @@ def test_password_door_guards(target):
     finally:
         admin.delete(f"{users}/{plain}", params=j)
         admin.delete(f"{users}/{boss}", params=j)
+
+
+def test_own_account_details_are_complete(target):
+    """``cloud/users/<self>`` answers every account field with its scope,
+    as ``cloud/user`` does, and the capabilities name the scope version.
+    Regression it would catch: upstream answered a dozen keys, so the
+    Android app's account screen showed no scopes and typed clients missed
+    keys."""
+    u = target["users"]["Alice"]
+    s = requests.Session()
+    s.auth = (u["login"], u["app_password"])
+    s.headers["OCS-APIRequest"] = "true"
+    base = target["base_url"]
+    d = s.get(f"{base}/ocs/v2.php/cloud/users/{u['login']}", params={"format": "json"}).json()["ocs"]["data"]
+    for key in ("displayname", "displaynameScope", "phoneScope", "biography", "pronouns",
+                "additional_mail", "backendCapabilities", "lastLoginTimestamp", "locale", "subadmin"):
+        assert key in d, key
+    assert d["id"] == u["login"]
+    caps = s.get(f"{base}/ocs/v2.php/cloud/capabilities", params={"format": "json"}).json()
+    p = caps["ocs"]["data"]["capabilities"]["provisioning_api"]
+    assert p["AccountPropertyScopesVersion"] == 2

@@ -2205,7 +2205,7 @@ mod integration_tests {
             ) VALUES (
                 $1, $2, $3, NULL, $4::auth.userrole,
                 $5, 0,
-                '9999-12-31 23:59:59+00', '9999-12-31 23:59:59+00', NULL, TRUE,
+                now(), now(), NULL, TRUE,
                 $6, $7
             )
             "#,
@@ -2395,6 +2395,19 @@ mod integration_tests {
             false,
         )
         .await;
+
+        // inplace seam: only THIS test's rows sort first. The fixture used
+        // to stamp every caller's row with the far-future time, so the
+        // pending-SSO tests running beside this one put a user into the
+        // top three whenever its random id sorted higher (shared DB).
+        sqlx::query(
+            "UPDATE auth.users SET created_at = '9999-12-31 23:59:59+00', \
+             updated_at = '9999-12-31 23:59:59+00' WHERE id = ANY($1)",
+        )
+        .bind(ids.as_slice())
+        .execute(repo.pool.as_ref())
+        .await
+        .expect("sort the compact-list fixtures first");
 
         // Migrated from the (now-deleted) `list_user_summaries` +
         // `UserListEntry` to `list_users_with_derived_flags`, which

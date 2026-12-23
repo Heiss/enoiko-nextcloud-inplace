@@ -131,15 +131,20 @@ pub async fn drain(pool: &PgPool) -> Result<u64, sqlx::Error> {
                 AND r.actor IS NOT DISTINCT FROM m.actor
                 AND r.at - m.at < interval '1 second'
          ), q AS (
-             SELECT t.id, t.object_kind, t.object_id, t.kind, t.actor, t.drive_id,
+             -- An actor deleted since the change is shown as nobody, as the
+             -- table's ON DELETE SET NULL does for older entries; one such
+             -- row used to fail the whole batch, and every retry with it.
+             SELECT t.id, t.object_kind, t.object_id, t.kind, au.id AS actor, t.drive_id,
                     coalesce(p.name, t.name) AS name, t.dir, t.old_name, t.old_dir,
                     t.dest_folder, t.parent, t.subject_type, t.subject_id, t.comment_id, t.at
                FROM taken t LEFT JOIN pair p ON p.moved = t.id
+               LEFT JOIN auth.users au ON au.id = t.actor
               WHERE t.id NOT IN (SELECT renamed FROM pair)
          ), placed AS (
              SELECT q.*, d.default_for_user AS owner,
                     concat_ws('/', nullif(q.dir, ''), q.name) AS p
                FROM q JOIN storage.drives d ON d.id = q.drive_id
+               JOIN auth.users du ON du.id = d.default_for_user
               WHERE d.default_for_user IS NOT NULL AND q.dir IS NOT NULL AND q.name IS NOT NULL
          ),
          -- Every grant on the item or a folder above it that existed when

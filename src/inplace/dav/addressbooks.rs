@@ -292,6 +292,27 @@ async fn visible_books(
     Ok(Books { list, mapped })
 }
 
+/// The caller's address book named `uri` (Nextcloud's `contacts` when
+/// none is given), and whether the caller may add cards to it, for the
+/// contacts import (`super::contacts_import`). `None`: no such book.
+pub(super) async fn book_for_import(
+    state: &Arc<AppState>,
+    pool: &sqlx::PgPool,
+    caller: Uuid,
+    uri: &str,
+) -> Result<Option<(Uuid, bool)>, Response> {
+    let books = visible_books(state, pool, caller).await?;
+    let ids: Vec<Uuid> = books
+        .list
+        .iter()
+        .filter_map(|b| b.id.parse().ok())
+        .collect();
+    let Some(id) = uris::resolve(&books.mapped, &ids, uri) else {
+        return Ok(None);
+    };
+    Ok(Some((id, writable(state, caller, id).await)))
+}
+
 fn requested(props: PropFindType) -> Vec<QualifiedName> {
     match props {
         PropFindType::Prop(names) => names,

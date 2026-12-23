@@ -16,7 +16,7 @@ use axum::{
     Router,
     body::Bytes,
     extract::{Path, State},
-    http::{HeaderMap, HeaderValue, StatusCode, Uri, header},
+    http::{Extensions, HeaderMap, HeaderValue, StatusCode, Uri, header},
     middleware,
     response::{IntoResponse, Response},
     routing::{get, post},
@@ -81,10 +81,21 @@ fn failed(uri: &Uri, e: &dyn std::fmt::Display) -> Response {
 }
 
 /// The caller's unread notifications that can be shown, with their numbers.
+/// The caller's address, as the request log and the rate limits see it.
+fn caller_ip(headers: &HeaderMap, extensions: &Extensions) -> Option<std::net::IpAddr> {
+    let peer = extensions
+        .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
+        .map(|c| c.0);
+    let ip =
+        crate::interfaces::middleware::trusted_proxy::client_ip_from_parts(headers, peer, false);
+    super::suspicious_login::parse_ip(&ip)
+}
+
 async fn unread(
     state: &AppState,
     user: &AuthUser,
     language: Language,
+    caller: Option<std::net::IpAddr>,
 ) -> Result<Vec<(i64, Value)>, String> {
     let (Some(pool), Some(service)) = (state.db_pool.as_deref(), &state.notification_service)
     else {
@@ -102,6 +113,11 @@ async fn unread(
     let mut shown = Vec::new();
     for row in rows {
         if !visible(state, pool, user.id, &row).await {
+            continue;
+        }
+        if row.kind == super::suspicious_login::KIND
+            && super::suspicious_login::hidden_from(&row.payload, caller)
+        {
             continue;
         }
         if let Some(words) = words(pool, &base, &row).await {
@@ -211,8 +227,12 @@ struct Words {
     params: Vec<(&'static str, Value)>,
     link: String,
     action: Option<&'static str>,
+    /// Where the action leads, when not to `link`.
+    action_link: Option<String>,
     /// Whether the plain subject writes the user as `@name`.
     at: bool,
+    /// The subject of a notification that has no rich one.
+    plain: Option<&'static str>,
     /// `(plain, rich, parameters)` of the message line.
     message: Option<(String, String, Value)>,
 }
@@ -244,11 +264,14 @@ async fn words(pool: &PgPool, base: &str, n: &Notification) -> Option<Words> {
                 } else {
                     "View file"
                 }),
+                action_link: None,
+                plain: None,
                 at: false,
                 message: None,
             })
         }
         super::dav::comments::MENTION_KIND => Some(mention_words(base, &n.payload)?),
+        super::suspicious_login::KIND => Some(suspicious_words(&n.payload)),
         kind::SHARE_GRANTED => {
             let p: SharegrantedPayload = serde_json::from_value(n.payload.clone()).ok()?;
             // Measured: Nextcloud announces files and folders only.
@@ -281,6 +304,8 @@ async fn words(pool: &PgPool, base: &str, n: &Notification) -> Option<Words> {
                 ],
                 link: format!("{base}/shared-with-me"),
                 action: None,
+                action_link: None,
+                plain: None,
                 at: false,
                 message: None,
             })
@@ -340,9 +365,34 @@ fn mention_words(base: &str, p: &Value) -> Option<Words> {
         ],
         link,
         action: Some("Go to file"),
+        action_link: None,
+        plain: None,
         at: true,
         message: Some((plain, rich, Value::Object(params))),
     })
+}
+
+/// Nextcloud's warning about a sign-in from an unusual address; it sets
+/// only the parsed lines, so the rich ones are empty.
+fn suspicious_words(p: &Value) -> Words {
+    let ip = param(p, "ip").to_owned();
+    Words {
+        app: "suspicious_login",
+        object_type: "ip",
+        object_id: ip.clone(),
+        subject: "",
+        params: Vec::new(),
+        link: String::new(),
+        action: Some("Open iplookup.flagfox.net ↗"),
+        action_link: Some(super::suspicious_login::lookup_link(&ip)),
+        plain: Some("New login detected"),
+        at: false,
+        message: Some((
+            super::suspicious_login::message(&ip),
+            String::new(),
+            json!([]),
+        )),
+    }
 }
 
 /// Where Enoiko shows the file: its folder, with the file opened.
@@ -369,6 +419,9 @@ impl Words {
             let name = format!("{at}{}", param(p, "name"));
             subject = subject.replace(&format!("{{{key}}}"), &name);
         }
+        if let Some(plain) = self.plain {
+            language::phrase(language, plain).clone_into(&mut subject);
+        }
         let (message, message_rich, message_params) = match &self.message {
             Some((m, r, p)) => (m.clone(), r.clone(), p.clone()),
             None => (String::new(), String::new(), json!([])),
@@ -381,7 +434,10 @@ impl Words {
         let actions: Vec<Value> = self
             .action
             .iter()
-            .map(|label| json!({ "label": language::phrase(language, label), "link": self.link, "type": "WEB", "primary": true }))
+            .map(|label| {
+                let link = self.action_link.as_ref().unwrap_or(&self.link);
+                json!({ "label": language::phrase(language, label), "link": link, "type": "WEB", "primary": true })
+            })
             .collect();
         json!({
             "notification_id": id,
@@ -394,7 +450,8 @@ impl Words {
             "message": message,
             "link": self.link,
             "subjectRich": rich,
-            "subjectRichParameters": params,
+            // PHP's empty array is a JSON list.
+            "subjectRichParameters": if params.is_empty() { json!([]) } else { Value::Object(params) },
             "messageRich": message_rich,
             "messageRichParameters": message_params,
             "icon": "",
@@ -411,8 +468,9 @@ pub async fn list(
     language: Language,
     uri: Uri,
     headers: HeaderMap,
+    extensions: Extensions,
 ) -> Response {
-    let rows = match unread(&state, &user, language).await {
+    let rows = match unread(&state, &user, language, caller_ip(&headers, &extensions)).await {
         Ok(r) => r,
         Err(e) => return failed(&uri, &e),
     };
@@ -439,9 +497,11 @@ async fn fetch(
     user: AuthUser,
     language: Language,
     uri: Uri,
+    headers: HeaderMap,
+    extensions: Extensions,
     Path(id): Path<i64>,
 ) -> Response {
-    match unread(&state, &user, language).await {
+    match unread(&state, &user, language, caller_ip(&headers, &extensions)).await {
         Ok(rows) => match rows.into_iter().find(|(n, _)| *n == id) {
             Some((_, v)) => ocs(&uri, StatusCode::OK, "", v),
             None => ocs(&uri, StatusCode::NOT_FOUND, "", Value::Null),
@@ -456,13 +516,15 @@ async fn exist(
     user: AuthUser,
     language: Language,
     uri: Uri,
+    headers: HeaderMap,
+    extensions: Extensions,
     body: Bytes,
 ) -> Response {
     let asked: Vec<i64> = serde_json::from_slice::<Value>(&body)
         .ok()
         .and_then(|v| serde_json::from_value(v.get("ids")?.clone()).ok())
         .unwrap_or_default();
-    match unread(&state, &user, language).await {
+    match unread(&state, &user, language, caller_ip(&headers, &extensions)).await {
         Ok(rows) => {
             let there: Vec<i64> = rows
                 .iter()
@@ -516,6 +578,42 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_suspicious_login_reads_like_nextclouds() {
+        // Measured on the reference (suspicious_login 13.0.0): plain lines
+        // only, empty rich ones with a list (not an object) of parameters,
+        // and the lookup as the primary web action.
+        let n = Notification {
+            id: Uuid::nil(),
+            user_id: Uuid::nil(),
+            kind: super::super::suspicious_login::KIND.into(),
+            payload: json!({ "ip": "203.0.113.9" }),
+            created_at: "2026-12-23T00:14:58Z".parse().unwrap(),
+            read_at: None,
+        };
+        let v = suspicious_words(&n.payload).render(21, "bob", &n);
+        assert_eq!(v["app"], "suspicious_login");
+        assert_eq!(v["object_type"], "ip");
+        assert_eq!(v["object_id"], "203.0.113.9");
+        assert_eq!(v["subject"], "New login detected");
+        assert_eq!(v["subjectRich"], "");
+        assert_eq!(v["subjectRichParameters"], json!([]));
+        assert_eq!(v["messageRich"], "");
+        assert_eq!(v["link"], "");
+        assert!(
+            v["message"]
+                .as_str()
+                .unwrap()
+                .contains("The IP address 203.0.113.9 was classified as suspicious")
+        );
+        assert_eq!(
+            v["actions"],
+            json!([{ "label": "Open iplookup.flagfox.net ↗",
+                     "link": "https://iplookup.flagfox.net/?ip=203.0.113.9",
+                     "type": "WEB", "primary": true }])
+        );
+    }
+
+    #[test]
     fn a_reminder_reads_like_nextclouds() {
         let n = Notification {
             id: Uuid::nil(),
@@ -536,6 +634,8 @@ mod tests {
             )],
             link: "https://x/files/1".into(),
             action: Some("View file"),
+            action_link: None,
+            plain: None,
             at: false,
             message: None,
         };
