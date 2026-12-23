@@ -444,7 +444,16 @@
     "inherited_link_on_drive_title": "Este link está na unidade «{{name}}»",
     "inherited_link_manage": "Abra «{{name}}» para gerir ou remover este link",
     "inherited_from_folder_title": "Herdado da pasta «{{name}}» — abra-a para alterar isto",
-    "inherited_from_drive_title": "Herdado da unidade «{{name}}» — altere nas definições da unidade"
+    "inherited_from_drive_title": "Herdado da unidade «{{name}}» — altere nas definições da unidade",
+    "link_access": "O que os visitantes deste link podem fazer",
+    "link_access_read": "Apenas ver",
+    "link_access_edit": "Ver, enviar e editar",
+    "link_access_drop": "Apenas enviar, sem ver nada",
+    "link_access_custom": "Definido por outra aplicação",
+    "drop_title": "Enviar ficheiros para “{{name}}”",
+    "drop_hint": "Só o proprietário da pasta vê o que envia.",
+    "drop_name": "O seu nome (opcional)",
+    "link_edit_failed": "Não foi possível. Talvez o nome já esteja em uso."
   },
   "share_dialogTitle": "Link de compartilhamento",
   "share_linkLabel": "Link compartilhado:",

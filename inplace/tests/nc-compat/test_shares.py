@@ -114,9 +114,9 @@ def test_user_share_round_trip(target):
         one = s.get(f"{base}{V2}/{sid}", params={"format": "json"}).json()["ocs"]["data"][0]
         assert one["permissions"] == 1
 
-        # Nobody else can read or revoke it.
+        # Nobody but the two of them can read or revoke it.
         other = requests.Session()
-        other.auth = (target["users"]["bob"]["login"], target["users"]["bob"]["app_password"])
+        other.auth = (target["users"]["admin"]["login"], target["users"]["admin"]["app_password"])
         other.headers.update({"OCS-APIRequest": "true", "Accept": "application/json"})
         assert other.get(f"{base}{V2}/{sid}", params={"format": "json"}).status_code == 404
         assert other.delete(f"{base}{V2}/{sid}", params={"format": "json"}).status_code in (403, 404)

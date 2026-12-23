@@ -45,7 +45,8 @@ map to the smallest role that covers them:
 * create alone → contributor;
 * otherwise → viewer.
 
-Resharing stays off. Group shares are refused with OCS 400.
+Resharing and links that take uploads:
+[decision](nc-resharing-and-link-uploads.md). Group shares are refused with OCS 400.
 `shared_with_me` answers an empty list, because items shared with a user
 do not appear in that user's Nextcloud file tree yet. That is a design
 question of its own.

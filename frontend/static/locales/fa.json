@@ -444,7 +444,16 @@
     "inherited_link_on_drive_title": "این لینک روی درایو «{{name}}» قرار دارد",
     "inherited_link_manage": "«{{name}}» را باز کنید تا این لینک را مدیریت یا حذف کنید",
     "inherited_from_folder_title": "به ارث برده‌شده از پوشهٔ «{{name}}» — برای تغییر، آن را باز کنید",
-    "inherited_from_drive_title": "به ارث برده‌شده از درایو «{{name}}» — در تنظیمات درایو تغییر دهید"
+    "inherited_from_drive_title": "به ارث برده‌شده از درایو «{{name}}» — در تنظیمات درایو تغییر دهید",
+    "link_access": "بازدیدکنندگان این پیوند چه کاری می‌توانند بکنند",
+    "link_access_read": "فقط مشاهده",
+    "link_access_edit": "مشاهده، بارگذاری و ویرایش",
+    "link_access_drop": "فقط بارگذاری، بدون دیدن چیزی",
+    "link_access_custom": "تنظیم‌شده توسط برنامه‌ای دیگر",
+    "drop_title": "بارگذاری فایل در «{{name}}»",
+    "drop_hint": "فقط مالک پوشه آنچه را بارگذاری می‌کنید می‌بیند.",
+    "drop_name": "نام شما (اختیاری)",
+    "link_edit_failed": "انجام نشد. شاید این نام قبلاً استفاده شده باشد."
   },
   "share_dialogTitle": "پیوند هم‌رسانی",
   "share_linkLabel": "پیوند هم‌رسانی:",

@@ -48,8 +48,8 @@ Measured on the reference (35.0.4):
   Nextcloud sets `Reply-To`, which upstream's mail port has no field for.
 * The importer writes the same row for Nextcloud's type-4 shares, so they
   stay shares by mail after the move.
-* The capability says so, except `upload_files_drop`: Enoiko's links take
-  no uploads.
+* The capability says so, `upload_files_drop` included: a share by mail takes
+  uploads as [links do](nc-resharing-and-link-uploads.md).
 
 # Consequences
 
