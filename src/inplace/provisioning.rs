@@ -46,6 +46,7 @@ use serde_json::{Map, Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
 
+use super::app_config;
 use super::shares::params;
 use crate::application::dtos::settings_dto::AdminCreateUserDto;
 use crate::application::dtos::user_dto::UserRoleDto;
@@ -87,6 +88,12 @@ const APP_V2: &str = "/ocs/v2.php/cloud/apps/{app}";
 const OWN_APPS_V2: &str = "/ocs/v2.php/cloud/user/apps";
 const USER_SUBADMINS_V2: &str = "/ocs/v2.php/cloud/users/{userid}/subadmins";
 const GROUP_SUBADMINS_V2: &str = "/ocs/v2.php/cloud/groups/{groupid}/subadmins";
+const CONFIG_V1: &str = "/ocs/v1.php/apps/provisioning_api/api/v1/config/apps";
+const CONFIG_V2: &str = "/ocs/v2.php/apps/provisioning_api/api/v1/config/apps";
+const CONFIG_APP_V1: &str = "/ocs/v1.php/apps/provisioning_api/api/v1/config/apps/{app}";
+const CONFIG_APP_V2: &str = "/ocs/v2.php/apps/provisioning_api/api/v1/config/apps/{app}";
+const CONFIG_KEY_V1: &str = "/ocs/v1.php/apps/provisioning_api/api/v1/config/apps/{app}/{key}";
+const CONFIG_KEY_V2: &str = "/ocs/v2.php/apps/provisioning_api/api/v1/config/apps/{app}/{key}";
 
 /// Who may call an operation.
 #[derive(Clone, Copy)]
@@ -99,7 +106,7 @@ enum Who {
     Roster,
 }
 
-const POLICIES: [(&str, &str, Who); 40] = [
+const POLICIES: [(&str, &str, Who); 50] = [
     ("GET", USERS_V1, Who::AdminRead),
     ("GET", USERS_V2, Who::AdminRead),
     ("POST", USERS_V1, Who::AdminWrite),
@@ -140,6 +147,17 @@ const POLICIES: [(&str, &str, Who); 40] = [
     ("GET", USER_SUBADMINS_V2, Who::AdminRead),
     ("GET", GROUP_SUBADMINS_V1, Who::AdminRead),
     ("GET", GROUP_SUBADMINS_V2, Who::AdminRead),
+    // Nextcloud's app config (src/inplace/app_config.rs).
+    ("GET", CONFIG_V1, Who::AdminRead),
+    ("GET", CONFIG_V2, Who::AdminRead),
+    ("GET", CONFIG_APP_V1, Who::AdminRead),
+    ("GET", CONFIG_APP_V2, Who::AdminRead),
+    ("GET", CONFIG_KEY_V1, Who::AdminRead),
+    ("GET", CONFIG_KEY_V2, Who::AdminRead),
+    ("POST", CONFIG_KEY_V1, Who::AdminWrite),
+    ("POST", CONFIG_KEY_V2, Who::AdminWrite),
+    ("DELETE", CONFIG_KEY_V1, Who::AdminWrite),
+    ("DELETE", CONFIG_KEY_V2, Who::AdminWrite),
 ];
 
 /// Nextcloud's administrators, a role here.
@@ -200,6 +218,22 @@ pub fn routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
         .route(USER_SUBADMINS_V2, get(subadmin_groups))
         .route(GROUP_SUBADMINS_V1, get(group_subadmins))
         .route(GROUP_SUBADMINS_V2, get(group_subadmins))
+        .route(CONFIG_V1, get(app_config::apps))
+        .route(CONFIG_V2, get(app_config::apps))
+        .route(CONFIG_APP_V1, get(app_config::keys))
+        .route(CONFIG_APP_V2, get(app_config::keys))
+        .route(
+            CONFIG_KEY_V1,
+            get(app_config::get_value)
+                .post(app_config::set_value)
+                .delete(app_config::delete_key),
+        )
+        .route(
+            CONFIG_KEY_V2,
+            get(app_config::get_value)
+                .post(app_config::set_value)
+                .delete(app_config::delete_key),
+        )
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
             crate::interfaces::middleware::policy::policy_gate_layer,
@@ -267,7 +301,13 @@ fn is_v1(uri: &Uri) -> bool {
     uri.path().starts_with("/ocs/v1.php/")
 }
 
-fn envelope(uri: &Uri, http: StatusCode, code: u16, message: &str, data: Value) -> Response {
+pub(super) fn envelope(
+    uri: &Uri,
+    http: StatusCode,
+    code: u16,
+    message: &str,
+    data: Value,
+) -> Response {
     let ok = http.is_success() && (code == 100 || code == 200);
     let body = json!({
         "ocs": {
@@ -285,7 +325,7 @@ fn envelope(uri: &Uri, http: StatusCode, code: u16, message: &str, data: Value) 
     res
 }
 
-fn ok(uri: &Uri, data: Value) -> Response {
+pub(super) fn ok(uri: &Uri, data: Value) -> Response {
     let code = if is_v1(uri) { 100 } else { 200 };
     envelope(uri, StatusCode::OK, code, "OK", data)
 }
@@ -440,7 +480,7 @@ async fn groups_of_account(pool: &PgPool, a: &Account) -> Result<Vec<String>, sq
     Ok(names)
 }
 
-fn internal(uri: &Uri, e: impl std::fmt::Display) -> Response {
+pub(super) fn internal(uri: &Uri, e: impl std::fmt::Display) -> Response {
     tracing::error!(target: "oxicloud::inplace", error = %e, "provisioning API failed");
     envelope(
         uri,
