@@ -300,6 +300,7 @@ async fn accept(
     incoming::notify(
         pool,
         &base(&state),
+        &r.remote,
         &r.endpoint,
         "SHARE_ACCEPTED",
         &r.remote_id,
@@ -363,6 +364,7 @@ async fn drop_and_tell(
     incoming::notify(
         pool,
         &base(state),
+        &r.remote,
         &r.endpoint,
         "SHARE_DECLINED",
         &r.remote_id,

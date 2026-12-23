@@ -72,6 +72,8 @@ VwIDAQAB
 -----END PUBLIC KEY-----"""
 
 # An address on the own network, which the report has to point out.
+# Another server, played by verify.py.
+PEER = "http://127.0.0.1:8098"
 PAPERLESS = {"url": "http://192.168.7.7:8000", "token": "0123456789abcdef0123456789abcdef01234567"}
 T0 = 1_600_000_000  # 2020-09-13; every mtime below is relative to it
 
@@ -645,7 +647,29 @@ class Seeder:
             '<?xml version="1.0"?><o:share xmlns:d="DAV:" xmlns:o="http://owncloud.org/ns">'
             "<o:set><d:href>principal:principals/groups/family</d:href></o:set></o:share>"
         ).encode(), headers={"Content-Type": "application/xml"})
+        self.federated()
 
+    def federated(self):
+        """Shares with another server, as Nextcloud keeps them: measured with
+        a stand-in peer (nc-compat's test_federation_*.py). Nobody has to
+        answer then while this one is prepared."""
+        plan = self.expected["users"]["Alice"]["tree"]["Documents/plan.md"]["fileid"]
+        out = []
+        for n, who in enumerate(("carla", "dora")):
+            self.sql("INSERT INTO oc_share (share_type, share_with, uid_owner, uid_initiator, item_type, item_source,"
+                     " file_source, file_target, permissions, stime, accepted, token) VALUES"
+                     f" (6, '{who}@{PEER}', 'Alice', 'Alice', 'file', '{plan}', {plan}, '', 19, 1700000000, 0,"
+                     f" 'federated{n}token')")
+            number = self.php("echo \\OCP\\Server::get(\\OCP\\IDBConnection::class)->executeQuery("
+                              "\"SELECT id FROM oc_share WHERE token = 'federated{}token'\")->fetchOne();".format(n))
+            out.append({"with": f"{who}@{PEER}", "id": number.strip(), "token": f"federated{n}token"})
+        for n, (name, mount, accepted) in enumerate((
+                ("/Afar", "/From afar", 1), ("/Later", "{{TemporaryMountPointName#/Later}}", 0))):
+            self.sql("INSERT INTO oc_share_external (id, parent, share_type, remote, remote_id, name, owner, `user`,"
+                     " mountpoint, mountpoint_hash, accepted, refresh_token) VALUES"
+                     f" ({7000 + n}, -1, 0, '{PEER}/', '{40 + n}', '{name}', 'Carla Remote', 'gina', '{mount}',"
+                     f" '{hashlib.md5(mount.encode()).hexdigest()}', {accepted}, 'remote{n}secret')")
+        self.expected["federated"] = {"peer": PEER, "sent": out}
 
     def tag_rules(self):
         """Rules that tag files: one per kind of condition, some of a user's

@@ -1200,6 +1200,13 @@ const STEPS: &[(i32, &str)] = &[
             code    TEXT NOT NULL
          );",
     ),
+    (
+        114,
+        // The number Nextcloud gave a share with another server, which is
+        // how that server names it (src/inplace/federation/outgoing.rs). One
+        // made here goes by its own id.
+        "ALTER TABLE inplace.nc_federated_shares ADD COLUMN provider_id TEXT UNIQUE;",
+    ),
     // 200-299: the photo catalogue (src/inplace/photos/).
     (
         200,

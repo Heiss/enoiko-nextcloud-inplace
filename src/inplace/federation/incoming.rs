@@ -335,12 +335,7 @@ pub(super) async fn receive_share(state: Arc<AppState>, req: Request) -> Respons
         let new = NewNotification {
             user_id: account.id,
             kind: KIND.into(),
-            payload: json!({
-                "remote_share_id": id,
-                "name": name,
-                "sender": sender,
-                "server": remote.trim_end_matches('/'),
-            }),
+            payload: pending(id, name, sender, &remote),
         };
         if let Err(e) = service.create(new).await {
             tracing::warn!(target: "oxicloud::nc", "federated share notification failed: {e}");
@@ -353,6 +348,70 @@ pub(super) async fn receive_share(state: Arc<AppState>, req: Request) -> Respons
         Json(json!({ "recipientDisplayName": &*shown, "recipientUserId": account.uid })),
     )
         .into_response()
+}
+
+/// What Nextcloud keeps of a share another server made with an account here.
+pub(in crate::inplace) struct Known {
+    pub remote: String,
+    pub remote_id: String,
+    pub secret: String,
+    pub name: String,
+    /// Only a display name; Nextcloud does not keep the cloud id.
+    pub owner_name: String,
+    /// `None` until it is accepted.
+    pub mountpoint: Option<String>,
+}
+
+/// The importer's: take over a share as it is. One that nobody accepted yet
+/// keeps its notification. Nothing is sent to the other server.
+pub(in crate::inplace) async fn adopt(
+    pool: &PgPool,
+    user: Uuid,
+    k: &Known,
+) -> Result<(), sqlx::Error> {
+    let remote = format!("{}/", k.remote.trim_end_matches('/'));
+    let owner = format!(
+        "{}@{}",
+        k.owner_name,
+        remote.trim_start_matches("https://").trim_end_matches('/')
+    );
+    let name = k.name.trim_start_matches('/');
+    let id: Option<i64> = sqlx::query_scalar(
+        "INSERT INTO inplace.nc_remote_shares
+             (user_id, remote, endpoint, remote_id, secret, name, owner, owner_name,
+              sender, sender_name, resource_type, mountpoint, accepted)
+         VALUES ($1, $2, '', $3, $4, $5, $6, $7, $6, $7, 'file', $8, $8 IS NOT NULL)
+         ON CONFLICT DO NOTHING RETURNING id",
+    )
+    .bind(user)
+    .bind(&remote)
+    .bind(&k.remote_id)
+    .bind(&k.secret)
+    .bind(name)
+    .bind(&owner)
+    .bind(&k.owner_name)
+    .bind(&k.mountpoint)
+    .fetch_optional(pool)
+    .await?;
+    if let (Some(id), None) = (id, &k.mountpoint) {
+        sqlx::query("INSERT INTO notif.notifications (user_id, kind, payload) VALUES ($1, $2, $3)")
+            .bind(user)
+            .bind(KIND)
+            .bind(pending(id, name, &owner, &remote))
+            .execute(pool)
+            .await?;
+    }
+    Ok(())
+}
+
+/// The payload of the notification a pending share becomes.
+fn pending(id: i64, name: &str, sender: &str, remote: &str) -> Value {
+    json!({
+        "remote_share_id": id,
+        "name": name,
+        "sender": sender,
+        "server": remote.trim_end_matches('/'),
+    })
 }
 
 fn internal(e: &dyn std::fmt::Display) -> Response {
@@ -495,12 +554,25 @@ pub(super) async fn forget(pool: &PgPool, id: i64, user: Uuid) -> Result<(), sql
 pub(super) async fn notify(
     pool: &PgPool,
     base: &str,
+    remote: &str,
     endpoint: &str,
     kind: &str,
     remote_id: &str,
     secret: &str,
     text: &str,
 ) {
+    // Nextcloud does not keep the endpoint, so an imported share has none.
+    let found = match endpoint {
+        "" => super::outgoing::endpoint_at(remote).await,
+        known => Ok(known.to_owned()),
+    };
+    let endpoint = match found {
+        Ok(e) => e,
+        Err(e) => {
+            tracing::warn!(target: "oxicloud::nc", "federation notification {kind} not delivered: {e}");
+            return;
+        }
+    };
     let body = json!({
         "notificationType": kind,
         "resourceType": "file",

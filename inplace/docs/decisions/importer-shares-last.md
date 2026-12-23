@@ -43,11 +43,22 @@ never has a grant on the folder, not even while it is imported. The right to
 share on comes over with a share, too.
 `/index.php/s/<token>` and `…/download` lead to the link's page.
 
+**Shares with other servers go on without them noticing**
+([federation](nc-federation.md)). The other server mounts a share with its
+token and names it by Nextcloud's number, so both are kept
+(`nc_federated_shares.provider_id`, step 114). What other servers shared with
+an account comes over with the account, needing nobody else here; one not yet
+accepted keeps its notification. Nextcloud does not store where the other
+server takes notifications, so that is looked up when there is one. The
+server's signing key is made anew: the reference takes a changed key at the
+known address (measured).
+
 **Never more than before.** Left out, and counted in the report:
 
 * shares that forbid downloading, which Enoiko cannot enforce;
 * expired and declined shares, and links whose password hash is too old;
-* public calendar links, federated, team and chat shares: no counterpart.
+* public calendar links, team and chat shares, shares with groups on other
+  servers: no counterpart.
 
 The same item shared twice with one recipient on different terms is one
 grant in Enoiko. The first share counts, unless the other gives more in every
