@@ -76,14 +76,49 @@ impl Recipient {
     }
 }
 
+/// The key of a contact Nextcloud wrote down, by its cloud id or address.
+pub(in crate::inplace) fn key(cloud_id: Option<&str>, email: &str) -> String {
+    match cloud_id.and_then(|c| c.rsplit_once('@')) {
+        Some((uid, server)) => Recipient::Account {
+            uid: uid.to_owned(),
+            name: String::new(),
+        }
+        .key(without_scheme(server)),
+        None => Recipient::Mail(email.to_owned()).key(""),
+    }
+}
+
+/// Take over a card of Nextcloud's, contacted last at `last` (Unix time).
+pub(in crate::inplace) async fn adopt(
+    pool: &PgPool,
+    owner: Uuid,
+    contact: Uuid,
+    key: &str,
+    last: i64,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO inplace.nc_recent_contacts (contact_id, owner, key, last_contact)
+         VALUES ($1, $2, $3, to_timestamp($4))
+         ON CONFLICT (owner, key) DO UPDATE
+            SET last_contact = GREATEST(nc_recent_contacts.last_contact, excluded.last_contact)",
+    )
+    .bind(contact)
+    .bind(owner)
+    .bind(key)
+    .bind(last as f64)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
 /// The server part of a Federated Cloud ID: the base URL without scheme.
 fn server_of(state: &AppState) -> String {
-    let base = state.core.config.base_url();
-    let base = base.trim_end_matches('/');
-    base.split_once("://")
-        .map(|(_, h)| h)
-        .unwrap_or(base)
-        .to_owned()
+    without_scheme(&state.core.config.base_url()).to_owned()
+}
+
+fn without_scheme(url: &str) -> &str {
+    let url = url.trim_end_matches('/');
+    url.split_once("://").map_or(url, |(_, host)| host)
 }
 
 /// Work through the queue. Returns how many rows were handled.
@@ -227,6 +262,11 @@ mod tests {
         assert!(mail.card("x").contains("\r\nEMAIL:Ann@Example.org\r\n"));
         assert_eq!(mail.key("x"), "mail:ann@example.org");
         assert_eq!(bob.key("x"), "cloud:bob@x");
+        // Nextcloud leaves the scheme in where it is not https.
+        for id in ["bob@x", "bob@http://x/"] {
+            assert_eq!(key(Some(id), ""), bob.key("x"));
+        }
+        assert_eq!(key(None, "Ann@Example.org"), mail.key("x"));
     }
 
     #[test]

@@ -2362,8 +2362,8 @@ async fn remove(
     match svc.delete_shared_link(id, maker).await {
         // The metadata row goes with the share (foreign key cascade).
         Ok(()) => {
-            if let Some((endpoint, token)) = remote {
-                outgoing::removed(&ctx.state, id, &endpoint, &token).await;
+            if let Some(r) = remote {
+                outgoing::removed(&ctx.state, &r).await;
             }
             ocs(&uri, StatusCode::OK, "", json!([]))
         }

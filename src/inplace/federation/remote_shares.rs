@@ -110,6 +110,13 @@ const COLUMNS: &str = "id, remote, endpoint, remote_id, secret, name, owner_name
      accepted, file_id, mimetype, permissions, mtime, item_type, item_size";
 
 impl Row {
+    fn server(&self) -> incoming::Server<'_> {
+        incoming::Server {
+            remote: &self.remote,
+            endpoint: &self.endpoint,
+        }
+    }
+
     /// The reference's shape: `owner` is the display name it was sent,
     /// the file fields stay null until the share is mounted (read from
     /// the sender when it is accepted, `mount::row_facts`).
@@ -300,7 +307,7 @@ async fn accept(
     incoming::notify(
         pool,
         &base(&state),
-        &r.endpoint,
+        r.server(),
         "SHARE_ACCEPTED",
         &r.remote_id,
         &r.secret,
@@ -363,7 +370,7 @@ async fn drop_and_tell(
     incoming::notify(
         pool,
         &base(state),
-        &r.endpoint,
+        r.server(),
         "SHARE_DECLINED",
         &r.remote_id,
         &r.secret,

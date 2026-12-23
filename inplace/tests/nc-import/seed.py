@@ -72,6 +72,8 @@ VwIDAQAB
 -----END PUBLIC KEY-----"""
 
 # An address on the own network, which the report has to point out.
+# Another server, played by verify.py.
+PEER = "http://127.0.0.1:8098"
 PAPERLESS = {"url": "http://192.168.7.7:8000", "token": "0123456789abcdef0123456789abcdef01234567"}
 T0 = 1_600_000_000  # 2020-09-13; every mtime below is relative to it
 
@@ -145,7 +147,7 @@ def calendar_objects(uid: str) -> dict[str, bytes]:
             "DTSTART:20260310T090000Z", "DTEND:20260310T100000Z",
             "SUMMARY:Dentist äöü", "LOCATION:Main St\\, 5", "BEGIN:VALARM", "ACTION:DISPLAY",
             "DESCRIPTION:Reminder", "TRIGGER:-PT15M", "END:VALARM", "END:VEVENT"),
-        f"{p}-allday.ics": cal(
+        f"{p} Urlaub ü.ics": cal(
             "BEGIN:VEVENT", f"UID:{p}-allday", "DTSTAMP:20260101T000000Z",
             "DTSTART;VALUE=DATE:20260401", "DTEND;VALUE=DATE:20260403", "SUMMARY:Trip", "END:VEVENT"),
         # A series with a moved instance: two VEVENTs in one object.
@@ -182,6 +184,7 @@ def todo_objects(uid: str) -> dict[str, bytes]:
     }
 
 
+# Phones and Thunderbird name objects as they like, so not all names are UIDs.
 def cards(uid: str) -> dict[str, bytes]:
     p = uid.lower()
     photo = base64.b64encode((FIXTURES / "green-image.png").read_bytes()[:3000]).decode()
@@ -194,7 +197,7 @@ def cards(uid: str) -> dict[str, bytes]:
             "ORG:Example GmbH;Sales\r\nBDAY:19800102\r\nNOTE:Line one\\nline two\r\n"
             "CATEGORIES:Family,Work\r\nX-SOCIALPROFILE;TYPE=mastodon:https://example.com/@erika\r\n"
             "END:VCARD\r\n").encode(),
-        f"{p}-photo.vcf": (
+        f"{p} Photo.vcf": (
             "BEGIN:VCARD\r\nVERSION:4.0\r\n"
             f"UID:{p}-photo\r\nFN:Photo Person\r\nPHOTO:data:image/png;base64,{photo}\r\n"
             "BDAY:--0229\r\nANNIVERSARY:20100607\r\nTEL;TYPE=cell;PREF=1:+49 170 1111111\r\n"
@@ -583,7 +586,7 @@ class Seeder:
         share("/Photos", shareType=1, shareWith="family", permissions=15)
         share("/archive.zip", shareType=3)
         share("/Music", shareType=3, password="LinkSecret1!", label="For the band",
-              expireDate="2099-12-31")
+              expireDate="2099-12-31", permissions=31)
         # One mail to two people. The database has the second in the attributes.
         both = [{"scope": "shareWith", "key": "emails", "value": ["erin@example.com", "frank@example.com"]}]
         mailed = share("/Documents/letter.odt", shareType=4, shareWith="erin@example.com", attributes=json.dumps(both))
@@ -644,7 +647,29 @@ class Seeder:
             '<?xml version="1.0"?><o:share xmlns:d="DAV:" xmlns:o="http://owncloud.org/ns">'
             "<o:set><d:href>principal:principals/groups/family</d:href></o:set></o:share>"
         ).encode(), headers={"Content-Type": "application/xml"})
+        self.federated()
 
+    def federated(self):
+        """Shares with another server, as Nextcloud keeps them: measured with
+        a stand-in peer (nc-compat's test_federation_*.py). Nobody has to
+        answer then while this one is prepared."""
+        plan = self.expected["users"]["Alice"]["tree"]["Documents/plan.md"]["fileid"]
+        out = []
+        for n, who in enumerate(("carla", "dora")):
+            self.sql("INSERT INTO oc_share (share_type, share_with, uid_owner, uid_initiator, item_type, item_source,"
+                     " file_source, file_target, permissions, stime, accepted, token) VALUES"
+                     f" (6, '{who}@{PEER}', 'Alice', 'Alice', 'file', '{plan}', {plan}, '', 19, 1700000000, 0,"
+                     f" 'federated{n}token')")
+            number = self.php("echo \\OCP\\Server::get(\\OCP\\IDBConnection::class)->executeQuery("
+                              "\"SELECT id FROM oc_share WHERE token = 'federated{}token'\")->fetchOne();".format(n))
+            out.append({"with": f"{who}@{PEER}", "id": number.strip(), "token": f"federated{n}token"})
+        for n, (name, mount, accepted) in enumerate((
+                ("/Afar", "/From afar", 1), ("/Later", "{{TemporaryMountPointName#/Later}}", 0))):
+            self.sql("INSERT INTO oc_share_external (id, parent, share_type, remote, remote_id, name, owner, `user`,"
+                     " mountpoint, mountpoint_hash, accepted, refresh_token) VALUES"
+                     f" ({7000 + n}, -1, 0, '{PEER}/', '{40 + n}', '{name}', 'Carla Remote', 'gina', '{mount}',"
+                     f" '{hashlib.md5(mount.encode()).hexdigest()}', {accepted}, 'remote{n}secret')")
+        self.expected["federated"] = {"peer": PEER, "sent": out}
 
     def tag_rules(self):
         """Rules that tag files: one per kind of condition, some of a user's
@@ -749,6 +774,7 @@ def main():
             u["activities"] = c.activities()
             # Signing in to the web page sets the time zone.
             u["profile"] = c.profile()
+            u["recent_contacts"] = c.recent_contacts()
     Path(a.out).write_text(json.dumps(s.expected, indent=1, ensure_ascii=False))
     print(f"[nc-import seed] {len(s.expected['users'])} accounts → {a.out}")
 

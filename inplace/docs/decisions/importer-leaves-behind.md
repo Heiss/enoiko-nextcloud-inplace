@@ -18,7 +18,7 @@ all user preferences of the seeded reference (35.0.4, the supported apps)
 were compared with what the importer reads. What a person would miss and
 Enoiko has a place for comes over since then: the notes folder, a picture of
 one's own, the language, whether hidden files are shown, phones with push
-notifications and the key that signs them, files locked by hand, address and token of Paperless, and the
+notifications and the key that signs them, files locked by hand, address and token of Paperless, "Recently contacted", and the
 settings of calendars ([calendars](nc-calendar-settings.md),
 [language](nc-language.md)).
 
@@ -35,7 +35,6 @@ The rest stays behind. A line below is the place to look before adding it.
 | `preferences` `theming/*`, `files/grid_view`, sorting | the web pages start in Enoiko's look | Enoiko keeps look, view and order in the browser |
 | `preferences` `photos/*` | uploads into an album go to `/Photos` | the layer has no other folder for them |
 | `reactions` | thumbs under a comment | the clients that show them are Talk and the web page |
-| `recent_contact` | "Recently contacted" is empty | it fills from mails and shares; the layer serves it empty |
 | `systemtag_group` | a tag that only some groups may assign can be assigned by admins only | the layer knows no groups on tags; this is the stricter reading |
 | `group_admin` | a group's administrator cannot manage it | Enoiko only has administrators of the whole server |
 | `calendar_appt_*`, `calendar_proposal_*` | booking pages are gone | pages of the Calendar app |
@@ -43,7 +42,7 @@ The rest stays behind. A line below is the place to look before adding it.
 | `dav_absence`, `calendar_invitations`, `schedulingobjects`, `calendar_resources*`, `calendar_rooms*` | out-of-office dates, invitations by mail, rooms | no scheduling in Enoiko |
 | `dav_cal_proxy` | managing somebody's calendars as a delegate | share the calendars instead |
 | calendars and objects in Nextcloud's trash | cannot be restored | no calendar trash; the report counts them |
-| `share_external`, `sharing_*` (empty in 35.0.4), `federated_*`, `calendars_federated`, `trusted_servers` | shares between servers | no federation; the report counts them |
+| `sharing_*` (empty in 35.0.4), `federated_*`, `calendars_federated`, `trusted_servers` | shares with groups on other servers, shares of remote shares, calendars and the list of trusted servers | Enoiko's federation has none of them |
 | `circles_*`, `collres_*`, `webauthn`, `user_oidc_id4me`, `storages_credentials` | teams, projects, passkeys, ID4me, external storage | not among the supported apps |
 
 ## Nobody misses it

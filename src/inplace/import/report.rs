@@ -23,6 +23,8 @@ pub struct Report {
     pub reminders: u64,
     /// Files the account locked by hand.
     pub locks: u64,
+    /// Shares from other servers.
+    pub received: u64,
     /// The account's own rules that tag files.
     pub tag_rules: u64,
     /// Photo albums.
@@ -87,7 +89,7 @@ impl Report {
             self.activities
         );
         println!(
-            "  {} calendars with {} objects, {} calendar subscriptions, {} address books with {} contacts, {} app passwords, {} phones with push notifications, {} OAuth2 clients{}{}",
+            "  {} calendars with {} objects, {} calendar subscriptions, {} address books with {} contacts, {} app passwords, {} phones with push notifications, {} OAuth2 clients{}{}{}",
             self.calendars,
             self.calendar_objects,
             self.subscriptions,
@@ -101,7 +103,11 @@ impl Report {
             } else {
                 ""
             },
-            if self.picture { ", a picture" } else { "" }
+            if self.picture { ", a picture" } else { "" },
+            match self.received {
+                0 => String::new(),
+                n => format!(", {n} shares from other servers"),
+            }
         );
         list("note", &self.notes);
         list("PROBLEM", &self.problems);

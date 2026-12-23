@@ -22,7 +22,7 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use super::incoming::{Peer, discovery, notify, post_signed, remote_of};
+use super::incoming::{Peer, Server, discovery, notify, post_signed, remote_of};
 use crate::application::ports::share_ports::ShareUseCase;
 use crate::common::di::AppState;
 
@@ -161,12 +161,9 @@ pub(crate) struct Offer<'a> {
     pub sender_name: &'a str,
 }
 
-/// Offer the share to the recipient's server and record it. `Err` when
-/// that server cannot be found or refuses, as the reference fails then.
-pub(crate) async fn offer(state: &AppState, o: &Offer<'_>, to: &str) -> Result<(), String> {
-    let pool = state.db_pool.as_deref().ok_or("no database")?;
-    let (_, remote) = recipient(to).ok_or("not a cloud id")?;
-    let d = discovery(&remote)
+/// The OCM endpoint of the server at `remote`, from its discovery.
+pub(super) async fn endpoint_at(remote: &str) -> Result<String, String> {
+    let d = discovery(remote)
         .await
         .ok_or_else(|| format!("no OCM discovery at {remote}"))?;
     let endpoint = d["endPoint"]
@@ -174,11 +171,44 @@ pub(crate) async fn offer(state: &AppState, o: &Offer<'_>, to: &str) -> Result<(
         .ok_or("discovery without endPoint")?
         .trim_end_matches('/')
         .to_owned();
-    // The endpoint must be on the server the cloud id names: otherwise a
+    // The endpoint must be on the server that was asked: otherwise a
     // discovery document could aim the token at a third party.
-    if host_of(&endpoint).is_none() || host_of(&endpoint) != host_of(&remote) {
+    if host_of(&endpoint).is_none() || host_of(&endpoint) != host_of(remote) {
         return Err(format!("endpoint {endpoint} is not on {remote}"));
     }
+    Ok(endpoint)
+}
+
+/// The importer's: the link `id` was a share with `share_with` on another
+/// server, which knows it as `provider_id` and goes on using its token.
+/// Where that server takes notifications is asked when there is one.
+pub(in crate::inplace) async fn adopt(
+    pool: &PgPool,
+    id: Uuid,
+    share_with: &str,
+    provider_id: &str,
+    accepted: bool,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO inplace.nc_federated_shares
+             (share_id, share_with, endpoint, accepted, provider_id)
+         VALUES ($1, $2, '', $3, $4) ON CONFLICT DO NOTHING",
+    )
+    .bind(id)
+    .bind(share_with)
+    .bind(accepted)
+    .bind(provider_id)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// Offer the share to the recipient's server and record it. `Err` when
+/// that server cannot be found or refuses, as the reference fails then.
+pub(crate) async fn offer(state: &AppState, o: &Offer<'_>, to: &str) -> Result<(), String> {
+    let pool = state.db_pool.as_deref().ok_or("no database")?;
+    let (_, remote) = recipient(to).ok_or("not a cloud id")?;
+    let endpoint = endpoint_at(&remote).await?;
     let base = super::base(state);
     let owner = super::cloud_id(&base, o.owner_uid);
     let sender = super::cloud_id(&base, o.sender_uid);
@@ -220,12 +250,21 @@ pub(crate) async fn offer(state: &AppState, o: &Offer<'_>, to: &str) -> Result<(
     Ok(())
 }
 
-/// What taking a federated share back needs once its link is gone:
-/// `(endpoint, token)`.
-pub(crate) async fn before_removal(state: &AppState, id: Uuid) -> Option<(String, String)> {
+/// What taking a federated share back needs once its link is gone.
+#[derive(sqlx::FromRow)]
+pub(crate) struct Removal {
+    share_with: String,
+    endpoint: String,
+    token: String,
+    /// The share as the other server names it.
+    provider_id: String,
+}
+
+pub(crate) async fn before_removal(state: &AppState, id: Uuid) -> Option<Removal> {
     let pool = state.db_pool.as_deref()?;
     sqlx::query_as(
-        "SELECT f.endpoint, s.token FROM inplace.nc_federated_shares f
+        "SELECT f.share_with, f.endpoint, s.token,
+                COALESCE(f.provider_id, f.share_id::text) AS provider_id FROM inplace.nc_federated_shares f
            JOIN storage.shares s ON s.id = f.share_id
           WHERE f.share_id = $1",
     )
@@ -237,15 +276,18 @@ pub(crate) async fn before_removal(state: &AppState, id: Uuid) -> Option<(String
 }
 
 /// Tell the recipient's server the share is gone, as the reference does.
-pub(crate) async fn removed(state: &AppState, id: Uuid, endpoint: &str, token: &str) {
-    if let Some(pool) = state.db_pool.as_deref() {
+pub(crate) async fn removed(state: &AppState, r: &Removal) {
+    if let (Some(pool), Some((_, remote))) = (state.db_pool.as_deref(), recipient(&r.share_with)) {
         notify(
             pool,
             &super::base(state),
-            endpoint,
+            Server {
+                remote: &remote,
+                endpoint: &r.endpoint,
+            },
             "SHARE_UNSHARED",
-            &id.to_string(),
-            token,
+            &r.provider_id,
+            &r.token,
             "file is no longer shared with you",
         )
         .await;
@@ -263,19 +305,16 @@ pub(super) async fn answered(
     secret: &str,
     kind: &str,
 ) -> Result<bool, sqlx::Error> {
-    let Ok(id) = Uuid::parse_str(provider_id) else {
-        return Ok(false);
-    };
-    let row: Option<(String, Uuid)> = sqlx::query_as(
-        "SELECT f.share_with, s.created_by FROM inplace.nc_federated_shares f
+    let row: Option<(Uuid, String, Uuid)> = sqlx::query_as(
+        "SELECT f.share_id, f.share_with, s.created_by FROM inplace.nc_federated_shares f
            JOIN storage.shares s ON s.id = f.share_id
-          WHERE f.share_id = $1 AND s.token = $2",
+          WHERE COALESCE(f.provider_id, f.share_id::text) = $1 AND s.token = $2",
     )
-    .bind(id)
+    .bind(provider_id)
     .bind(secret)
     .fetch_optional(pool)
     .await?;
-    let Some((share_with, maker)) = row else {
+    let Some((id, share_with, maker)) = row else {
         return Ok(false);
     };
     let from_recipient = recipient(&share_with)
