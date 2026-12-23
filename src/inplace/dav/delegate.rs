@@ -60,10 +60,29 @@ fn router(state: &Arc<AppState>, which: Upstream) -> Router {
     }
 }
 
+/// What Nextcloud (sabre/http's `encodePath`) leaves unencoded in a path
+/// segment besides letters and digits: `name (2)` is `name%20(2)` in its
+/// hrefs, and clients that compare hrefs as strings expect exactly that.
+const SEGMENT: &percent_encoding::AsciiSet = &percent_encoding::NON_ALPHANUMERIC
+    .remove(b'-')
+    .remove(b'.')
+    .remove(b'_')
+    .remove(b'~')
+    .remove(b'(')
+    .remove(b')')
+    .remove(b':')
+    .remove(b'@');
+
+/// One decoded path segment, encoded as Nextcloud encodes it in an href.
+/// Seam: `interfaces::nextcloud::webdav_handler::nc_href_into`.
+pub fn encode_segment(segment: &str) -> std::borrow::Cow<'_, str> {
+    percent_encoding::utf8_percent_encode(segment, SEGMENT).into()
+}
+
 /// Encode a decoded path segment by segment, keeping the separators.
 pub fn encode_path(path: &str) -> String {
     path.split('/')
-        .map(|s| urlencoding::encode(s).into_owned())
+        .map(encode_segment)
         .collect::<Vec<_>>()
         .join("/")
 }
@@ -233,7 +252,18 @@ fn rewrite(xml: &str, from: &str, to: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::rewrite;
+    use super::{encode_path, encode_segment, rewrite};
+
+    /// Nextcloud's hrefs keep parentheses, ':' and '@'; Enoiko encoded
+    /// them, so Behat's "should see following elements" missed
+    /// `/foo%20(2)/`.
+    #[test]
+    fn segments_are_encoded_as_nextcloud_does() {
+        assert_eq!(encode_segment("foo (2)"), "foo%20(2)");
+        assert_eq!(encode_segment("a:b@c~d.e_f-g"), "a:b@c~d.e_f-g");
+        assert_eq!(encode_segment("ä#?&+"), "%C3%A4%23%3F%26%2B");
+        assert_eq!(encode_path("x y/z (1).txt"), "x%20y/z%20(1).txt");
+    }
 
     #[test]
     fn hrefs_are_mapped_to_the_nextcloud_collection() {

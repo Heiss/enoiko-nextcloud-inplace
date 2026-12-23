@@ -545,6 +545,28 @@ impl Ctx {
             .unwrap_or(false)
     }
 
+    /// The item of someone else's share `id` (a user or group share, or a
+    /// link) that the caller received with the right to share it: on
+    /// Nextcloud they see every share of it, but change only their own.
+    async fn reshared_item(&self, id: Uuid) -> Option<(Uuid, Resource)> {
+        let (by, resource) = match self.state.authorization.find_grant_full_by_id(id).await {
+            Ok(Some((Subject::User(_) | Subject::Group(_), resource, by))) => (by, resource),
+            _ => self.link_of(id).await?,
+        };
+        (by != self.session.user.id && self.reshares(resource).await).then_some((by, resource))
+    }
+
+    /// Whether the caller received `resource` (or a folder above it) with
+    /// the right to share it.
+    async fn reshares(&self, resource: Resource) -> bool {
+        let Some(pool) = self.state.db_pool.as_deref() else {
+            return false;
+        };
+        reshare::roles(pool, self.session.user.id, resource)
+            .await
+            .is_ok_and(|h| !h.is_empty())
+    }
+
     /// As whom to look after the link `id`: its maker, when that is the
     /// caller or passed on what is the caller's. Anyone else is told that
     /// there is no such link.
@@ -1297,11 +1319,13 @@ impl Ctx {
             let Some(resource) = resource_of(kind == "folder", &item.to_string()) else {
                 continue;
             };
-            if !self.owns(resource).await {
+            if !self.owns(resource).await && !self.reshares(resource).await {
                 continue;
             }
             if is_link {
-                let by = self.maker(id).await;
+                let Some((by, _)) = self.link_of(id).await else {
+                    continue;
+                };
                 if let Ok(svc) = self.shares()
                     && let Ok(link) = svc.get_shared_link(id, by).await
                     && let Ok(v) = self.render_one(&link).await
@@ -1815,13 +1839,20 @@ async fn create(
     }
     let p = params(&uri, &headers, &body);
     let ctx = Ctx::new(state, session).await;
-    let Some(path) = p.get("path").filter(|s| !s.trim_matches('/').is_empty()) else {
+    let Some(path) = p.get("path") else {
         return ocs_error(
             &uri,
             StatusCode::NOT_FOUND,
             "Please specify a file or folder path",
         );
     };
+    if path.trim_matches('/').is_empty() {
+        return ocs_error(
+            &uri,
+            StatusCode::FORBIDDEN,
+            "You cannot share your home folder.",
+        );
+    }
     let share_type: i64 = p
         .get("shareType")
         .and_then(|s| s.parse().ok())
@@ -2315,6 +2346,23 @@ async fn fetch(
                 let v = federated_reshare::render(&r, &ctx.uid, &ctx.display_name);
                 ocs(&uri, StatusCode::OK, "", json!([v]))
             }
+            None if let Some((by, _)) = ctx.reshared_item(id).await => {
+                let link = match ctx.shares() {
+                    Ok(svc) => svc.get_shared_link(id, by).await.ok(),
+                    Err(_) => None,
+                };
+                let v = match link {
+                    Some(link) => ctx.render_one(&link).await.ok(),
+                    None => match ctx.any_user_share(id).await {
+                        Some(g) => ctx.render_user_share(&g).await,
+                        None => None,
+                    },
+                };
+                match v {
+                    Some(v) => ocs(&uri, StatusCode::OK, "", json!([v])),
+                    None => ocs_from(&uri, e),
+                }
+            }
             // What someone shares with the caller.
             None => {
                 let m = ctx.mounts().await.ok();
@@ -2363,8 +2411,17 @@ async fn update(
             None if ctx
                 .mounts()
                 .await
-                .is_ok_and(|m| m.iter().any(|m| m.grant_id == id)) =>
+                .is_ok_and(|m| m.iter().any(|m| m.grant_id == id))
+                || ctx.reshared_item(id).await.is_some() =>
             {
+                tracing::info!(
+                    target: "audit",
+                    event = "nc_share.rejected",
+                    reason = "edit_others_share",
+                    caller_id = %ctx.session.user.id,
+                    share_id = %id,
+                    "👮🏻‍♂️ a recipient may not edit someone else's share",
+                );
                 ocs_error(
                     &uri,
                     StatusCode::FORBIDDEN,
@@ -2565,6 +2622,20 @@ async fn remove(
                     Ok(()) => ocs(&uri, StatusCode::OK, "", json!([])),
                     Err(e) => ocs_from(&uri, AppError::internal_error(e.to_string())),
                 };
+            }
+            if let Some((by, resource)) = ctx.reshared_item(id).await {
+                tracing::info!(
+                    target: "audit",
+                    event = "nc_share.rejected",
+                    reason = "delete_others_share",
+                    caller_id = %ctx.session.user.id,
+                    share_id = %id,
+                    granter_id = %by,
+                    resource_type = resource.type_str(),
+                    resource_id = %resource.id(),
+                    "👮🏻‍♂️ a resharer may not delete someone else's share",
+                );
+                return ocs_error(&uri, StatusCode::FORBIDDEN, "Could not delete share");
             }
             return ocs_error(
                 &uri,

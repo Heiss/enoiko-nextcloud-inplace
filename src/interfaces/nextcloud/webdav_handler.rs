@@ -232,7 +232,8 @@ pub fn nc_href_into(out: &mut String, encoded_user: &str, subpath: &str) {
         if i > 0 {
             out.push('/');
         }
-        out.push_str(&urlencoding::encode(seg));
+        // inplace seam: segments encoded as Nextcloud encodes them.
+        out.push_str(&crate::inplace::dav::delegate::encode_segment(seg));
     }
 }
 

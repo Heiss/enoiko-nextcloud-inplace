@@ -1310,13 +1310,9 @@ mod tests {
             true,
         );
         let out = String::from_utf8(out).unwrap();
+        assert!(out.contains("<d:href>/remote.php/dav/files/Alice/Work/Shared%20(2)/</d:href>"));
         assert!(
-            out.contains("<d:href>/remote.php/dav/files/Alice/Work/Shared%20%282%29/</d:href>")
-        );
-        assert!(
-            out.contains(
-                "<d:href>/remote.php/dav/files/Alice/Work/Shared%20%282%29/in.txt</d:href>"
-            )
+            out.contains("<d:href>/remote.php/dav/files/Alice/Work/Shared%20(2)/in.txt</d:href>")
         );
         assert!(out.contains("<oc:owner-id>bob</oc:owner-id>"));
     }
