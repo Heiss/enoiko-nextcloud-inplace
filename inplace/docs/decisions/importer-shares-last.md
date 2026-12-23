@@ -46,10 +46,16 @@ share on comes over with a share, too.
 **Shares with other servers go on without them noticing**
 ([federation](nc-federation.md)). The other server mounts a share with its
 token and names it by Nextcloud's number, so both are kept
-(`nc_federated_shares.provider_id`, step 114). What other servers shared with
+(`nc_federated_shares.provider_id`, step 114;
+`nc_federated_reshares.sender_id`, step 115). What other servers shared with
 an account comes over with the account, needing nobody else here; one not yet
 accepted keeps its notification. Nextcloud does not store where the other
-server takes notifications, so that is looked up when there is one. The
+server takes notifications, so that is looked up when there is one.
+Shares passed on to a third server come over on both sides: with the owner
+(somebody elsewhere asked for the share) and with whoever passed on what they
+received. Nextcloud keeps the partner's number for each in
+`federated_reshares`, and `mounts` tells which received share it was made of
+(measured with two servers that mount each other's shares). The
 server's signing key is made anew: the reference takes a changed key at the
 known address (measured).
 

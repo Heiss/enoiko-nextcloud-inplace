@@ -1234,6 +1234,12 @@ const STEPS: &[(i32, &str)] = &[
         // made here goes by its own id.
         "ALTER TABLE inplace.nc_federated_shares ADD COLUMN provider_id TEXT UNIQUE;",
     ),
+    (
+        115,
+        // The same for a share a user here passed on: the number by which the
+        // owner's server names it (src/inplace/federation/reshare.rs).
+        "ALTER TABLE inplace.nc_federated_reshares ADD COLUMN sender_id TEXT UNIQUE;",
+    ),
     // 200-299: the photo catalogue (src/inplace/photos/).
     (
         200,

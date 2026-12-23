@@ -576,6 +576,15 @@ pub(super) struct Server<'a> {
     pub endpoint: &'a str,
 }
 
+impl Server<'_> {
+    pub(super) async fn endpoint(&self) -> Result<String, String> {
+        match self.endpoint {
+            "" => super::outgoing::endpoint_at(self.remote).await,
+            known => Ok(known.to_owned()),
+        }
+    }
+}
+
 /// Send a notification to a peer's OCM endpoint, signed. Failures are
 /// logged; the local change stands either way, as in Nextcloud.
 pub(super) async fn notify(
@@ -587,11 +596,7 @@ pub(super) async fn notify(
     secret: &str,
     text: &str,
 ) {
-    let found = match to.endpoint {
-        "" => super::outgoing::endpoint_at(to.remote).await,
-        known => Ok(known.to_owned()),
-    };
-    let endpoint = match found {
+    let endpoint = match to.endpoint().await {
         Ok(e) => e,
         Err(e) => {
             tracing::warn!(target: "oxicloud::nc", "federation notification {kind} not delivered: {e}");

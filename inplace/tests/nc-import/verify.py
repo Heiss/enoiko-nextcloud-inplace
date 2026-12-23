@@ -478,8 +478,8 @@ def federated(base: str, want: dict):
     try:
         alice, gina = (Client(base, u, want["users"][u]["app_passwords"][0]) for u in ("Alice", "gina"))
 
-        def sent() -> dict:
-            _, body = alice.request("GET", f"{api}/shares?format=json&path=/Documents/plan.md")
+        def sent(by=alice, path="/Documents/plan.md", reshares="false") -> dict:
+            _, body = by.request("GET", f"{api}/shares?format=json&reshares={reshares}&path={q(path)}")
             return {s["share_with"]: s for s in json.loads(body)["ocs"]["data"] if s["share_type"] == 6}
         shares = sent()
         same({w: (s["token"], s["permissions"]) for w, s in shares.items()},
@@ -491,12 +491,32 @@ def federated(base: str, want: dict):
         same(other.tell(base, "SHARE_DECLINED", dora["id"], "wrong"), 400, "a wrong secret takes nothing back")
         same(other.tell(base, "SHARE_DECLINED", dora["id"], dora["token"]), 201, "the other server gives a share back")
         same(list(sent()), [carla["with"]], "which is gone here, too")
+
+        # Three servers: Carla passed Alice's file on, gina what came from there.
+        erik, fritz, henry, ida = (want["federated"]["passed_on"][w] for w in ("erik", "fritz", "henry", "ida"))
+        passed = sent(reshares="true")
+        same({w: s["token"] for w, s in passed.items()}, {s["with"]: s["token"] for s in (carla, erik, fritz)},
+             "what an account elsewhere passed on is Alice's to see")
+        same(other.tell(base, "RESHARE_UNDO", erik["id"], erik["token"]), 201, "they take it back")
+        alice.request("DELETE", f"{api}/shares/{passed[fritz['with']]['id']}", ok=(200,))
+        same(other.tell(base, "REQUEST_RESHARE", carla["id"], carla["token"], senderId="88",
+                        shareWith=f"greta@{other.url}"), 201, "an imported share can be passed on")
+        same(set(sent(reshares="true")), {carla["with"], f"greta@{other.url}"}, "what is passed on after that")
         alice.request("DELETE", f"{api}/shares/{shares[carla['with']]['id']}", ok=(200,))
 
         tree = gina.tree()
         check("From afar/hello.txt" in tree, "a share from another server is where it was", str(sorted(tree)))
         _, body = gina.request("GET", f"{gina.files}/From%20afar/hello.txt")
         same(body, FILE, "a file on another server")
+        mine = sent(gina, "/From afar")
+        same({w: s["token"] for w, s in mine.items()}, {s["with"]: s["token"] for s in (henry, ida)},
+             "what gina passed on")
+        gina.request("DELETE", f"{api}/shares/{mine[ida['with']]['id']}", ok=(200,))
+        same(other.tell(base, "RESHARE_UNDO", henry["id"], henry["token"]), 201, "the owner's server takes it back")
+        same(sent(gina, "/From afar"), {}, "which is gone here, too")
+        gina.request("POST", f"{api}/shares?format=json", ok=(200,), body=urllib.parse.urlencode(
+            {"path": "/From afar", "shareType": 6, "shareWith": f"karl@{other.url}"}).encode(),
+            headers={"Content-Type": "application/x-www-form-urlencoded"})
         _, body = gina.request("GET", f"{api}/remote_shares/pending?format=json")
         waiting = json.loads(body)["ocs"]["data"]
         same([(w["name"], w["remote_id"], w["owner"]) for w in waiting], [("/Later", "41", "Carla Remote")],
@@ -508,7 +528,10 @@ def federated(base: str, want: dict):
         same(other.tell(base, "SHARE_UNSHARED", "40", "remote0secret"), 201, "the other server takes its share back")
         check("From afar" not in gina.tree(), "which is gone here, too", "")
         same([(t["notificationType"], t["providerId"], t["notification"]["sharedSecret"]) for t in other.told],
-             [("SHARE_UNSHARED", carla["id"], carla["token"]), ("SHARE_DECLINED", "41", "remote1secret")],
+             [("SHARE_UNSHARED", fritz["id"], fritz["token"]), ("RESHARE_UNDO", fritz["there"], fritz["token"]),
+              ("SHARE_UNSHARED", carla["id"], carla["token"]),
+              ("SHARE_UNSHARED", ida["there"], ida["token"]), ("RESHARE_UNDO", ida["there"], ida["token"]),
+              ("REQUEST_RESHARE", "40", "remote0secret"), ("SHARE_DECLINED", "41", "remote1secret")],
              "what the other server is told, by the names it knows")
     finally:
         other.stop()
