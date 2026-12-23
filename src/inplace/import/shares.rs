@@ -16,6 +16,7 @@ use super::account;
 use super::activity;
 use super::albums::{self, Collaborator, Photo};
 use super::comments;
+use super::favorites;
 use super::flow;
 use super::locks;
 use super::pim;
@@ -28,7 +29,7 @@ use crate::application::ports::share_ports::ShareStoragePort;
 use crate::domain::entities::share::{Share, ShareItemType};
 use crate::domain::entities::subject_group::{GroupMember, SubjectGroup};
 use crate::domain::repositories::subject_group_repository::SubjectGroupRepository;
-use crate::domain::services::authorization::{Resource, Role, Subject};
+use crate::domain::services::authorization::{Permission, Resource, Role, Subject};
 use crate::inplace::dav::calendar_settings;
 use crate::inplace::dav::shared as collections;
 use crate::inplace::dav::systemtags::Object;
@@ -73,6 +74,7 @@ struct Shared {
     calendars: u64,
     address_books: u64,
     reminders: u64,
+    favorites: u64,
     locks: u64,
     tag_rules: u64,
     photos: u64,
@@ -96,7 +98,7 @@ impl Shared {
         println!(
             "{} groups with {} members, {} shares, {} public links, \
              {} shares with other servers, {} shared calendars, \
-             {} shared address books, {} file reminders, {} file locks, {} rules for tags, \
+             {} shared address books, {} file reminders, {} favourites, {} file locks, {} rules for tags, \
              {} photos in albums, {} album shares, {} activities ({} imported earlier)",
             self.groups,
             self.members,
@@ -106,6 +108,7 @@ impl Shared {
             self.calendars,
             self.address_books,
             self.reminders,
+            self.favorites,
             self.locks,
             self.tag_rules,
             self.photos,
@@ -221,6 +224,7 @@ pub async fn import(src: &Source, dst: &Target) -> Result<u8, String> {
     run.dav().await?;
     run.own_names().await?;
     run.reminders().await?;
+    run.favorites().await?;
     run.locks().await?;
     run.tag_rules().await?;
     run.albums().await?;
@@ -1036,6 +1040,62 @@ impl Run<'_> {
             .await
             .map_err(db)?;
         self.record("reminder", key, user, None, Some(item)).await?;
+        Ok(())
+    }
+
+    /// Favourites on files somebody shared with the account.
+    async fn favorites(&mut self) -> Result<(), String> {
+        for (uid, user) in self.people.sorted() {
+            for fileid in favorites::shared(self.src, &uid).await? {
+                let key = format!("{uid}\n{fileid}");
+                if self.is_done("favorite", &key) {
+                    continue;
+                }
+                let saved = self.favorite(user, &key, fileid).await;
+                self.settle(
+                    &format!("favourite of '{uid}' on file {fileid}"),
+                    saved,
+                    |o| &mut o.favorites,
+                );
+            }
+        }
+        Ok(())
+    }
+
+    async fn favorite(&self, user: Uuid, key: &str, fileid: i64) -> Result<(), Skip> {
+        let (resource, kind) = match self.object(fileid).await? {
+            Some(Object::File(id)) => (Resource::File(id), "file"),
+            Some(Object::Folder(id)) => (Resource::Folder(id), "folder"),
+            None => {
+                return Err(Skip::Never(
+                    "favourites are on files that are not here (yet); a later run looks again",
+                ));
+            }
+        };
+        // Nextcloud keeps the mark when a share ends.
+        let seen = self
+            .dst
+            .authz
+            .check(Subject::User(user), Permission::Read, resource)
+            .await
+            .map_err(|e| e.to_string())?;
+        if !seen {
+            return Err(Skip::Never(
+                "favourites are on files no longer shared with the account",
+            ));
+        }
+        sqlx::query(
+            "INSERT INTO auth.user_favorites (user_id, item_id, item_type) VALUES ($1, $2, $3)
+             ON CONFLICT DO NOTHING",
+        )
+        .bind(user)
+        .bind(resource.id().to_string())
+        .bind(kind)
+        .execute(self.dst.pool.as_ref())
+        .await
+        .map_err(db)?;
+        self.record("favorite", key, user, None, Some(resource.id()))
+            .await?;
         Ok(())
     }
 

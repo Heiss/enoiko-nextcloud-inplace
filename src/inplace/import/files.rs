@@ -836,7 +836,7 @@ async fn favorites(
     }
     rep.left_behind(
         elsewhere,
-        "favourites are not among the account's own files (shared with it, or deleted)",
+        "favourites are not among the account's own files: those shared with it come over with the shares",
     );
     Ok(())
 }

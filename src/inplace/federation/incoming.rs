@@ -363,6 +363,8 @@ pub(in crate::inplace) struct Known {
     pub owner_name: String,
     /// `None` until it is accepted.
     pub mountpoint: Option<String>,
+    /// What the account marked in it, by path within the share.
+    pub favorites: Vec<String>,
 }
 
 /// The importer's: take over a share as it is. One that nobody accepted yet
@@ -396,6 +398,17 @@ pub(in crate::inplace) async fn adopt(
     .bind(&k.mountpoint)
     .fetch_optional(pool)
     .await?;
+    if let Some(id) = id {
+        sqlx::query(
+            "INSERT INTO inplace.nc_remote_favorites (user_id, remote_share_id, path)
+             SELECT $1, $2, unnest($3::text[]) ON CONFLICT DO NOTHING",
+        )
+        .bind(user)
+        .bind(id)
+        .bind(&k.favorites)
+        .execute(pool)
+        .await?;
+    }
     if let (Some(id), None) = (id, &k.mountpoint) {
         sqlx::query("INSERT INTO notif.notifications (user_id, kind, payload) VALUES ($1, $2, $3)")
             .bind(user)
