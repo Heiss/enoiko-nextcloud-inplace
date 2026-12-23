@@ -31,6 +31,25 @@ What is applied most often while writing code, with the full statement in
 
 Where two conflict, resilience and security win, and the cost is documented.
 
+**Before proposing a change — yours or anyone's — check it against
+[`GOVERNANCE.md`](GOVERNANCE.md) § "Important axes when reviewing."** It is the
+same four axes in the form a review needs them, plus three more that apply
+directly to an agent's output:
+
+- **covered by tests** — a regression ships with a pin that would have caught
+  it, in the SAME change (§ "Every regression gets its own coverage" below says
+  which layer);
+- **maintainability** — never duplicate logic; extract before the second call
+  site (§ "Code duplication" below names the home per layer);
+- **enjoyment** — when reviewing someone's work, say what is good before what
+  is wrong and explain the *why* rather than issuing a verdict. Contributors
+  here are unpaid; a correct review delivered badly has done half its job.
+
+Reviewing a diff against those axes is not the same as reading it. Name the
+axis a finding belongs to, and say which you checked and found nothing on —
+"no data-loss path, AuthZ in the service layer, tests present" is a review;
+"looks good" is not.
+
 # Architecture
 
 This project is split into two parts:
@@ -526,6 +545,28 @@ npm run test:unit   # Vitest
 ```
 
 CI runs the same `npm run check` (plus Vitest) — commits that fail will not merge.
+
+# Taking a change from upstream OxiCloud
+
+**Check [`docs/plan/upstream-pick-ledger.md`](docs/plan/upstream-pick-ledger.md)
+before triaging an upstream PR or issue, and append to it after deciding —
+including a decision to DECLINE.** Git provenance records where a commit came
+from; it cannot record why we did not take the other one, and that is the
+question that otherwise gets re-answered every few weeks by whoever notices the
+PR next.
+
+This repo inherited 441 commits of OxiCloud code, so a real bug there is a real
+bug here until triage proves otherwise. But 210 commits have landed since the
+fork, concentrated in AuthZ — `CallerKind`, the `role_grants` migration, the
+scope gates — so a fix that is correct upstream may already be fixed here
+differently. Cherry-picking one of those **reverts our own work with an older
+patch**, which on a security change is the expensive mistake. Triage asks one
+question: is this bug still present in Enoiko's current code?
+
+When picking, run `scripts/upstream_provenance.py --fix`: it normalises the
+`cherry picked from commit` trailer and rewrites bare `#123` references to
+`AtalayaLabs/oxicloud#123`, which otherwise resolve to the wrong repo's issues.
+Keep the upstream contributor as AUTHOR; we are the committer.
 
 # Findings go in the repo
 
