@@ -56,7 +56,7 @@ vi.mock('$lib/inplace/tagRules', async (actual) => ({
 // inplace seam: the card of the profile fields loads them on mount.
 vi.mock('$lib/inplace/profile', async (actual) => ({
 	...(await actual<typeof import('$lib/inplace/profile')>()),
-	loadOwnProfile: vi.fn().mockResolvedValue({ uid: 'me', fields: [] })
+	loadOwnProfile: vi.fn().mockResolvedValue({ uid: 'me', pages: true, fields: [] })
 }));
 
 import * as profile from '$lib/api/endpoints/profile';

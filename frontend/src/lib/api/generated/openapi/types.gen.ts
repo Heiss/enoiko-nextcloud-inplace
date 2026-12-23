@@ -4750,6 +4750,10 @@ export type OutgoingResourceItemDto = {
 export type OwnProfileDto = {
     fields: Array<ProfileFieldDto>;
     /**
+     * Whether this server has profile pages.
+     */
+    pages: boolean;
+    /**
      * The name in the address of the page.
      */
     uid: string;
@@ -16992,6 +16996,34 @@ export type GetProfileResponses = {
 };
 
 export type GetProfileResponse = GetProfileResponses[keyof GetProfileResponses];
+
+export type GetPublicProfileData = {
+    body?: never;
+    path: {
+        /**
+         * The account's name
+         */
+        uid: string;
+    };
+    query?: never;
+    url: '/api/public-profile/{uid}';
+};
+
+export type GetPublicProfileErrors = {
+    404: ApiErrorBody;
+    /**
+     * Too many profiles asked for
+     */
+    429: unknown;
+};
+
+export type GetPublicProfileError = GetPublicProfileErrors[keyof GetPublicProfileErrors];
+
+export type GetPublicProfileResponses = {
+    200: PublicProfileDto;
+};
+
+export type GetPublicProfileResponse = GetPublicProfileResponses[keyof GetPublicProfileResponses];
 
 export type ClearRecentItemsData = {
     body?: never;

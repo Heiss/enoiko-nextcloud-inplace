@@ -9,9 +9,12 @@
 	import { t } from '$lib/i18n/index.svelte';
 	import Icon from '$lib/icons/Icon.svelte';
 	import { ui } from '$lib/stores/ui.svelte';
-	import { ApiError } from '$lib/api/client';
 	import { errorMessage } from '$lib/utils/errors';
-	import type { OwnProfileDto, ProfileFieldDto } from '$lib/api/generated/openapi/types.gen';
+	import type {
+		ApiErrorBody,
+		OwnProfileDto,
+		ProfileFieldDto
+	} from '$lib/api/generated/openapi/types.gen';
 	import { changesOf, loadOwnProfile, saveOwnProfile } from './profile';
 
 	let data = $state<OwnProfileDto | null>(null);
@@ -81,7 +84,7 @@
 			ui.notify(t('nc_profile.saved', 'Profile saved.'), 'success');
 		} catch (e) {
 			// The server names the field that cannot say that.
-			const field = e instanceof ApiError && e.status === 400 ? labels[e.message]?.() : undefined;
+			const field = labels[(e as Partial<ApiErrorBody> | null)?.message ?? '']?.();
 			error = field
 				? t('nc_profile.invalid', { field }, 'This is not valid: {{field}}')
 				: errorMessage(e);
@@ -96,13 +99,13 @@
 	<p class="profile-fields__muted">
 		{t(
 			'nc_profile.hint',
-			'Other people on this server see this on your profile page. For each entry you decide who.'
+			'This is on your profile page, which anyone can open without signing in. For each entry you decide who sees it.'
 		)}
 	</p>
 
 	{#if data}
 		<form class="profile-fields__form" onsubmit={save}>
-			{#if enabled}
+			{#if enabled && data.pages}
 				<label class="profile-fields__switch">
 					<input
 						type="checkbox"

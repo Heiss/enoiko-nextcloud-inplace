@@ -18323,6 +18323,58 @@
         }
       }
     },
+    "/api/public-profile/{uid}": {
+      "get": {
+        "tags": [
+          "profile"
+        ],
+        "summary": "What someone shows to everybody, signed in or not.",
+        "description": "Reachable with NO credential at all.",
+        "operationId": "get_public_profile",
+        "parameters": [
+          {
+            "name": "uid",
+            "in": "path",
+            "description": "The account's name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicProfileDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many profiles asked for"
+          }
+        },
+        "security": [],
+        "x-enoiko-policy": {
+          "principal": "public",
+          "role": null,
+          "scope": "none"
+        }
+      }
+    },
     "/api/recent/clear": {
       "delete": {
         "tags": [
@@ -26945,6 +26997,7 @@
         "type": "object",
         "required": [
           "uid",
+          "pages",
           "fields"
         ],
         "properties": {
@@ -26953,6 +27006,10 @@
             "items": {
               "$ref": "#/components/schemas/ProfileFieldDto"
             }
+          },
+          "pages": {
+            "type": "boolean",
+            "description": "Whether this server has profile pages."
           },
           "uid": {
             "type": "string",

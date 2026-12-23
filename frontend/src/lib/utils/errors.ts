@@ -53,7 +53,11 @@ export function errorMessage(e: unknown): string {
 		const friendly = messageForErrorType(e.errorType);
 		if (friendly) return friendly;
 	}
-	return e instanceof Error ? e.message : String(e);
+	if (e instanceof Error) return e.message;
+	// inplace seam: the generated client throws the server's error body itself.
+	const { error_type, message } = Object(e) as Partial<Record<string, unknown>>;
+	const friendly = typeof error_type === 'string' ? messageForErrorType(error_type) : null;
+	return friendly ?? (typeof message === 'string' ? message : String(e));
 }
 
 /**

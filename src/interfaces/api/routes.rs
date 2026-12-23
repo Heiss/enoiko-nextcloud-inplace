@@ -255,6 +255,12 @@ pub fn create_public_api_routes(app_state: &Arc<AppState>) -> GatedRouter<Arc<Ap
             .with_state(app_state.clone()),
     );
 
+    // inplace seam: what people show of themselves to everybody (src/inplace/profile/web.rs).
+    router = router.nest(
+        "/public-profile",
+        crate::inplace::profile::web::public_routes(app_state),
+    );
+
     router
 }
 

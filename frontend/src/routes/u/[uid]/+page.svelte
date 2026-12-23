@@ -8,9 +8,9 @@
 	import ContentSection from '$lib/components/ContentSection.svelte';
 	import { t } from '$lib/i18n/index.svelte';
 	import Icon from '$lib/icons/Icon.svelte';
-	import { ApiError } from '$lib/api/client';
-	import type { PublicProfileDto } from '$lib/api/generated/openapi/types.gen';
+	import type { ApiErrorBody, PublicProfileDto } from '$lib/api/generated/openapi/types.gen';
 	import { isSafeLink, loadProfile } from '$lib/inplace/profile';
+	import { session } from '$lib/stores/session.svelte';
 	import { userInitials } from '$lib/utils/avatar';
 	import { errorMessage } from '$lib/utils/errors';
 
@@ -23,14 +23,14 @@
 		let current = true;
 		profile = null;
 		error = '';
-		loadProfile(uid)
+		loadProfile(uid, session.isAuthenticated && !session.isExternalUser)
 			.then((p) => {
 				if (current) profile = p;
 			})
 			.catch((e: unknown) => {
 				if (!current) return;
 				error =
-					e instanceof ApiError && e.status === 404
+					(e as Partial<ApiErrorBody> | null)?.error_type === 'NotFound'
 						? t('nc_profile.none', 'There is no profile here.')
 						: errorMessage(e);
 			});
@@ -39,6 +39,7 @@
 		};
 	});
 
+	const visitor = $derived(!session.isAuthenticated);
 	const name = $derived(profile?.display_name ?? profile?.uid ?? uid);
 	/** "Baker at Example Bakery" is a different sentence in each language. */
 	const work = $derived([profile?.role, profile?.organisation].filter(Boolean).join(' · '));
@@ -46,51 +47,70 @@
 
 <svelte:head><title>{name}</title></svelte:head>
 
-<ContentSection title={t('nc_profile.page', 'Profile')}>
-	{#if profile}
-		<article class="nc-profile" data-testid="nc-profile">
-			<header class="nc-profile__head">
-				{#if profile.image}
-					<img class="nc-profile__picture" src={profile.image} alt="" />
-				{:else}
-					<span class="nc-profile__picture" aria-hidden="true">{userInitials(name)}</span>
+<div
+	class="nc-profile-page"
+	class:nc-profile-page--visitor={visitor}
+	role={visitor ? 'main' : undefined}
+>
+	<ContentSection title={t('nc_profile.page', 'Profile')}>
+		{#if profile}
+			<article class="nc-profile" data-testid="nc-profile">
+				<header class="nc-profile__head">
+					{#if profile.image}
+						<img class="nc-profile__picture" src={profile.image} alt="" />
+					{:else}
+						<span class="nc-profile__picture" aria-hidden="true">{userInitials(name)}</span>
+					{/if}
+					<div>
+						<h2>{name}</h2>
+						{#if profile.pronouns}<p class="nc-profile__muted">{profile.pronouns}</p>{/if}
+						{#if work}<p>{work}</p>{/if}
+						{#if profile.address}<p class="nc-profile__muted">{profile.address}</p>{/if}
+					</div>
+				</header>
+				{#if profile.headline}<h3>{profile.headline}</h3>{/if}
+				{#if profile.biography}<p class="nc-profile__text">{profile.biography}</p>{/if}
+				{#if profile.links.length}
+					<ul class="nc-profile__links">
+						{#each profile.links.filter((l) => isSafeLink(l.target)) as link (link.id)}
+							<li>
+								<Icon name={link.id === 'email' ? 'envelope' : 'link'} />
+								<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -->
+								<a href={link.target} rel="noopener noreferrer nofollow" target="_blank">
+									{link.text}
+								</a>
+							</li>
+						{/each}
+					</ul>
 				{/if}
-				<div>
-					<h2>{name}</h2>
-					{#if profile.pronouns}<p class="nc-profile__muted">{profile.pronouns}</p>{/if}
-					{#if work}<p>{work}</p>{/if}
-					{#if profile.address}<p class="nc-profile__muted">{profile.address}</p>{/if}
-				</div>
-			</header>
-			{#if profile.headline}<h3>{profile.headline}</h3>{/if}
-			{#if profile.biography}<p class="nc-profile__text">{profile.biography}</p>{/if}
-			{#if profile.links.length}
-				<ul class="nc-profile__links">
-					{#each profile.links.filter((l) => isSafeLink(l.target)) as link (link.id)}
-						<li>
-							<Icon name={link.id === 'email' ? 'envelope' : 'link'} />
-							<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -->
-							<a href={link.target} rel="noopener noreferrer nofollow" target="_blank">
-								{link.text}
-							</a>
-						</li>
-					{/each}
-				</ul>
-			{/if}
-			{#if profile.own}
-				<a href={resolve('/profile')} data-testid="nc-profile-edit">
-					{t('nc_profile.edit', 'Edit my profile')}
-				</a>
-			{/if}
-		</article>
-	{:else if error}
-		<p role="alert" data-testid="nc-profile-error">{error}</p>
-	{:else}
-		<p>{t('common.loading', 'Loading…')}</p>
-	{/if}
-</ContentSection>
+				{#if profile.own}
+					<a href={resolve('/profile')} data-testid="nc-profile-edit">
+						{t('nc_profile.edit', 'Edit my profile')}
+					</a>
+				{/if}
+			</article>
+		{:else if error}
+			<p role="alert" data-testid="nc-profile-error">{error}</p>
+		{:else}
+			<p>{t('common.loading', 'Loading…')}</p>
+		{/if}
+	</ContentSection>
+</div>
 
 <style>
+	/* The app brings its own frame; a visitor has only this page. */
+	.nc-profile-page {
+		display: contents;
+	}
+
+	.nc-profile-page--visitor {
+		display: block;
+		width: 100%;
+		max-width: 48rem;
+		margin: 0 auto;
+		padding: var(--space-4);
+	}
+
 	.nc-profile {
 		display: flex;
 		flex-direction: column;
