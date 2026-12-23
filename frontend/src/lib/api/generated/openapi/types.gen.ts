@@ -5621,6 +5621,12 @@ export type SaveStorageSettingsDto = {
     s3_secret_key?: string | null;
 };
 
+export type SaveTagRuleDto = {
+    checks: Array<TagRuleCheckDto>;
+    name?: string;
+    tags: Array<string>;
+};
+
 /**
  * Enough info about a paused recoverable run for the admin panel to
  * render "Resume (scanned/total)" on the job row without opening the
@@ -6861,6 +6867,51 @@ export type SubjectInputDto = {
 };
 
 export type SubjectTypeDto = 'user' | 'group' | 'token';
+
+export type TagRuleCheckDto = {
+    kind: TagRuleCheckKind;
+    /**
+     * `is`, `matches`, `less`, `greater`, `in`, `matchesIPv4` or
+     * `matchesIPv6`, with a leading `!` for the opposite.
+     */
+    operator: string;
+    value: string;
+};
+
+/**
+ * What a condition looks at.
+ */
+export type TagRuleCheckKind = 'FileName' | 'FileMimeType' | 'FileSize' | 'FileSystemTags' | 'RequestRemoteAddress' | 'RequestTime' | 'RequestURL' | 'RequestUserAgent' | 'UserGroupMembership';
+
+export type TagRuleDto = {
+    /**
+     * False when one of its tags was deleted: the rule then does nothing
+     * until it is saved again.
+     */
+    active: boolean;
+    /**
+     * All of them have to hold.
+     */
+    checks: Array<TagRuleCheckDto>;
+    id: number;
+    name: string;
+    /**
+     * Names of the tags it sets.
+     */
+    tags: Array<string>;
+};
+
+export type TagRulesDto = {
+    /**
+     * Groups to choose from: all for an administrator, else the caller's.
+     */
+    groups: Array<string>;
+    rules: Array<TagRuleDto>;
+    /**
+     * Tags to choose from.
+     */
+    tags: Array<string>;
+};
 
 export type ThemeDiagnosticDto = {
     reason: string;
@@ -9213,6 +9264,111 @@ export type DeleteOauth2ClientResponses = {
 };
 
 export type DeleteOauth2ClientResponse = DeleteOauth2ClientResponses[keyof DeleteOauth2ClientResponses];
+
+export type ListTagRulesData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/admin/nextcloud/tag-rules';
+};
+
+export type ListTagRulesResponses = {
+    /**
+     * The rules, and the tags and groups to choose from
+     */
+    200: TagRulesDto;
+};
+
+export type ListTagRulesResponse = ListTagRulesResponses[keyof ListTagRulesResponses];
+
+export type CreateTagRuleData = {
+    body: SaveTagRuleDto;
+    path?: never;
+    query?: never;
+    url: '/api/admin/nextcloud/tag-rules';
+};
+
+export type CreateTagRuleErrors = {
+    /**
+     * A condition or tag is not valid
+     */
+    400: ApiErrorBody;
+};
+
+export type CreateTagRuleError = CreateTagRuleErrors[keyof CreateTagRuleErrors];
+
+export type CreateTagRuleResponses = {
+    /**
+     * The new rule
+     */
+    201: TagRuleDto;
+};
+
+export type CreateTagRuleResponse = CreateTagRuleResponses[keyof CreateTagRuleResponses];
+
+export type DeleteTagRuleData = {
+    body?: never;
+    path: {
+        /**
+         * The rule
+         */
+        id: number;
+    };
+    query?: never;
+    url: '/api/admin/nextcloud/tag-rules/{id}';
+};
+
+export type DeleteTagRuleErrors = {
+    /**
+     * No such rule here
+     */
+    403: ApiErrorBody;
+};
+
+export type DeleteTagRuleError = DeleteTagRuleErrors[keyof DeleteTagRuleErrors];
+
+export type DeleteTagRuleResponses = {
+    /**
+     * Rule deleted
+     */
+    204: void;
+};
+
+export type DeleteTagRuleResponse = DeleteTagRuleResponses[keyof DeleteTagRuleResponses];
+
+export type UpdateTagRuleData = {
+    body: SaveTagRuleDto;
+    path: {
+        /**
+         * The rule
+         */
+        id: number;
+    };
+    query?: never;
+    url: '/api/admin/nextcloud/tag-rules/{id}';
+};
+
+export type UpdateTagRuleErrors = {
+    /**
+     * A condition or tag is not valid
+     */
+    400: ApiErrorBody;
+    /**
+     * No such rule here
+     */
+    403: ApiErrorBody;
+};
+
+export type UpdateTagRuleError = UpdateTagRuleErrors[keyof UpdateTagRuleErrors];
+
+export type UpdateTagRuleResponses = {
+    /**
+     * The rule as it is now
+     */
+    200: TagRuleDto;
+};
+
+export type UpdateTagRuleResponse = UpdateTagRuleResponses[keyof UpdateTagRuleResponses];
 
 export type GetNotifyInfoData = {
     body?: never;
@@ -16994,6 +17150,111 @@ export type GetServerStatusResponses = {
 };
 
 export type GetServerStatusResponse = GetServerStatusResponses[keyof GetServerStatusResponses];
+
+export type ListOwnTagRulesData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/tag-rules';
+};
+
+export type ListOwnTagRulesResponses = {
+    /**
+     * The rules, and the tags and groups to choose from
+     */
+    200: TagRulesDto;
+};
+
+export type ListOwnTagRulesResponse = ListOwnTagRulesResponses[keyof ListOwnTagRulesResponses];
+
+export type CreateOwnTagRuleData = {
+    body: SaveTagRuleDto;
+    path?: never;
+    query?: never;
+    url: '/api/tag-rules';
+};
+
+export type CreateOwnTagRuleErrors = {
+    /**
+     * A condition or tag is not valid
+     */
+    400: ApiErrorBody;
+};
+
+export type CreateOwnTagRuleError = CreateOwnTagRuleErrors[keyof CreateOwnTagRuleErrors];
+
+export type CreateOwnTagRuleResponses = {
+    /**
+     * The new rule
+     */
+    201: TagRuleDto;
+};
+
+export type CreateOwnTagRuleResponse = CreateOwnTagRuleResponses[keyof CreateOwnTagRuleResponses];
+
+export type DeleteOwnTagRuleData = {
+    body?: never;
+    path: {
+        /**
+         * The rule
+         */
+        id: number;
+    };
+    query?: never;
+    url: '/api/tag-rules/{id}';
+};
+
+export type DeleteOwnTagRuleErrors = {
+    /**
+     * No such rule here
+     */
+    403: ApiErrorBody;
+};
+
+export type DeleteOwnTagRuleError = DeleteOwnTagRuleErrors[keyof DeleteOwnTagRuleErrors];
+
+export type DeleteOwnTagRuleResponses = {
+    /**
+     * Rule deleted
+     */
+    204: void;
+};
+
+export type DeleteOwnTagRuleResponse = DeleteOwnTagRuleResponses[keyof DeleteOwnTagRuleResponses];
+
+export type UpdateOwnTagRuleData = {
+    body: SaveTagRuleDto;
+    path: {
+        /**
+         * The rule
+         */
+        id: number;
+    };
+    query?: never;
+    url: '/api/tag-rules/{id}';
+};
+
+export type UpdateOwnTagRuleErrors = {
+    /**
+     * A condition or tag is not valid
+     */
+    400: ApiErrorBody;
+    /**
+     * No such rule here
+     */
+    403: ApiErrorBody;
+};
+
+export type UpdateOwnTagRuleError = UpdateOwnTagRuleErrors[keyof UpdateOwnTagRuleErrors];
+
+export type UpdateOwnTagRuleResponses = {
+    /**
+     * The rule as it is now
+     */
+    200: TagRuleDto;
+};
+
+export type UpdateOwnTagRuleResponse = UpdateOwnTagRuleResponses[keyof UpdateOwnTagRuleResponses];
 
 export type EmptyTrashForDriveData = {
     body?: never;

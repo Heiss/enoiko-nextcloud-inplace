@@ -447,6 +447,15 @@ use crate::interfaces::middleware::server_status::{HeaderPayload, ProgressHeader
         crate::inplace::paperless::get_paperless,
         crate::inplace::paperless::set_paperless,
         crate::inplace::paperless::send_to_paperless,
+        // inplace seam: rules that tag files (src/inplace/flow/web.rs).
+        crate::inplace::flow::web::list_tag_rules,
+        crate::inplace::flow::web::create_tag_rule,
+        crate::inplace::flow::web::update_tag_rule,
+        crate::inplace::flow::web::delete_tag_rule,
+        crate::inplace::flow::web::list_own_tag_rules,
+        crate::inplace::flow::web::create_own_tag_rule,
+        crate::inplace::flow::web::update_own_tag_rule,
+        crate::inplace::flow::web::delete_own_tag_rule,
     ),
     components(
         // ── DO NOT delete a registration just because a linter calls it
@@ -601,6 +610,11 @@ use crate::interfaces::middleware::server_status::{HeaderPayload, ProgressHeader
             crate::inplace::impersonate::ImpersonatorDto,
             crate::inplace::paperless::PaperlessConfigDto,
             crate::inplace::paperless::SetPaperlessConfigDto,
+            crate::inplace::flow::web::TagRulesDto,
+            crate::inplace::flow::web::TagRuleDto,
+            crate::inplace::flow::web::TagRuleCheckDto,
+            crate::inplace::flow::web::TagRuleCheckKind,
+            crate::inplace::flow::web::SaveTagRuleDto,
             crate::application::dtos::app_password_dto::AppPasswordInstructions,
             crate::application::dtos::app_password_dto::AppPasswordSummaryDto,
             crate::application::dtos::app_password_dto::AppPasswordListResponseDto,

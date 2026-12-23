@@ -3321,6 +3321,215 @@
         }
       }
     },
+    "/api/admin/nextcloud/tag-rules": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "GET /api/admin/nextcloud/tag-rules: the rules for everyone.",
+        "description": "Requires the deployment administrator role; enforced by the compiled policy declared on the `/api/admin` nest.",
+        "operationId": "list_tag_rules",
+        "responses": {
+          "200": {
+            "description": "The rules, and the tags and groups to choose from",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TagRulesDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-enoiko-policy": {
+          "principal": "user",
+          "role": "admin",
+          "scope": [
+            "admin:ro"
+          ]
+        }
+      },
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "POST /api/admin/nextcloud/tag-rules",
+        "description": "Requires the deployment administrator role; enforced by the compiled policy declared on the `/api/admin` nest.",
+        "operationId": "create_tag_rule",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveTagRuleDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "The new rule",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TagRuleDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A condition or tag is not valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-enoiko-policy": {
+          "principal": "user",
+          "role": "admin",
+          "scope": [
+            "admin:rw"
+          ]
+        }
+      }
+    },
+    "/api/admin/nextcloud/tag-rules/{id}": {
+      "put": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "PUT /api/admin/nextcloud/tag-rules/{id}",
+        "description": "Requires the deployment administrator role; enforced by the compiled policy declared on the `/api/admin` nest.",
+        "operationId": "update_tag_rule",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The rule",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveTagRuleDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The rule as it is now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TagRuleDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A condition or tag is not valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "No such rule here",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-enoiko-policy": {
+          "principal": "user",
+          "role": "admin",
+          "scope": [
+            "admin:rw"
+          ]
+        }
+      },
+      "delete": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "DELETE /api/admin/nextcloud/tag-rules/{id}: tags it has set stay.",
+        "description": "Requires the deployment administrator role; enforced by the compiled policy declared on the `/api/admin` nest.",
+        "operationId": "delete_tag_rule",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The rule",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Rule deleted"
+          },
+          "403": {
+            "description": "No such rule here",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-enoiko-policy": {
+          "principal": "user",
+          "role": "admin",
+          "scope": [
+            "admin:rw"
+          ]
+        }
+      }
+    },
     "/api/admin/notify/info": {
       "get": {
         "tags": [
@@ -18673,6 +18882,215 @@
         }
       }
     },
+    "/api/tag-rules": {
+      "get": {
+        "tags": [
+          "files"
+        ],
+        "summary": "GET /api/tag-rules: the caller's own rules.",
+        "description": "Requires an INTERNAL user. An external (grant-only) account is refused: it is a guest invited to specific resources, and this surface aggregates more than that invitation implied.",
+        "operationId": "list_own_tag_rules",
+        "responses": {
+          "200": {
+            "description": "The rules, and the tags and groups to choose from",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TagRulesDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-enoiko-policy": {
+          "principal": "user",
+          "role": "internal",
+          "scope": [
+            "files:ro"
+          ]
+        }
+      },
+      "post": {
+        "tags": [
+          "files"
+        ],
+        "summary": "POST /api/tag-rules",
+        "description": "Requires an INTERNAL user. An external (grant-only) account is refused: it is a guest invited to specific resources, and this surface aggregates more than that invitation implied.",
+        "operationId": "create_own_tag_rule",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveTagRuleDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "The new rule",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TagRuleDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A condition or tag is not valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-enoiko-policy": {
+          "principal": "user",
+          "role": "internal",
+          "scope": [
+            "files:rw"
+          ]
+        }
+      }
+    },
+    "/api/tag-rules/{id}": {
+      "put": {
+        "tags": [
+          "files"
+        ],
+        "summary": "PUT /api/tag-rules/{id}",
+        "description": "Requires an INTERNAL user. An external (grant-only) account is refused: it is a guest invited to specific resources, and this surface aggregates more than that invitation implied.",
+        "operationId": "update_own_tag_rule",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The rule",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveTagRuleDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The rule as it is now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TagRuleDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A condition or tag is not valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "No such rule here",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-enoiko-policy": {
+          "principal": "user",
+          "role": "internal",
+          "scope": [
+            "files:rw"
+          ]
+        }
+      },
+      "delete": {
+        "tags": [
+          "files"
+        ],
+        "summary": "DELETE /api/tag-rules/{id}: tags it has set stay.",
+        "description": "Requires an INTERNAL user. An external (grant-only) account is refused: it is a guest invited to specific resources, and this surface aggregates more than that invitation implied.",
+        "operationId": "delete_own_tag_rule",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The rule",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Rule deleted"
+          },
+          "403": {
+            "description": "No such rule here",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-enoiko-policy": {
+          "principal": "user",
+          "role": "internal",
+          "scope": [
+            "files:rw"
+          ]
+        }
+      }
+    },
     "/api/trash/drive/{drive_id}": {
       "delete": {
         "tags": [
@@ -27262,6 +27680,30 @@
           }
         }
       },
+      "SaveTagRuleDto": {
+        "type": "object",
+        "required": [
+          "checks",
+          "tags"
+        ],
+        "properties": {
+          "checks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TagRuleCheckDto"
+            }
+          },
+          "name": {
+            "type": "string"
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
       "ScheduledVia": {
         "type": "object",
         "description": "Enough info about a paused recoverable run for the admin panel to\nrender \"Resume (scanned/total)\" on the job row without opening the\ndrawer. Populated by `list_jobs` in the admin handler from a\nsingle `SELECT job_name, id, stats->>'scanned_count',\nparams->>'total_rows' FROM jobs.recoverable_runs WHERE status =\n'Paused'` — indexed by the `one_active_run_per_job` partial UNIQUE.\n\n`total` is `None` when the tenant doesn't seed a countable subject\n(`RecoverableJobHandler::count_total`); the UI then shows just\n\"Resume\" without progress.\n\"This job has no cadence of its own, but `job` runs it every\n`interval_ms`.\" See [`JobSummary::scheduled_via`].",
@@ -28680,6 +29122,108 @@
           "group",
           "token"
         ]
+      },
+      "TagRuleCheckDto": {
+        "type": "object",
+        "required": [
+          "kind",
+          "operator",
+          "value"
+        ],
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/TagRuleCheckKind"
+          },
+          "operator": {
+            "type": "string",
+            "description": "`is`, `matches`, `less`, `greater`, `in`, `matchesIPv4` or\n`matchesIPv6`, with a leading `!` for the opposite."
+          },
+          "value": {
+            "type": "string"
+          }
+        }
+      },
+      "TagRuleCheckKind": {
+        "type": "string",
+        "description": "What a condition looks at.",
+        "enum": [
+          "FileName",
+          "FileMimeType",
+          "FileSize",
+          "FileSystemTags",
+          "RequestRemoteAddress",
+          "RequestTime",
+          "RequestURL",
+          "RequestUserAgent",
+          "UserGroupMembership"
+        ]
+      },
+      "TagRuleDto": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "checks",
+          "tags",
+          "active"
+        ],
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "False when one of its tags was deleted: the rule then does nothing\nuntil it is saved again."
+          },
+          "checks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TagRuleCheckDto"
+            },
+            "description": "All of them have to hold."
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "name": {
+            "type": "string"
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Names of the tags it sets."
+          }
+        }
+      },
+      "TagRulesDto": {
+        "type": "object",
+        "required": [
+          "rules",
+          "tags",
+          "groups"
+        ],
+        "properties": {
+          "groups": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Groups to choose from: all for an administrator, else the caller's."
+          },
+          "rules": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TagRuleDto"
+            }
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Tags to choose from."
+          }
+        }
       },
       "ThemeDiagnosticDto": {
         "type": "object",

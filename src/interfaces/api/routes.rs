@@ -643,6 +643,8 @@ pub fn create_api_routes(app_state: &Arc<AppState>) -> GatedRouter<Arc<AppState>
         .nest("/grants", grants_router.policy(SHARING))
         .nest("/favorites", favorites_router.policy(FILES))
         .nest("/recent", recent_router.policy(FILES))
+        // inplace seam: one's own rules that tag files (src/inplace/flow/web.rs).
+        .nest("/tag-rules", crate::inplace::flow::web::routes())
         .nest("/notifications", notifications_router.policy(ACCOUNT));
 
     // Photos timeline endpoint — lists all image/video files sorted by capture date.
@@ -1007,6 +1009,7 @@ pub fn create_api_routes(app_state: &Arc<AppState>) -> GatedRouter<Arc<AppState>
     let admin_router = admin_handler::admin_routes(app_state)
         .merge(crate::inplace::oauth2_api::admin_routes())
         .merge(crate::inplace::impersonate::admin_routes())
+        .merge(crate::inplace::flow::web::admin_routes())
         .with_state(app_state.clone());
     router = router.nest(
         "/admin",

@@ -47,6 +47,11 @@ vi.mock('$lib/api/endpoints/profile', () => ({
 	updateAvatar: vi.fn(),
 	updateProfile: vi.fn()
 }));
+// inplace seam: the card of one's own tag rules loads them on mount.
+vi.mock('$lib/inplace/tagRules', async (actual) => ({
+	...(await actual<typeof import('$lib/inplace/tagRules')>()),
+	loadTagRules: vi.fn().mockResolvedValue({ rules: [], tags: [], groups: [] })
+}));
 
 import * as profile from '$lib/api/endpoints/profile';
 import ProfilePage from './+page.svelte';
