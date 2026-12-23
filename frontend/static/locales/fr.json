@@ -97,6 +97,18 @@
     "calendars": "Calendriers",
     "profile_sections": "Sections du profil"
   },
+  "reminders": {
+    "set": "Définir un rappel",
+    "later_today": "Plus tard aujourd’hui",
+    "tomorrow": "Demain",
+    "weekend": "Ce week-end",
+    "next_week": "La semaine prochaine",
+    "custom": "Date et heure personnalisées",
+    "is_set": "Rappel pour {{name}} : {{when}}.",
+    "due": "Rappel défini : {{when}}",
+    "clear": "Supprimer le rappel",
+    "cleared": "Plus de rappel pour {{name}}."
+  },
   "photos": {
     "empty_state": "Pas encore de photos",
     "empty_hint": "Téléchargez des images ou des vidéos pour les voir ici",

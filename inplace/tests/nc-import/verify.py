@@ -245,6 +245,8 @@ def compare(base: str, uid: str, want: dict):
 
     for path, due in want.get("reminders", {}).items():
         same(c.reminder(want["tree"][path]["fileid"]), due, f"{uid}: reminder on {path}")
+    if "dashboard" in want:
+        same(c.dashboard(), want["dashboard"], f"{uid}: dashboard")
     same(c.subscriptions(), want.get("subscriptions", {}), f"{uid}: calendar subscriptions")
     if "status" in want:
         same(c.status(), want["status"], f"{uid}: online status")
@@ -397,6 +399,18 @@ def shares(base: str, want: dict):
     check("0 shares, 0 public links" in out, "second run imports nothing", out)
 
 
+def tag_rules(base: str, want: dict):
+    print("  rules tag new files as they did in Nextcloud")
+    rules = "SELECT COUNT(*) FROM inplace.nc_flow_rules"
+    same(sql(rules), "17", "every rule came over once")
+    for uid, w in want["tag_rules"].items():
+        same(Client(base, uid, want["users"][uid]["app_passwords"][0]).tagged_by_rule(w), w,
+             f"{uid}: tags given by rules")
+    sql("DELETE FROM inplace.nc_flow_rules WHERE name = 'about r-mime'")
+    cli("shares", *FROM)
+    same(sql(rules), "16", "a rule deleted in Enoiko does not come back")
+
+
 def activities(base: str, uid: str, want: dict):
     """The stream, up to what happened in Enoiko since."""
     got = {e["activity_id"]: e for e in Client(base, uid, want["app_passwords"][0]).activities()}
@@ -483,6 +497,8 @@ def scenario(server: Server, want: dict):
     check(len(late) >= 2, "activities on bob's files wait for bob", repr(late))
 
     print("shares wait for the accounts they are for")
+    same(sql("SELECT name FROM inplace.nc_flow_rules WHERE name IN ('about r-office', 'about r-not-family')"),
+         "", "rules about groups wait for the groups")
     code, out = cli("shares", *FROM)
     same(code, 0, "shares with only Alice")
     check("3 public links" in out and "waiting" in out and "bob" in out, "links come, bob's shares wait", out)
@@ -570,6 +586,7 @@ def scenario(server: Server, want: dict):
     sign_ins(base, idp)
     print("shares, the last step")
     shares(base, want)
+    tag_rules(base, want)
     for uid, w in users.items():
         if "activities" in w:
             activities(base, uid, w)

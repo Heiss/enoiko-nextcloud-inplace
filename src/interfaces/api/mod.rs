@@ -427,6 +427,12 @@ use crate::interfaces::middleware::server_status::{HeaderPayload, ProgressHeader
         handlers::app_password_handler::delete_app_password,
         handlers::app_password_handler::update_app_password,
         handlers::app_password_handler::rotate_app_password,
+        // inplace seam: Nextcloud's file links and reminders (src/inplace/file_api.rs).
+        crate::inplace::file_api::find_nextcloud_folder,
+        crate::inplace::file_api::find_nextcloud_file,
+        crate::inplace::file_api::get_file_reminder,
+        crate::inplace::file_api::set_file_reminder,
+        crate::inplace::file_api::delete_file_reminder,
         // inplace seam: TOTP enrolment (src/inplace/totp_api.rs).
         crate::inplace::totp_api::get_totp,
         crate::inplace::totp_api::setup_totp,
@@ -587,6 +593,11 @@ use crate::interfaces::middleware::server_status::{HeaderPayload, ProgressHeader
             crate::inplace::photos::albums_api::AddAlbumPhotosDto,
             crate::inplace::photos::albums_api::AddedAlbumPhotosDto,
             crate::inplace::photos::albums_api::AlbumPhotoSize,
+            // inplace seam: file links and reminders.
+            crate::inplace::file_api::NextcloudFileDto,
+            crate::inplace::file_api::ReminderTarget,
+            crate::inplace::file_api::FileReminderDto,
+            crate::inplace::file_api::SetFileReminderDto,
             // inplace seam: TOTP enrolment DTOs.
             crate::inplace::totp_api::TotpStatusDto,
             crate::inplace::totp_api::TotpSetupDto,

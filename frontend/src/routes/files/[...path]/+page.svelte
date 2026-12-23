@@ -114,6 +114,8 @@
 	const wopiEditor = lazyComponent(() => import('$lib/components/WopiEditor.svelte'));
 	const moveDialog = lazyComponent(() => import('$lib/components/MoveDialog.svelte'));
 	const shareDialog = lazyComponent(() => import('$lib/components/ShareDialog.svelte'));
+	// inplace seam: reminders, as in Nextcloud's files app.
+	const reminderDialog = lazyComponent(() => import('$lib/inplace/ReminderDialog.svelte'));
 
 	// The URL rest param is the trail of folder ids from home's children down.
 	// /files → home root; /files/a/b → folder b inside a inside home.
@@ -226,6 +228,7 @@
 		kind: ItemType;
 	}
 	let moveOpen = $state(false);
+	let reminderOpen = $state(false); // inplace seam
 	let moveMode = $state<'move' | 'copy'>('move');
 	let shareOpen = $state(false);
 	let actionTarget = $state<ActionTarget | null>(null);
@@ -1940,6 +1943,7 @@
 		if (wopiOpen) void wopiEditor.load();
 		if (moveOpen) void moveDialog.load();
 		if (shareOpen) void shareDialog.load();
+		if (reminderOpen) void reminderDialog.load(); // inplace seam
 	});
 	// Editability of the current context-menu target file, resolved async.
 	let ctxCanEditWopi = $state(false);
@@ -2169,6 +2173,20 @@
 				onselect: () => {
 					closeContext();
 					openShare(tg.kind, tg.id, tg.name);
+				}
+			});
+		}
+		// inplace seam: a reminder needs the Nextcloud side, which counts files.
+		if (serverConfig.features.nextcloud) {
+			entries.push({
+				key: 'reminder',
+				label: t('reminders.set', 'Set reminder'),
+				icon: 'bell',
+				testid: 'files-ctx-reminder-item',
+				onselect: () => {
+					closeContext();
+					actionTarget = { id: tg.id, name: tg.name, kind: tg.kind };
+					reminderOpen = true;
 				}
 			});
 		}
@@ -3033,6 +3051,11 @@
 			actionTarget = { id: target.id, name: target.name, kind: target.kind };
 		}}
 	/>
+{/if}
+{#if reminderDialog.component}
+	<!-- inplace seam -->
+	{@const ReminderDialog = reminderDialog.component}
+	<ReminderDialog bind:open={reminderOpen} item={actionTarget} />
 {/if}
 {#if fileViewer.component}
 	{@const FileViewer = fileViewer.component}

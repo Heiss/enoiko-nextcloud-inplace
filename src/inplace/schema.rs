@@ -975,6 +975,16 @@ const STEPS: &[(i32, &str)] = &[
             local_accounts BOOLEAN NOT NULL
          );",
     ),
+    (
+        111,
+        // Rules for tags the importer brought (by Nextcloud's id), so that it
+        // does not bring one again that was changed or deleted since.
+        "CREATE TABLE inplace.nc_import_flow_rules (
+            nc_id   BIGINT PRIMARY KEY,
+            -- Whose rule; NULL: everyone's.
+            user_id UUID REFERENCES auth.users (id) ON DELETE CASCADE
+         );",
+    ),
     // 200-299: the photo catalogue (src/inplace/photos/).
     (
         200,
