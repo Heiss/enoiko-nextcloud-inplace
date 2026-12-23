@@ -315,7 +315,11 @@ HTTP 200
 # ordering-agnostic (the incoming feed doesn't guarantee stable
 # ordering across resource types) and mirror the pattern used by
 # default_caldav_carddav.hurl.
-jsonpath "$" count == 3
+#
+# Nextcloud layer: bob shared with carol above, so a worker puts her into his
+# "Recently contacted" address book, a fourth Owner grant that appears within
+# seconds. Counted without address books, or this fails whenever it is early.
+jsonpath "$[?(@.resource.type!='address_book')]" count == 2
 body contains "\"type\":\"drive\""
 body contains "\"type\":\"calendar\""
 body contains "\"type\":\"address_book\""
