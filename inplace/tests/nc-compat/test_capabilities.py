@@ -21,5 +21,7 @@ def test_notes_and_sharing_are_advertised(target):
     assert caps["files_sharing"]["public"]["enabled"] is True
     # Shares with groups are made over the share API (test_share_mounts.py).
     assert caps["files_sharing"]["group"]["enabled"] is True
-    # Not implemented, so explicitly off rather than left to a default.
-    assert caps["files_sharing"]["federation"]["outgoing"] is False
+    # Federation follows Nextcloud's switches (decision nc-federation.md);
+    # the suite runs the directions being built, so both are booleans.
+    fed = caps["files_sharing"]["federation"]
+    assert isinstance(fed["outgoing"], bool) and isinstance(fed["incoming"], bool)

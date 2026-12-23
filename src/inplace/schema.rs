@@ -892,6 +892,33 @@ const STEPS: &[(i32, &str)] = &[
             key_id      TEXT NOT NULL
          );",
     ),
+    (
+        28,
+        // Shares other servers made with an account here
+        // (src/inplace/federation/incoming.rs), Nextcloud's `share_external`.
+        // `endpoint` is the sender's OCM endpoint from its discovery, where
+        // accept/decline notifications go; `secret` is the shared secret, the
+        // credential for the sender's public WebDAV.
+        "CREATE TABLE inplace.nc_remote_shares (
+            id            BIGSERIAL PRIMARY KEY,
+            user_id       UUID NOT NULL REFERENCES auth.users (id) ON DELETE CASCADE,
+            remote        TEXT NOT NULL,
+            endpoint      TEXT NOT NULL,
+            remote_id     TEXT NOT NULL,
+            secret        TEXT NOT NULL,
+            name          TEXT NOT NULL,
+            owner         TEXT NOT NULL,
+            owner_name    TEXT NOT NULL,
+            sender        TEXT NOT NULL,
+            sender_name   TEXT NOT NULL,
+            resource_type TEXT NOT NULL,
+            mountpoint    TEXT,
+            accepted      BOOLEAN NOT NULL DEFAULT false,
+            created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+            UNIQUE (remote, remote_id, user_id)
+         );
+         CREATE INDEX nc_remote_shares_user ON inplace.nc_remote_shares (user_id, accepted);",
+    ),
     // 100-199: the Nextcloud importer (src/inplace/import/).
     (
         100,

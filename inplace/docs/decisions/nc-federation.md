@@ -57,6 +57,21 @@ shared and was shared with (both test instances in the sandbox):
   `/public.php/webdav` with the token.
 * **Unsharing** sends `SHARE_UNSHARED` with the shared secret; a
   permission change sends nothing.
+* **Mounting an accepted share** (the stand-in proxied to the
+  reference's own public link): on accept the reference reads the root
+  over `PROPFIND /public.php/webdav/` (Depth 0, then 1) with Basic
+  `<token>:` and fills `file_id`, `mimetype`, `permissions` (31),
+  `mtime`, `type`, `item_size` (-1 for a folder) in the `remote_shares`
+  row. While the sender is unreachable those stay null and the mountpoint
+  answers 404. A taken mountpoint gets ` (2)`.
+  Inside the mount, entries carry local file ids, the sender's etags,
+  `oc:owner-id` and `oc:owner-display-name` `<uid>@<host>` (no scheme),
+  `nc:mount-type` `shared`, `nc:is-mount-root` true only at the root,
+  empty `oc:share-types`, `oc:permissions` `SRGDNVCK` on folders and
+  `SRGDNVW` on files, share-permissions 31 and 19, size -1 on folders.
+  PUT, MKCOL, MOVE inside, GET and DELETE go through to the sender one to
+  one, each preceded by PROPFINDs of the target and the root; a MOVE out
+  of the mount is a GET there and a DELETE.
 * **Switches off** (`files_sharing` `incoming_server2server_share_enabled`
   `no`): discovery is still published; `POST /ocm/shares` is 503 `Server
   does not support federated cloud sharing`, `/ocm/notifications` 501
@@ -77,11 +92,22 @@ the capability turning true only at the end:
    `ENOIKO_NEXTCLOUD_FEDERATION_INCOMING` / `_OUTGOING` (default on, as in
    Nextcloud), but each direction stays off until its step is built, and
    answers as the reference does when switched off.
-2. **Incoming**: `POST /ocm/shares` (signed), a pending share with a
-   notification, accept/decline (`/ocs/v2.php/apps/files_sharing/api/v1/remote_shares`),
-   and the remote folder mounted read-through over WebDAV. This reuses
-   the mount machinery of share mounts, with a remote backend. Outbound
-   calls go through `src/inplace/outbound.rs` (public addresses only).
+2. **Incoming** (received, answered; not yet mounted:
+   `src/inplace/federation/incoming.rs`, `remote_shares.rs`, layer schema
+   step 28): `POST /ocm/shares` checks the signature against the key the
+   sender's discovery publishes, that the cloud ids it claims are on the
+   host it signed as, and allows five requests per address in twenty
+   minutes, all as the reference does, with its messages. A share becomes
+   a pending remote share and a notification with Accept and Decline;
+   `remote_shares` lists, accepts, declines and leaves, telling the sender
+   `SHARE_ACCEPTED` / `SHARE_DECLINED` signed with this server's key; the
+   sender's `SHARE_UNSHARED` removes the share. Group shares are refused
+   with 501 (the reference fails with a 500). The accepted share is not yet
+   mounted (step 2b): read-through over the sender's `/public.php/webdav`
+   with the measured properties above, remote paths mapped to local file
+   ids in a layer table. Outbound calls go through
+   `src/inplace/outbound.rs` (public addresses only unless
+   `ENOIKO_NEXTCLOUD_ALLOW_LOCAL_REMOTE_SERVERS`, no redirects).
 3. **Outgoing**: shareType 6 creates a link-like grant with its own
    token, sent to the remote `/ocm/shares`; `public.php/webdav` must be
    served for the token (shared with the link-upload work of the photo

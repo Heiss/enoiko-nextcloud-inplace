@@ -357,9 +357,9 @@ fn page<T>(items: Vec<T>, (limit, offset): (Option<usize>, usize)) -> Vec<T> {
 
 /// An account as the provisioning API names it.
 #[derive(sqlx::FromRow)]
-struct Account {
-    id: Uuid,
-    uid: String,
+pub(super) struct Account {
+    pub(super) id: Uuid,
+    pub(super) uid: String,
     role: String,
 }
 
@@ -371,7 +371,7 @@ impl Account {
 
 /// The internal account whose Nextcloud uid is `uid` (any case, as
 /// Nextcloud's lookup).
-async fn account(pool: &PgPool, uid: &str) -> Result<Option<Account>, sqlx::Error> {
+pub(super) async fn account(pool: &PgPool, uid: &str) -> Result<Option<Account>, sqlx::Error> {
     sqlx::query_as(
         "SELECT u.id, coalesce(n.nc_uid, u.username) AS uid, u.role::text AS role
            FROM auth.users u LEFT JOIN inplace.nc_uids n ON n.user_id = u.id

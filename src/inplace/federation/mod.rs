@@ -13,16 +13,21 @@
 //!   `ENOIKO_NEXTCLOUD_FEDERATION_INCOMING` / `_OUTGOING`. Until the
 //!   steps that build each direction land they stay off whatever the
 //!   environment says, and the endpoints answer exactly what the reference
-//!   answers with the switch off.
+//!   answers with the switch off. `ENOIKO_NEXTCLOUD_FEDERATION_UNFINISHED=1`
+//!   treats the unfinished directions as built: for the test suite only.
+//!
+//! Step 2 (incoming shares) is in [`incoming`] and [`remote_shares`].
 
+pub mod incoming;
 pub mod keys;
+pub mod remote_shares;
 pub mod signature;
 
 use std::sync::Arc;
 
 use axum::{
     Json, Router,
-    extract::State,
+    extract::{Request, State},
     http::StatusCode,
     response::{IntoResponse, Response},
     routing::{get, post},
@@ -35,6 +40,10 @@ use crate::common::di::AppState;
 const INCOMING_BUILT: bool = false;
 const OUTGOING_BUILT: bool = false;
 
+fn unfinished_allowed() -> bool {
+    std::env::var("ENOIKO_NEXTCLOUD_FEDERATION_UNFINISHED").is_ok_and(|v| v == "1")
+}
+
 fn switch(name: &str) -> bool {
     // Nextcloud's default for both is on.
     std::env::var(name).map_or(true, |v| !matches!(v.as_str(), "no" | "false" | "0"))
@@ -42,12 +51,12 @@ fn switch(name: &str) -> bool {
 
 /// Nextcloud's `incoming_server2server_share_enabled`.
 pub fn incoming() -> bool {
-    INCOMING_BUILT && switch("ENOIKO_NEXTCLOUD_FEDERATION_INCOMING")
+    (INCOMING_BUILT || unfinished_allowed()) && switch("ENOIKO_NEXTCLOUD_FEDERATION_INCOMING")
 }
 
 /// Nextcloud's `outgoing_server2server_share_enabled`.
 pub fn outgoing() -> bool {
-    OUTGOING_BUILT && switch("ENOIKO_NEXTCLOUD_FEDERATION_OUTGOING")
+    (OUTGOING_BUILT || unfinished_allowed()) && switch("ENOIKO_NEXTCLOUD_FEDERATION_OUTGOING")
 }
 
 /// `uid@host`, Nextcloud's cloud id: the host without `https://`, an
@@ -126,7 +135,7 @@ fn document(base: &str, version: &str, public_pem: &str) -> Value {
 }
 
 /// `POST /ocm/shares`, as the reference answers with incoming shares off.
-async fn receive_share() -> Response {
+async fn receive_share(State(state): State<Arc<AppState>>, req: Request) -> Response {
     if !incoming() {
         tracing::info!(
             target: "audit",
@@ -139,12 +148,12 @@ async fn receive_share() -> Response {
             "Server does not support federated cloud sharing",
         );
     }
-    StatusCode::NOT_IMPLEMENTED.into_response()
+    incoming::receive_share(state, req).await
 }
 
 /// `POST /ocm/notifications`, as the reference answers with incoming
 /// shares off.
-async fn receive_notification() -> Response {
+async fn receive_notification(State(state): State<Arc<AppState>>, req: Request) -> Response {
     if !incoming() {
         tracing::info!(
             target: "audit",
@@ -157,7 +166,7 @@ async fn receive_notification() -> Response {
             "Action \"incoming shares disabled!\" not supported or implemented.",
         );
     }
-    StatusCode::NOT_IMPLEMENTED.into_response()
+    incoming::receive_notification(state, req).await
 }
 
 #[cfg(test)]
@@ -203,7 +212,7 @@ mod tests {
 
     #[test]
     fn unbuilt_directions_stay_off() {
-        assert!(!incoming() || INCOMING_BUILT);
-        assert!(!outgoing() || OUTGOING_BUILT);
+        assert!(!incoming() || INCOMING_BUILT || unfinished_allowed());
+        assert!(!outgoing() || OUTGOING_BUILT || unfinished_allowed());
     }
 }

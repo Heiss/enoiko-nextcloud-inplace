@@ -92,6 +92,29 @@ pub(super) fn public_only(allow_local: bool) -> reqwest::ClientBuilder {
         .dns_resolver(Arc::new(PublicOnly { allow_local }))
 }
 
+/// Nextcloud's `allow_local_remote_servers`, for every server-to-server
+/// call the layer makes on a user's or a peer's behalf (Paperless,
+/// federation).
+pub(super) fn allow_local_remote_servers() -> bool {
+    static ALLOWED: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| {
+        std::env::var("ENOIKO_NEXTCLOUD_ALLOW_LOCAL_REMOTE_SERVERS")
+            .is_ok_and(|v| v == "true" || v == "1")
+    });
+    *ALLOWED
+}
+
+/// The client for those calls: public addresses only (unless allowed), no
+/// redirects (one could lead to an address the check never saw), and
+/// Nextcloud's user agent.
+pub(super) static REMOTE_SERVERS: std::sync::LazyLock<reqwest::Client> =
+    std::sync::LazyLock::new(|| {
+        public_only(allow_local_remote_servers())
+            .redirect(reqwest::redirect::Policy::none())
+            .user_agent("Nextcloud-Server-Crawler/35.0.4")
+            .build()
+            .unwrap_or_default()
+    });
+
 #[cfg(test)]
 mod tests {
     use super::*;

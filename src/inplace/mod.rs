@@ -91,6 +91,7 @@ pub fn routes(
         .merge(notes::routes(state.clone()))
         .merge(notifications::routes(state.clone()))
         .merge(paperless::routes(state.clone()))
+        .merge(federation::remote_shares::routes(state.clone()))
         .merge(previews::routes(state.clone()))
         .merge(profile::ocs::routes(state.clone()))
         .merge(reminders::routes(state.clone()))
@@ -129,6 +130,7 @@ pub fn declare_policies(reg: &mut crate::application::services::scope_table::Pol
     user_status::declare_policies(reg);
     password_policy::declare_policies(reg);
     provisioning::declare_policies(reg);
+    federation::remote_shares::declare_policies(reg);
     previews::declare_policies(reg);
     profile::ocs::declare_policies(reg);
     push::declare_policies(reg);
@@ -154,6 +156,7 @@ pub fn non_spec_ops() -> Vec<crate::application::ports::scope_ports::Op> {
     ops.extend(user_status::non_spec_ops());
     ops.extend(password_policy::non_spec_ops());
     ops.extend(provisioning::non_spec_ops());
+    ops.extend(federation::remote_shares::non_spec_ops());
     ops.extend(previews::non_spec_ops());
     ops.extend(profile::ocs::non_spec_ops());
     ops.extend(push::non_spec_ops());
