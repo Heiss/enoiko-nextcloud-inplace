@@ -21,6 +21,7 @@ pub mod facts;
 mod index;
 #[cfg(all(test, feature = "integration_tests"))]
 mod index_tests;
+pub mod library;
 mod ml;
 pub mod nextcloud;
 pub mod search;

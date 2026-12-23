@@ -177,8 +177,8 @@ pub fn routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
         inner = inner
             .route(users, get(list_users).post(create_user))
             .route(details, get(user_details))
-            // `GET` on this path is upstream's (`ocs_handler`).
-            .route(user, put(edit_user).delete(delete_user))
+            // `GET` is declared by upstream (`policy_declarations`).
+            .route(user, get(one_user).put(edit_user).delete(delete_user))
             .route(enable, put(enable_user))
             .route(disable, put(disable_user))
             .route(
@@ -526,10 +526,10 @@ async fn search_uids(pool: &PgPool, search: Option<&String>) -> Result<Vec<Strin
     .await
 }
 
-/// `GET cloud/users/{userid}` (seam in `interfaces/nextcloud/routes.rs`):
+/// `GET cloud/users/{userid}`, in place of upstream's route:
 /// the whole account to itself and to an administrator. What anyone else
 /// may see of it stays upstream's answer.
-pub async fn one_user(
+async fn one_user(
     State(state): State<Arc<AppState>>,
     auth: AuthUser,
     Path(uid): Path<String>,
@@ -542,11 +542,22 @@ pub async fn one_user(
         return ok(&uri, try_db!(details(pool, auth.id, &a).await, uri));
     }
     let (state, uid) = (State(state), Path(uid));
-    if is_v1(&uri) {
+    let res = if is_v1(&uri) {
         ocs_handler::handle_user_provisioning_v1(state, uid, auth).await
     } else {
         ocs_handler::handle_user_provisioning_v2(state, uid, auth).await
+    };
+    // Upstream says so over HTTP 200 in version 2 as well, where scripts
+    // that look for an account go by the status alone.
+    let (parts, body) = res.into_parts();
+    let body = try_db!(axum::body::to_bytes(body, MAX_BODY).await, uri);
+    let code = serde_json::from_slice::<Value>(&body)
+        .ok()
+        .and_then(|v| v.pointer("/ocs/meta/statuscode")?.as_u64());
+    if code == Some(404) {
+        return fail(&uri, 404, "User does not exist");
     }
+    Response::from_parts(parts, body.into())
 }
 
 /// `GET cloud/users/details`: the same search, each account in the shape

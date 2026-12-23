@@ -31,9 +31,10 @@
 	import { filterDotfiles } from '$lib/utils/dotfileFilter';
 	import { dateTimeFormatFor } from '$lib/utils/display';
 	import { isVideo, photoTimestamp } from '$lib/utils/media';
+	import { archive } from '$lib/inplace/photoLibrary';
 	import { PhotoTimeline, type GroupMode, type PhotoRow } from '$lib/utils/photoTimeline';
 
-	type Tab = 'moments' | 'places' | 'people' | 'albums' | 'search';
+	type Tab = 'moments' | 'places' | 'people' | 'albums' | 'search' | 'archive';
 	let tab = $state<Tab>('moments');
 
 	// The lightbox, the (maplibre-backed) places map and the people view are all
@@ -47,6 +48,26 @@
 	const photoAlbums = lazyComponent(() => import('$lib/inplace/PhotoAlbums.svelte'));
 	const addToAlbum = lazyComponent(() => import('$lib/inplace/AddToAlbum.svelte'));
 	let addingToAlbum = $state(false);
+	// inplace seam: this day in earlier years, archive and chosen folders.
+	const onThisDay = lazyComponent(() => import('$lib/inplace/OnThisDay.svelte'));
+	const photoArchive = lazyComponent(() => import('$lib/inplace/PhotoArchive.svelte'));
+	const photoFolders = lazyComponent(() => import('$lib/inplace/PhotoFoldersDialog.svelte'));
+	let choosingFolders = $state(false);
+	/** Counts the changes to what the page shows. */
+	let shownAnew = $state(0);
+
+	async function archiveSelected() {
+		const ids = selected.values();
+		try {
+			await archive(ids, true);
+			items = items.filter((p) => !ids.includes(p.id));
+			selected.clear();
+			shownAnew++;
+			ui.notify(t('photos.archive.done', { n: ids.length }, '{{n}} archived.'), 'success');
+		} catch (e) {
+			errorToast(e);
+		}
+	}
 	let peopleAvailable = $state(false);
 
 	let items = $state<PhotoItem[]>([]);
@@ -198,7 +219,10 @@
 		else if (tab === 'people') void peopleView.load();
 		else if (tab === 'search') void photoSearch.load();
 		else if (tab === 'albums') void photoAlbums.load();
+		else if (tab === 'archive') void photoArchive.load();
+		else void onThisDay.load();
 		if (addingToAlbum) void addToAlbum.load();
+		if (choosingFolders) void photoFolders.load();
 	});
 
 	/** Locale-aware label for a bucket's representative date. */
@@ -672,6 +696,16 @@
 						{t('photos.tab_search', 'Search')}
 					</button>
 				{/if}
+				<button
+					class="subnav__tab"
+					class:active={tab === 'archive'}
+					role="tab"
+					aria-selected={tab === 'archive'}
+					data-testid="photos-tab-archive"
+					onclick={() => (tab = 'archive')}
+				>
+					{t('photos.archive.tab', 'Archive')}
+				</button>
 			</div>
 		</div>
 		{#if tab === 'moments'}
@@ -721,6 +755,15 @@
 							onclick={() => (addingToAlbum = true)}
 						>
 							<Icon name="images" />
+						</button>
+						<button
+							class="batch-btn"
+							title={t('photos.archive.put', 'Archive: hide from this page')}
+							aria-label={t('photos.archive.put', 'Archive: hide from this page')}
+							data-testid="photos-batch-archive-btn"
+							onclick={archiveSelected}
+						>
+							<Icon name="file-archive" />
 						</button>
 						<button
 							class="batch-btn"
@@ -800,6 +843,16 @@
 					onclick={toggleFavoriteFilter}
 				>
 					<Icon name="star" />
+				</button>
+				<button
+					type="button"
+					class="toggle-btn"
+					title={t('photos.folders.title', 'Folders with photos')}
+					aria-label={t('photos.folders.title', 'Folders with photos')}
+					data-testid="photos-folders-btn"
+					onclick={() => (choosingFolders = true)}
+				>
+					<Icon name="folder" />
 				</button>
 				<div class="actions-bar__view">
 					<span class="view-toggle-separator"></span>
@@ -1008,6 +1061,12 @@
 </div>
 
 {#if tab === 'moments'}
+	{#if onThisDay.component}
+		{@const OnThisDay = onThisDay.component}
+		{#key shownAnew}
+			<OnThisDay ondelete={onDeletePhoto} />
+		{/key}
+	{/if}
 	{#if error}
 		<p class="status status--error" role="alert">{error}</p>
 	{:else if visibleItems.length === 0 && exhausted}
@@ -1092,6 +1151,17 @@
 			onadded={() => selected.clear()}
 		/>
 	{/if}
+
+	{#if photoFolders.component}
+		{@const PhotoFoldersDialog = photoFolders.component}
+		<PhotoFoldersDialog
+			bind:open={choosingFolders}
+			onchanged={() => {
+				shownAnew++;
+				void resetAndReload();
+			}}
+		/>
+	{/if}
 {:else if tab === 'places'}
 	{#if placesMap.component}
 		{@const PlacesMap = placesMap.component}
@@ -1111,6 +1181,11 @@
 	{#if photoSearch.component}
 		{@const PhotoSearch = photoSearch.component}
 		<PhotoSearch />
+	{/if}
+{:else if tab === 'archive'}
+	{#if photoArchive.component}
+		{@const PhotoArchive = photoArchive.component}
+		<PhotoArchive onrestored={() => void resetAndReload()} />
 	{/if}
 {/if}
 

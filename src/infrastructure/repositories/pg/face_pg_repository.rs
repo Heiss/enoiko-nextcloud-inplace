@@ -430,15 +430,19 @@ impl FaceRepository for FacePgRepository {
         user_id: Uuid,
         person_id: Uuid,
     ) -> Result<Vec<Uuid>, DomainError> {
-        let rows: Vec<(Uuid,)> = sqlx::query_as(
+        // inplace seam: without the photos put away (src/inplace/photos/library.rs).
+        let shown = crate::inplace::photos::library::shown();
+        let rows: Vec<(Uuid,)> = sqlx::query_as(&format!(
             r#"
-            SELECT file_id
-              FROM faces.faces
-             WHERE user_id = $1 AND person_id = $2
-             GROUP BY file_id
-             ORDER BY max(created_at) DESC
+            SELECT fa.file_id
+              FROM faces.faces fa
+              JOIN storage.files fi ON fi.id = fa.file_id
+             WHERE fa.user_id = $1 AND fa.person_id = $2
+               {shown}
+             GROUP BY fa.file_id
+             ORDER BY max(fa.created_at) DESC
             "#,
-        )
+        ))
         .bind(user_id)
         .bind(person_id)
         .fetch_all(self.pool.as_ref())

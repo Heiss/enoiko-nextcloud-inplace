@@ -688,6 +688,8 @@ pub fn create_api_routes(app_state: &Arc<AppState>) -> GatedRouter<Arc<AppState>
             photos_router.route("/search", get(crate::inplace::photos::web::search_photos));
         // inplace seam: photo albums (src/inplace/photos/albums_api.rs).
         photos_router = photos_router.nest("/albums", crate::inplace::photos::albums_api::routes());
+        // inplace seam: photos of this day, put away, by folder (src/inplace/photos/library.rs).
+        photos_router = photos_router.merge(crate::inplace::photos::library::routes());
         let photos_router = photos_router.with_state(app_state.clone());
 
         router = router.nest("/photos", photos_router.policy(FILES));

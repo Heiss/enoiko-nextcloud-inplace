@@ -34,6 +34,7 @@ pub fn extend(payload: &mut Value, base_url: &str, min_password_length: u8) {
     caps.insert("files_sharing".into(), files_sharing());
     caps.insert("activity".into(), super::activity::capability());
     caps.insert("downloadlimit".into(), super::download_limit::capability());
+    caps.insert("recommendations".into(), json!({ "enabled": true }));
     caps.insert("user_status".into(), super::user_status::capability());
     caps.insert(
         "password_policy".into(),

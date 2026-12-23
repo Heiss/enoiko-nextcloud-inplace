@@ -60,7 +60,7 @@ Measured on the reference (35.0.4):
 
 * `src/inplace/dashboard.rs` serves all of it for the widgets the
   layer can fill (`activity`, `calendar`, `files-favorites`, `notes`,
-  `user_status`) and lists only those, so an app never offers a widget that stays empty. The
+  `recommendations`, `user_status`) and lists only those, so an app never offers a widget that stays empty. The
   activity widget reads the layer's activity stream
   (`activity::recent`), the statuses widget `user_status::recent`, the
   notes widget `notes::top`. The calendar widget
@@ -81,8 +81,7 @@ Measured on the reference (35.0.4):
 
 # Differences that stay
 
-* Widgets of apps the layer does not have (recommendations, Talk, mail,
-  teams) are not listed.
+* Widgets of apps the layer does not have (Talk, mail, teams) are not listed.
 * A series whose `TZID` the expander does not know is expanded in UTC
   from its start, which can be an hour off across a daylight-saving
   change. Birthdays are not listed: Enoiko has no birthday calendar.

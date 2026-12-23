@@ -292,3 +292,16 @@ def test_own_account_details_are_complete(target):
     caps = s.get(f"{base}/ocs/v2.php/cloud/capabilities", params={"format": "json"}).json()
     p = caps["ocs"]["data"]["capabilities"]["provisioning_api"]
     assert p["AccountPropertyScopesVersion"] == 2
+
+
+def test_an_unknown_account_is_not_found(target):
+    """Scripts look for an account by the status alone and make it on a 404.
+    Version 2 answered 200, and neither took an administrator's password on
+    this address (found by Nextcloud's own suites)."""
+    for version, status in (("v1", 200), ("v2", 404)):
+        r = requests.get(f"{target['base_url']}/ocs/{version}.php/cloud/users/nobody-here",
+                         params={"format": "json"}, headers={"OCS-APIRequest": "true"},
+                         auth=(target["users"]["admin"]["login"], target["users"]["admin"]["password"]))
+        meta = r.json()["ocs"]["meta"]
+        assert (r.status_code, meta["statuscode"]) == (status, 404)
+        assert meta["message"] == "User does not exist"

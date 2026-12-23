@@ -15,6 +15,7 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 use super::analyzer::PhotoAnalyzer;
+use super::library;
 
 /// How long a new photo may take to be found by meaning.
 const FRESH: Duration = Duration::from_secs(60);
@@ -114,16 +115,17 @@ impl Search {
     async fn vectors(&self, caller: Uuid) -> sqlx::Result<Arc<Vectors>> {
         self.vectors
             .try_get_with(caller, async {
-                sqlx::query_as::<_, (String, Vec<u8>)>(
+                sqlx::query_as::<_, (String, Vec<u8>)>(&format!(
                     "SELECT c.blob_hash, c.embedding
                        FROM inplace.photo_content c, inplace.photo_index i
                       WHERE c.embedding IS NOT NULL AND c.clip_model = i.clip_model
                         AND c.blob_hash IN (
-                            SELECT f.blob_hash FROM storage.files f
+                            SELECT fi.blob_hash FROM storage.files fi
                               JOIN storage.caller_accessible_drives($1, 'include_in_photo_index') d
-                                ON d.drive_id = f.drive_id
-                             WHERE NOT f.is_trashed AND f.mime_type LIKE 'image/%')",
-                )
+                                ON d.drive_id = fi.drive_id
+                             WHERE NOT fi.is_trashed AND fi.mime_type LIKE 'image/%' {})",
+                    library::shown()
+                ))
                 .bind(caller)
                 .fetch(self.pool.as_ref())
                 .try_collect::<Vectors>()
@@ -138,7 +140,7 @@ impl Search {
     /// then the newest.
     async fn by_word(&self, caller: Uuid, query: &str) -> sqlx::Result<Vec<String>> {
         let words: Vec<String> = words(query).into_iter().map(like).collect();
-        sqlx::query_scalar(
+        sqlx::query_scalar(&format!(
             "WITH accessible AS MATERIALIZED (
                  SELECT drive_id FROM storage.caller_accessible_drives($1, 'include_in_photo_index')
              ), word AS (
@@ -161,16 +163,17 @@ impl Search {
                    JOIN word w ON LOWER(f.name) LIKE w.pattern
                   WHERE NOT f.is_trashed AND f.mime_type LIKE 'image/%'
              )
-             SELECT f.blob_hash::text
+             SELECT fi.blob_hash::text
                FROM hit h
-               JOIN storage.files f ON f.id = h.file_id
-               JOIN accessible a ON a.drive_id = f.drive_id
-              WHERE NOT f.is_trashed AND f.mime_type LIKE 'image/%'
-              GROUP BY f.blob_hash
+               JOIN storage.files fi ON fi.id = h.file_id
+               JOIN accessible a ON a.drive_id = fi.drive_id
+              WHERE NOT fi.is_trashed AND fi.mime_type LIKE 'image/%' {}
+              GROUP BY fi.blob_hash
              HAVING 2 * count(DISTINCT h.ord) > cardinality($2)
-              ORDER BY count(DISTINCT h.ord) DESC, max(f.media_sort_date) DESC, f.blob_hash
+              ORDER BY count(DISTINCT h.ord) DESC, max(fi.media_sort_date) DESC, fi.blob_hash
               LIMIT $3",
-        )
+            library::shown()
+        ))
         .bind(caller)
         .bind(&words)
         .bind(CANDIDATES as i64)
@@ -180,18 +183,19 @@ impl Search {
 
     /// One readable file per content, in the given order.
     async fn files(&self, caller: Uuid, hashes: &[String]) -> sqlx::Result<Vec<Hit>> {
-        sqlx::query_as(
+        sqlx::query_as(&format!(
             "SELECT file_id, name, folder_path FROM (
-                 SELECT DISTINCT ON (w.ord) w.ord, f.id AS file_id, f.name, fo.path AS folder_path
+                 SELECT DISTINCT ON (w.ord) w.ord, fi.id AS file_id, fi.name, fo.path AS folder_path
                    FROM unnest($2::text[]) WITH ORDINALITY AS w(hash, ord)
-                   JOIN storage.files f ON f.blob_hash = w.hash
+                   JOIN storage.files fi ON fi.blob_hash = w.hash
                    JOIN storage.caller_accessible_drives($1, 'include_in_photo_index') d
-                     ON d.drive_id = f.drive_id
-                   LEFT JOIN storage.folders fo ON fo.id = f.folder_id
-                  WHERE NOT f.is_trashed AND f.mime_type LIKE 'image/%'
-                  ORDER BY w.ord, f.media_sort_date DESC, f.id
+                     ON d.drive_id = fi.drive_id
+                   LEFT JOIN storage.folders fo ON fo.id = fi.folder_id
+                  WHERE NOT fi.is_trashed AND fi.mime_type LIKE 'image/%' {}
+                  ORDER BY w.ord, fi.media_sort_date DESC, fi.id
              ) one ORDER BY ord",
-        )
+            library::shown()
+        ))
         .bind(caller)
         .bind(hashes)
         .fetch_all(self.pool.as_ref())
