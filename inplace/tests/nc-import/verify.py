@@ -435,8 +435,8 @@ def shares(base: str, want: dict):
         same(fetch(base + old)[2], f"{base}/s/{s['token']}", f"{old} leads to the link's page")
         # `…/download` leads to the content, as on Nextcloud 35, or to the page of a link
         # with a password. Not followed: fetching the file would count against its limit.
-        want = f"/s/{s['token']}" if s["password"] else f"/public.php/dav/files/{s['token']}"
-        same(where_to(f"{base}/s/{s['token']}/download"), want, "/download leads to the content")
+        goal = f"/s/{s['token']}" if s["password"] else f"/public.php/dav/files/{s['token']}"
+        same(where_to(f"{base}/s/{s['token']}/download"), goal, "/download leads to the content")
     same(sql("SELECT item_name, max_downloads, download_count, m.label, m.note, to_char(r.expires_at"
              " AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS') FROM storage.shares s"
              " JOIN inplace.nc_share_meta m ON m.share_id = s.id"
