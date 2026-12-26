@@ -5395,6 +5395,11 @@ export type PublicLinkRightsDto = {
     create: boolean;
     delete: boolean;
     /**
+     * Whether the page offers to download: false when the link forbids it
+     * or hides it. Looking stays.
+     */
+    download: boolean;
+    /**
      * Larger files go to `public.php/dav/uploads` in parts of this many bytes.
      */
     part_size: number;

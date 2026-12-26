@@ -163,6 +163,53 @@ pub async fn load_one(state: &AppState, id: Uuid) -> Option<Stored> {
     load(pool, &[id]).await.remove(&id)
 }
 
+/// What a public link says about downloading what it shows.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct LinkDownload {
+    pub attributes: Vec<Value>,
+    /// `hideDownload`, kept with the link's label and note.
+    pub hidden: bool,
+}
+
+impl LinkDownload {
+    /// The link's list says no: `/s/{token}/download` answers 403.
+    pub fn forbidden(&self) -> bool {
+        forbids_download(&self.attributes)
+    }
+
+    /// Whether the link's page offers a download button. Nextcloud's page
+    /// shows none when the list forbids it or the link hides it; viewing
+    /// stays either way.
+    pub fn offered(&self) -> bool {
+        !self.forbidden() && !self.hidden
+    }
+}
+
+/// The link `id`'s list and `hideDownload`; nothing stored is "allowed".
+pub async fn of_link(pool: &PgPool, id: Uuid) -> LinkDownload {
+    let row: Option<(Option<Value>, bool)> = sqlx::query_as(
+        "SELECT a.attributes, COALESCE(m.hide_download, false) OR COALESCE(a.hide_download, false)
+           FROM (SELECT $1::uuid AS id) x
+           LEFT JOIN inplace.nc_share_attributes a ON a.share_id = x.id
+           LEFT JOIN inplace.nc_share_meta m ON m.share_id = x.id",
+    )
+    .bind(id)
+    .fetch_optional(pool)
+    .await
+    .ok()
+    .flatten();
+    let Some((attributes, hidden)) = row else {
+        return LinkDownload::default();
+    };
+    LinkDownload {
+        attributes: match attributes {
+            Some(Value::Array(l)) => l,
+            _ => Vec::new(),
+        },
+        hidden,
+    }
+}
+
 /// A list as Nextcloud writes it: each entry `scope`, `key`, `value` in
 /// that order (clients compare the text), whatever order JSONB kept.
 pub fn to_text(list: &[Value]) -> String {

@@ -978,6 +978,13 @@ impl Ctx {
 
     async fn render_user(&self, g: &UserShare, item: &Item) -> Value {
         let mut v = self.render_user_fields(g, item).await;
+        // Where the recipient has it, as Nextcloud's list answers.
+        if !g.group
+            && let Some(target) =
+                share_mounts::target_of(&self.state, g.subject_id, g.item_id).await
+        {
+            v["file_target"] = target.into();
+        }
         share_attributes::mark_one(&self.state, g.id, &mut v).await;
         v
     }
@@ -1081,6 +1088,8 @@ struct UserShare {
     expires_at: Option<DateTime<Utc>>,
     uid: String,
     display_name: String,
+    /// The account or group it is shared with.
+    subject_id: Uuid,
 }
 
 impl UserShare {
@@ -1218,6 +1227,7 @@ impl Ctx {
                         expires_at: g.expires_at,
                         uid,
                         display_name,
+                        subject_id: g.subject_id,
                     });
                 }
             }
@@ -1265,6 +1275,7 @@ impl Ctx {
             }
             _ => return None,
         };
+        let subject_id = subject.id();
         let (is_folder, item_id) = match resource {
             Resource::File(f) => (false, f),
             Resource::Folder(f) => (true, f),
@@ -1295,6 +1306,7 @@ impl Ctx {
             expires_at: grant.expires_at,
             uid,
             display_name,
+            subject_id,
         })
     }
 
@@ -1628,7 +1640,13 @@ async fn grant_share(
         return ocs_from(uri, e.into());
     }
     match ctx.user_share(id).await {
-        Some(g) => ocs(uri, StatusCode::OK, "", ctx.render_user(&g, item).await),
+        Some(g) => {
+            // The answer to the creation names it as the sharer does; the
+            // list then answers with where the recipient has it.
+            let mut v = ctx.render_user(&g, item).await;
+            v["file_target"] = format!("/{}", item.name).into();
+            ocs(uri, StatusCode::OK, "", v)
+        }
         None => ocs_error(
             uri,
             StatusCode::INTERNAL_SERVER_ERROR,

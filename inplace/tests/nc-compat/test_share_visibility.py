@@ -169,3 +169,29 @@ def test_write_into_share_counts_against_owner(target):
     finally:
         admin.put(users, params=J, data={"key": "quota", "value": "none"})
         alice.delete(f"{base}/remote.php/dav/files/{uid}/{name}")
+
+
+def test_list_names_the_recipients_place(target):
+    """The sharer's list answers ``file_target`` with where the recipient
+    has the item: "name (2).txt" when they have a file of that name. The
+    answer to the creation still names it as the sharer does. Enoiko
+    answered the sharer's own name (Behat "getting share info of a share",
+    "/textfile0 (2).txt")."""
+    base = target["base_url"]
+    alice, bob = _session(target, "Alice"), _session(target, "bob")
+    uid, bob_uid = target["users"]["Alice"]["login"], target["users"]["bob"]["login"]
+    name = f"place-{uuid.uuid4().hex[:8]}"
+    a_url = f"{base}/remote.php/dav/files/{uid}/{name}.txt"
+    b_url = f"{base}/remote.php/dav/files/{bob_uid}/{name}.txt"
+    assert alice.put(a_url, data=b"a").status_code in (201, 204)
+    assert bob.put(b_url, data=b"b").status_code in (201, 204)
+    try:
+        r = alice.post(f"{base}{SHARES}", params=J, data={
+            "path": f"/{name}.txt", "shareType": 0, "shareWith": bob_uid})
+        assert r.status_code == 200, r.text
+        assert r.json()["ocs"]["data"]["file_target"] == f"/{name}.txt"
+        r = alice.get(f"{base}{SHARES}", params={**J, "path": f"/{name}.txt"})
+        assert [s["file_target"] for s in r.json()["ocs"]["data"]] == [f"/{name} (2).txt"]
+    finally:
+        alice.delete(a_url)
+        bob.delete(b_url)
