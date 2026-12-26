@@ -43,14 +43,17 @@ pub enum LinkAccess {
     Edit,
     /// Only upload, without seeing what is there.
     Drop,
+    /// Only upload, each visitor into a folder of their name.
+    Request,
     /// Something in between that a Nextcloud client set.
     Custom,
 }
 
 impl LinkAccess {
-    pub fn of(bits: i64, is_folder: bool) -> Self {
+    pub fn of(bits: i64, is_folder: bool, request: bool) -> Self {
         match bits & (READ | UPDATE | CREATE | DELETE) {
             READ => Self::Read,
+            CREATE if request => Self::Request,
             CREATE => Self::Drop,
             15 => Self::Edit,
             3 if !is_folder => Self::Edit,
@@ -64,7 +67,7 @@ impl LinkAccess {
             Self::Read => Some(READ_ONLY),
             Self::Edit if is_folder => Some(ALL),
             Self::Edit => Some(READ_ONLY | UPDATE),
-            Self::Drop if is_folder => Some(CREATE),
+            Self::Drop | Self::Request if is_folder => Some(CREATE),
             _ => None,
         }
     }
@@ -183,6 +186,32 @@ pub async fn write(pool: &PgPool, id: Uuid, bits: i64) -> Result<(), DomainError
     Ok(())
 }
 
+/// Whether the link `id` is a file request. It counts for a link that only
+/// takes uploads, and is kept while the link has other rights.
+pub async fn is_request(pool: &PgPool, id: Uuid) -> Result<bool, DomainError> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM inplace.nc_share_meta
+                         WHERE share_id = $1 AND file_request)",
+    )
+    .bind(id)
+    .fetch_one(pool)
+    .await
+    .map_err(db)
+}
+
+pub async fn set_request(pool: &PgPool, id: Uuid, on: bool) -> Result<(), DomainError> {
+    sqlx::query(
+        "INSERT INTO inplace.nc_share_meta (share_id, file_request) VALUES ($1, $2)
+         ON CONFLICT (share_id) DO UPDATE SET file_request = EXCLUDED.file_request",
+    )
+    .bind(id)
+    .bind(on)
+    .execute(pool)
+    .await
+    .map(|_| ())
+    .map_err(db)
+}
+
 /// Nextcloud's `oc:permissions` letters for an item behind a link.
 pub fn letters(bits: i64, is_folder: bool) -> String {
     let mut s = String::new();
@@ -261,13 +290,13 @@ mod tests {
     fn the_pages_choices_are_what_they_were_set_to() {
         use LinkAccess::*;
         for folder in [true, false] {
-            for a in [Read, Edit, Drop] {
+            for a in [Read, Edit, Drop, Request] {
                 if let Some(b) = a.bits(folder) {
-                    assert_eq!(LinkAccess::of(b, folder), a);
+                    assert_eq!(LinkAccess::of(b, folder, a == Request), a);
                 }
             }
         }
         assert_eq!(Drop.bits(false), None);
-        assert_eq!(LinkAccess::of(21, true), Custom);
+        assert_eq!(LinkAccess::of(21, true, true), Custom);
     }
 }

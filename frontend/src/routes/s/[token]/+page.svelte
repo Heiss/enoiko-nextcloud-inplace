@@ -399,7 +399,7 @@
 		<!-- inplace seam: a link that takes uploads and shows nothing. -->
 		<div class="share__center">
 			<BrandMark />
-			<LinkUpload {token} name={meta?.item_name ?? ''} alone />
+			<LinkUpload {token} name={meta?.item_name ?? ''} alone asksName={editor.rights.asks_name} />
 		</div>
 	{:else if view === 'file' && viewerFile}
 		<!--

@@ -18,9 +18,18 @@
 		/** The visitor sees nothing of the folder, only this. */
 		alone?: boolean;
 		name?: string;
+		/** Nobody uploads without saying who they are. */
+		asksName?: boolean;
 		onuploaded?: () => unknown;
 	}
-	let { token, path = '', alone = false, name = '', onuploaded }: Props = $props();
+	let {
+		token,
+		path = '',
+		alone = false,
+		name = '',
+		asksName = false,
+		onuploaded
+	}: Props = $props();
 
 	let input = $state<HTMLInputElement>();
 	let busy = $state(false);
@@ -29,10 +38,19 @@
 	let fraction = $state(0);
 	let nickname = $state('');
 	let over = $state(false);
+	let whoInput = $state<HTMLInputElement>();
 	let sent = $state<{ name: string; ok: boolean }[]>([]);
 
+	/** Whether an upload has the name it needs; asks for it if not. */
+	function named(): boolean {
+		if (!asksName || nickname.trim()) return true;
+		whoInput?.focus();
+		whoInput?.reportValidity();
+		return false;
+	}
+
 	async function take(entries: { file: File; relativePath: string }[]) {
-		if (busy || entries.length === 0) return;
+		if (busy || entries.length === 0 || !named()) return;
 		busy = true;
 		done = 0;
 		total = entries.length;
@@ -98,7 +116,7 @@
 		class="link-upload__btn"
 		data-testid="public-share-upload-btn"
 		disabled={busy}
-		onclick={() => input?.click()}
+		onclick={() => named() && input?.click()}
 	>
 		<Icon name="cloud-upload-alt" />
 		{busy
@@ -138,8 +156,12 @@
 			{t('share.drop_hint', 'Only the owner of the folder sees what you upload.')}
 		</p>
 		<label class="link-upload__who">
-			{t('share.drop_name', 'Your name (optional)')}
+			{asksName
+				? t('share.drop_name_needed', 'Your name')
+				: t('share.drop_name', 'Your name (optional)')}
 			<input
+				bind:this={whoInput}
+				required={asksName}
 				type="text"
 				data-testid="public-share-nickname"
 				maxlength="60"

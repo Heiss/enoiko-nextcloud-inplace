@@ -27034,6 +27034,7 @@
           "read",
           "edit",
           "drop",
+          "request",
           "custom"
         ]
       },
@@ -29016,9 +29017,14 @@
           "create",
           "update",
           "delete",
+          "asks_name",
           "part_size"
         ],
         "properties": {
+          "asks_name": {
+            "type": "boolean",
+            "description": "Uploads need the visitor's name (`X-NC-Nickname`)."
+          },
           "create": {
             "type": "boolean"
           },

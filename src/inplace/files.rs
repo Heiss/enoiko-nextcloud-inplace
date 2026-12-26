@@ -30,6 +30,7 @@ use crate::application::ports::authorization_ports::AuthorizationEngine;
 use crate::common::di::AppState;
 use crate::domain::services::authorization::{Permission, Resource, Subject};
 use crate::infrastructure::services::path_resolver_service::ResolvedResource;
+use crate::infrastructure::services::tree_etag_flush_service::TreeEtagFlushService;
 use crate::infrastructure::services::webdav_dead_property_store::ResourceRef;
 use crate::interfaces::errors::AppError;
 use crate::interfaces::nextcloud::session::{NcSession, SharedNcSession};
@@ -544,6 +545,10 @@ fn status(code: StatusCode) -> Response<Body> {
 /// ("must be a valid positive unix timestamp greater than one day").
 pub const NC_MTIME_FLOOR_EXCLUSIVE: i64 = 86_400;
 
+/// The latest one kept, 2446-05-10. The reference has it from its file system
+/// and keeps this in place of anything later.
+const NC_MTIME_CEILING: i64 = 15_032_385_535;
+
 /// `X-OC-Mtime` as Nextcloud reads it: integer seconds, or decimal seconds
 /// rounded down. `None` for anything else (upstream then ignores the
 /// header).
@@ -572,18 +577,12 @@ pub enum NcMtimeRejection {
     /// Not after 1970-01-02T00:00:00Z: zero, negative or uninitialised
     /// clocks, refused by Nextcloud too.
     WithinFirstDay,
-    /// Upstream's one-hour future slack, kept (Nextcloud has none).
-    TooFarFuture,
 }
 
 impl NcMtimeRejection {
     pub fn reason(self) -> &'static str {
         match self {
             Self::WithinFirstDay => "mtime_within_first_day",
-            Self::TooFarFuture => {
-                crate::application::dtos::timestamp_helpers::ClientMtimeRejection::TooFarFuture
-                    .reason()
-            }
         }
     }
 
@@ -592,24 +591,17 @@ impl NcMtimeRejection {
             Self::WithinFirstDay => {
                 "X-OC-Mtime must be a valid positive unix timestamp greater than one day"
             }
-            Self::TooFarFuture => {
-                crate::application::dtos::timestamp_helpers::ClientMtimeRejection::TooFarFuture
-                    .message()
-            }
         }
     }
 }
 
-/// Nextcloud's lower bound, upstream's upper bound.
-pub fn validate_nc_mtime(secs: i64, now_secs: i64) -> Result<i64, NcMtimeRejection> {
-    use crate::application::dtos::timestamp_helpers::CLIENT_MTIME_FUTURE_SLACK_SECS;
+/// Nextcloud's bounds. A date in the future is kept: upstream refuses it, and
+/// then the file never leaves the computer it is on.
+pub fn validate_nc_mtime(secs: i64) -> Result<i64, NcMtimeRejection> {
     if secs <= NC_MTIME_FLOOR_EXCLUSIVE {
         return Err(NcMtimeRejection::WithinFirstDay);
     }
-    if secs > now_secs + CLIENT_MTIME_FUTURE_SLACK_SECS {
-        return Err(NcMtimeRejection::TooFarFuture);
-    }
-    Ok(secs)
+    Ok(secs.min(NC_MTIME_CEILING))
 }
 
 /// `d:lastmodified`, by which a client sets the date of what it has
@@ -632,8 +624,7 @@ pub async fn set_date(
     let secs = value
         .and_then(parse_nc_mtime)
         .ok_or_else(|| AppError::bad_request("lastmodified must be a unix timestamp"))?;
-    let secs = validate_nc_mtime(secs, chrono::Utc::now().timestamp())
-        .map_err(|no| AppError::bad_request(no.message()))?;
+    let secs = validate_nc_mtime(secs).map_err(|no| AppError::bad_request(no.message()))?;
     let (resource, id, sql) = match item {
         ResourceRef::File(id) => (
             Resource::File(id),
@@ -660,12 +651,18 @@ pub async fn set_date(
         .db_pool
         .as_deref()
         .ok_or_else(|| AppError::internal_error("no database"))?;
+    let failed = |e: sqlx::Error| AppError::internal_error(format!("setting a date: {e}"));
+    if matches!(resource, Resource::Folder(_)) {
+        // Uploads into the folder move its date a moment later. Those before
+        // this request must not do so after it.
+        TreeEtagFlushService::flush(pool).await.map_err(failed)?;
+    }
     sqlx::query(sql)
         .bind(id)
         .bind(secs as f64)
         .execute(pool)
         .await
-        .map_err(|e| AppError::internal_error(format!("setting a date: {e}")))?;
+        .map_err(failed)?;
     Ok(())
 }
 
@@ -690,26 +687,22 @@ pub async fn oc_etag(mut resp: Response) -> Response {
 mod tests {
     use super::*;
 
-    const NOW: i64 = 1_797_897_600;
-
     /// Regression: upstream refused every mtime before 2000 with 400, so an
     /// old file could not be synced; Nextcloud 35 takes anything after the
-    /// first day of 1970 and refuses the rest.
+    /// first day of 1970 and refuses the rest. The same for a file from a
+    /// computer whose clock runs ahead, which was refused until 2026-12-23.
     #[test]
     fn nc_mtime_bounds_follow_nextcloud() {
-        assert_eq!(validate_nc_mtime(631_152_000, NOW), Ok(631_152_000)); // 1990
-        assert_eq!(validate_nc_mtime(86_401, NOW), Ok(86_401));
+        assert_eq!(validate_nc_mtime(631_152_000), Ok(631_152_000)); // 1990
+        assert_eq!(validate_nc_mtime(86_401), Ok(86_401));
         for bad in [86_400, 1, 0, -5] {
             assert_eq!(
-                validate_nc_mtime(bad, NOW),
+                validate_nc_mtime(bad),
                 Err(NcMtimeRejection::WithinFirstDay)
             );
         }
-        assert_eq!(validate_nc_mtime(NOW + 3_600, NOW), Ok(NOW + 3_600));
-        assert_eq!(
-            validate_nc_mtime(NOW + 3_601, NOW),
-            Err(NcMtimeRejection::TooFarFuture)
-        );
+        assert_eq!(validate_nc_mtime(4_102_444_800), Ok(4_102_444_800)); // 2100
+        assert_eq!(validate_nc_mtime(i64::MAX), Ok(NC_MTIME_CEILING));
     }
 
     #[test]

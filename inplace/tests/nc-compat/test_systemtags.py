@@ -132,6 +132,88 @@ def test_system_tags(target):
             admin.delete(f"{tags}{t}")
 
 
+def test_a_tag_for_some_groups(target):
+    """A restricted tag that the members of a group may assign.
+
+    Regression it would catch: Enoiko ignored the groups, so nobody but an
+    administrator could use such a tag after the move.
+    """
+    base = target["base_url"]
+    admin, _ = _session(target, "admin")
+    bob, bob_login = _session(target, "bob")
+    alice, alice_login = _session(target, "Alice")
+    cred = target["users"]["admin"]
+    api = dict(auth=(cred["login"], cred["password"]), headers={"OCS-APIRequest": "true"})
+    ocs = f"{base}/ocs/v2.php/cloud"
+    tags = f"{base}/remote.php/dav/systemtags/"
+    group = f"pin-{uuid.uuid4().hex[:8]}"
+    ask = ('<d:propfind xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns"><d:prop>'
+           "<oc:groups/><oc:can-assign/></d:prop></d:propfind>")
+    tag = None
+
+    def groups():
+        r = admin.request("PROPFIND", f"{tags}{tag}", data=ask, headers={"Depth": "0"})
+        assert r.status_code == 207, r.text
+        return re.search(r"<oc:groups>([^<]*)</oc:groups>|<oc:groups/>", r.text).group(1) or ""
+
+    def change(props):
+        r = admin.request("PROPPATCH", f"{tags}{tag}", data=(
+            '<d:propertyupdate xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns"><d:set><d:prop>'
+            f"{props}</d:prop></d:set></d:propertyupdate>"))
+        assert r.status_code == 207 and "200 OK" in r.text, r.text
+
+    def can_assign(s):
+        r = s.request("PROPFIND", f"{tags}{tag}", data=PROPS, headers={"Depth": "0"})
+        return re.search(r"<oc:can-assign>(\w+)<", r.text).group(1) == "true"
+
+    def assign(s, login):
+        url = f"{base}/remote.php/dav/files/{login}/{group}.txt"
+        r = s.put(url, data=b"x")
+        rel = f"{base}/remote.php/dav/systemtags-relations/files/{int(r.headers['OC-FileId'][:8])}/{tag}"
+        status = s.put(rel).status_code
+        shown = s.request("PROPFIND", url, data=FILE_PROPS, headers={"Depth": "0"}).text
+        if status == 201:
+            assert 'oc:can-assign="true"' in shown, shown
+            assert s.delete(rel).status_code == 204
+        return status
+
+    try:
+        requests.post(f"{ocs}/groups", data={"groupid": group}, **api)
+        r = requests.post(f"{ocs}/users/{bob_login}/groups", data={"groupid": group}, **api)
+        assert r.status_code == 200, r.text
+        new = {"name": group, "userVisible": True, "userAssignable": False, "groups": f"{group}|nobody"}
+        assert bob.post(tags, headers=JSON, json=new).status_code == 400
+        r = admin.post(tags, headers=JSON, json=new)
+        assert r.status_code == 201, r.text
+        tag = r.headers["Content-Location"].rsplit("/", 1)[1]
+        assert set(groups().split("|")) == {group, "nobody"}
+
+        assert (can_assign(bob), can_assign(alice)) == (True, False)
+        assert assign(bob, bob_login) == 201
+        assert assign(alice, alice_login) == 403
+        # Whom a tag is for is for administrators to know.
+        for url, depth in ((f"{tags}{tag}", "0"), (tags, "1")):
+            assert bob.request("PROPFIND", url, data=ask, headers={"Depth": depth}).status_code == 403
+
+        change("<oc:user-assignable>true</oc:user-assignable>")
+        assert groups() == ""
+        assert assign(alice, alice_login) == 201
+        change("<oc:user-assignable>false</oc:user-assignable>")
+        assert set(groups().split("|")) == {group, "nobody"}
+        # A hidden tag is for administrators, whatever groups it names.
+        change("<oc:user-visible>false</oc:user-visible>")
+        assert assign(bob, bob_login) == 412
+        change("<oc:user-visible>true</oc:user-visible><oc:groups></oc:groups>")
+        assert groups() == ""
+        assert assign(bob, bob_login) == 403
+    finally:
+        if tag:
+            admin.delete(f"{tags}{tag}")
+        requests.delete(f"{ocs}/groups/{group}", **api)
+        for s, login in ((bob, bob_login), (alice, alice_login)):
+            s.delete(f"{base}/remote.php/dav/files/{login}/{group}.txt")
+
+
 FILE_PROPS = ('<?xml version="1.0"?><d:propfind xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns" '
               'xmlns:nc="http://nextcloud.org/ns"><d:prop><oc:fileid/><nc:system-tags/></d:prop></d:propfind>')
 

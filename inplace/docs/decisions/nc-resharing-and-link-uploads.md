@@ -64,6 +64,11 @@ cannot say is kept in the layer and only ever read by the layer's own gates.
 * Uploads through a file drop never replace anything: a taken name becomes
   `name (2).ext`, and the answer does not say so. `X-NC-Nickname` puts them
   in a folder of that name.
+* A file request is such a link that refuses uploads without a name (400). It
+  is an attribute of the share (`fileRequest`), kept in
+  `inplace.nc_share_meta` (layer schema step 218) and taken over by the
+  importer. Made as a share by mail it may have no recipient at first:
+  Nextcloud's dialog adds them all afterwards and then has the mails sent.
 * Large files come in parts over `/public.php/dav/uploads/{token}/{upload}`,
   kept by upstream's upload handler and put together by the same rules as a
   file sent at once. The page of a link sends parts of 10 MiB, or less where
@@ -75,7 +80,7 @@ cannot say is kept in the layer and only ever read by the layer's own gates.
   per address with the login's budget. The cookie of Enoiko's link page
   counts only together with `X-Requested-With`, which other sites cannot
   send.
-* The share dialog has the choice per link (view, edit, upload only), the
+* The share dialog has the choice per link (view, edit, upload only, request files), the
   page of the link the button, dropping, a new folder, rename and delete.
 
 # Different from Nextcloud on purpose

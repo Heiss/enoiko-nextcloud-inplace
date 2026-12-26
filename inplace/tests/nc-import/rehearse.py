@@ -106,10 +106,6 @@ def remember(nc: Seeder, want: dict):
         u |= c.account()
         u["activities"] = c.activities()
         u["recent_contacts"] = c.recent_contacts()
-    # Looking without downloading is not to be had in Enoiko (see the report).
-    bob = users["bob"]
-    for path in [p for p in bob["tree"] if p.startswith("a (2)")]:
-        del bob["tree"][path]
 
 
 def recipients_own(base: str, users: dict):

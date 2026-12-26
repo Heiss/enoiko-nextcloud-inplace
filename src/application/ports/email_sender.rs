@@ -78,4 +78,14 @@ pub trait EmailSender: Send + Sync + 'static {
     /// timing matters (e.g. magic-link invite path defending against
     /// enumeration via latency); the outcome is then logged-only.
     async fn send(&self, message: EmailMessage) -> Result<EmailSendOutcome, DomainError>;
+
+    /// The same with an event attached. A sender without a way to attach it
+    /// sends the text alone, which says everything a person needs.
+    async fn send_invitation(
+        &self,
+        message: EmailMessage,
+        _event: crate::inplace::scheduling::Invitation,
+    ) -> Result<EmailSendOutcome, DomainError> {
+        self.send(message).await
+    }
 }

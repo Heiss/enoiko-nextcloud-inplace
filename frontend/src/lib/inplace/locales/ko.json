@@ -143,5 +143,7 @@
 	"theming.background": "배경 이미지",
 	"theming.default": "기본값 사용",
 	"theming.save": "이름과 색상 저장",
-	"theming.saved": "저장했습니다. 앱이 다음에 연결할 때 표시됩니다."
+	"theming.saved": "저장했습니다. 앱이 다음에 연결할 때 표시됩니다.",
+	"share.link_access_request": "파일 요청, 이름마다 폴더 하나",
+	"share.drop_name_needed": "이름"
 }

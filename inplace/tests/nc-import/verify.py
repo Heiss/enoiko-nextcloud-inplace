@@ -353,6 +353,7 @@ def shares(base: str, want: dict):
     same(sql(GRANTS).splitlines(), sorted([
         f"bob folder {ids['/Documents']} viewer by alice",
         f"bob folder {ids['/Empty folder']} editor by alice",
+        f"bob folder {ids['/a']} viewer by alice",
         f"carol.smith folder {ids['/Empty folder']} viewer by bob",
         f"family folder {ids['/Photos']} editor by alice",
         "bob calendar work editor by alice",
@@ -362,11 +363,16 @@ def shares(base: str, want: dict):
              " FROM auth.subject_groups g JOIN auth.subject_group_members m ON m.group_id = g.id"
              " JOIN auth.users u ON u.id = m.member_user_id GROUP BY 1, 2 ORDER BY 1"),
          "Ausser-Haus|Außer Haus|carol.smith\nBuero-2.-OG|Büro 2. OG|alice,bob\nfamily||bob,carol.smith", "groups and their members")
+    same(sql("SELECT n.note FROM inplace.nc_grant_notes n JOIN storage.role_grants g ON g.id = n.grant_id"),
+         "The plan is in here", "the note on a share with a person")
+    same(sql("SELECT t.name, string_agg(g.group_name, ',') FROM inplace.nc_systemtag_groups g"
+             " JOIN inplace.nc_systemtags t ON t.id = g.tag_id GROUP BY 1"),
+         "Wichtig 📌 (2)|Buero-2.-OG", "the group that may assign a restricted tag")
     same(sql("SELECT u.username, o.id, t.target FROM inplace.nc_share_targets t"
              " JOIN auth.users u ON u.id = t.recipient_id"
              " JOIN storage.nextcloud_object_ids o ON o.object_id = t.resource_id ORDER BY 1, 2").splitlines(),
          sorted([f"bob|{ids['/Documents']}|/Documents (2)", f"bob|{ids['/Photos']}|/Photos (2)",
-          f"bob|{ids['/Empty folder']}|/Empty folder (2)", f"carol.smith|{ids['/Photos']}|",
+          f"bob|{ids['/Empty folder']}|/Empty folder (2)", f"bob|{ids['/a']}|/a (2)", f"carol.smith|{ids['/Photos']}|",
           f"carol.smith|{ids['/Empty folder']}|/Empty folder (2)"], key=lambda x: (x.split("|")[0], int(x.split("|")[1]))),
          "where recipients had what was shared with them")
 
@@ -397,7 +403,7 @@ def shares(base: str, want: dict):
     print("  recipients reach what was shared with them, and nothing else")
     folder = {p: sql(f"SELECT object_id FROM storage.nextcloud_object_ids WHERE id = {i}")
               for p, i in ids.items()}
-    for uid, path, status in (("bob", "/Documents", 200), ("bob", "/Photos", 200), ("bob", "/a", 404),
+    for uid, path, status in (("bob", "/Documents", 200), ("bob", "/Photos", 200), ("bob", "/a", 200),
                               ("Carol.Smith", "/Photos", 200), ("Carol.Smith", "/Documents", 404)):
         _, body, _ = fetch(f"{base}/api/auth/login", "POST",
                            {"username": uid, "password": users[uid]["password"]})
@@ -411,7 +417,7 @@ def shares(base: str, want: dict):
         same(s, status, f"{uid} opens Alice's {path}")
 
     print("  links keep their address, password, expiry date and limit")
-    for s in (s for s in made if s["type"] == 3):
+    for s in (s for s in made if s["type"] == 3 and s["path"] != "/a"):
         api, opens = f"{base}/api/s/{s['token']}", 401 if s["password"] else 200
         same(fetch(api)[0], opens, f"link to {s['path']}")
         if s["password"]:
@@ -450,6 +456,23 @@ def shares(base: str, want: dict):
     alice.delete_file("dup/dropped.txt")
 
     comments(base, want)
+
+    print("  what is for looking only stays that, and links of calendars and invitations work")
+    look, link = (next(s for s in made if s["path"] == "/a" and s["type"] == t) for t in (0, 3))
+    same(fetch(f"{base}/api/s/{link['token']}")[0], 404, "a link for looking only is left out")
+    bob = Client(base, "bob", users["bob"]["app_passwords"][0])
+    _, body = bob.request("GET", "/ocs/v2.php/apps/files_sharing/api/v1/shares?format=json&shared_with_me=true")
+    same([json.loads(d["attributes"]) for d in json.loads(body)["ocs"]["data"] if d["id"] == look["id"]],
+         [[{"scope": "permissions", "key": "download", "value": False}]], "bob may look at /a, not download it")
+    s, page, _ = fetch(f"{base}/remote.php/dav/public-calendars/{want['public_calendar']}?export")
+    check(s == 200 and b"BEGIN:VTODO" in page, "the calendar's public link keeps its address", f"{s} {page[:300]!r}")
+    party = "/remote.php/dav/calendars/Alice/personal/party.ics"
+    for who, answer in (("guest", "accept"), ("other", "decline")):
+        same(fetch(f"{base}/index.php/apps/dav/invitation/{answer}/{want['invitations'][who]}")[0], 200, f"{who}: {answer}")
+    _, body = Client(base, "Alice", users["Alice"]["app_passwords"][0]).request("GET", party)
+    lines_of = body.decode().replace("\r\n ", "").splitlines()
+    same([re.search("PARTSTAT=([A-Z]+)", x)[1] for x in lines_of if x.startswith("ATTENDEE")],
+         ["ACCEPTED", "DECLINED"], "guests answered by the links in their mails")
 
     s, body = Client(base, "Alice", users["Alice"]["app_passwords"][0]).request(
         "GET", "/ocs/v2.php/apps/files_sharing/api/v1/shares?format=json&path=/Documents/letter.odt")
@@ -660,7 +683,7 @@ def scenario(server: Server, want: dict):
     settings = "SELECT configkey || '=' || configvalue FROM inplace.nc_appconfig ORDER BY 1"
     check("6 settings of the administrator" in out, "the report counts the settings for sharing", out)
     same(sql(settings).splitlines(), sorted([
-        "link_defaultExpDays=20", "shareapi_default_expire_date=yes", "shareapi_default_internal_expire_date=no",
+        "link_defaultExpDays=20", "shareapi_default_expire_date=1", "shareapi_default_internal_expire_date=no",
         "shareapi_exclude_groups=yes", r'shareapi_exclude_groups_list=["Au\u00dfer Haus"]',
         "shareapi_expire_after_n_days=20"]), "the administrator's settings for sharing")
     # An administrator's change, here back to the default, outlives later runs.

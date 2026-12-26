@@ -245,13 +245,11 @@ async fn enqueue(
 /// (imported, say) matches nothing, and as on Nextcloud one with a tag that
 /// has been deleted sets none of its others either.
 async fn ready(tx: &mut PgConnection) -> sqlx::Result<Vec<Ready>> {
-    // Every tag, and whether a user may assign it.
-    let known: HashMap<i64, bool> =
-        sqlx::query_as("SELECT id, user_visible AND user_assignable FROM inplace.nc_systemtags")
-            .fetch_all(&mut *tx)
-            .await?
-            .into_iter()
-            .collect();
+    let known: HashSet<i64> = sqlx::query_scalar("SELECT id FROM inplace.nc_systemtags")
+        .fetch_all(&mut *tx)
+        .await?
+        .into_iter()
+        .collect();
     let mut ready = Vec::new();
     for r in store::all(&mut *tx).await? {
         let matchers: Result<Vec<Matcher>, _> = r.checks.iter().map(|c| c.compile()).collect();
@@ -261,23 +259,37 @@ async fn ready(tx: &mut PgConnection) -> sqlx::Result<Vec<Ready>> {
             // No condition would mean every file.
             Ok(matchers) if matchers.is_empty() => {}
             Ok(_) if r.command.is_some() && !script::enabled() => {}
-            Ok(_) if r.tags.iter().any(|t| !known.contains_key(t)) => {}
+            Ok(_) if r.tags.iter().any(|t| !known.contains(t)) => {}
             Ok(matchers) => ready.push(Ready {
                 id: r.id,
                 owner: r.user_id,
                 matchers,
                 events: r.event_names(),
                 command: r.command,
-                // A user's rule sets only what the user may still assign.
-                tags: r
-                    .tags
-                    .into_iter()
-                    .filter(|t| r.user_id.is_none() || known[t])
-                    .collect(),
+                tags: settable(tx, r.user_id, r.tags).await?,
             }),
         }
     }
     Ok(ready)
+}
+
+/// A user's rule sets only what the user may still assign.
+async fn settable(
+    tx: &mut PgConnection,
+    owner: Option<Uuid>,
+    tags: Vec<i64>,
+) -> sqlx::Result<Vec<i64>> {
+    let Some(owner) = owner else {
+        return Ok(tags);
+    };
+    sqlx::query_scalar(
+        "SELECT t.id FROM unnest($1::bigint[]) AS t (id)
+          WHERE inplace.nc_may_assign_tag(t.id, $2)",
+    )
+    .bind(&tags)
+    .bind(owner)
+    .fetch_all(tx)
+    .await
 }
 
 async fn groups_of_user(tx: &mut PgConnection, user: Uuid) -> sqlx::Result<Vec<String>> {

@@ -143,5 +143,7 @@
 	"theming.background": "Achtergrondafbeelding",
 	"theming.default": "Standaard gebruiken",
 	"theming.save": "Naam en kleuren opslaan",
-	"theming.saved": "Opgeslagen. De apps tonen het zodra ze opnieuw verbinding maken."
+	"theming.saved": "Opgeslagen. De apps tonen het zodra ze opnieuw verbinding maken.",
+	"share.link_access_request": "Bestanden aanvragen, een map per naam",
+	"share.drop_name_needed": "Je naam"
 }

@@ -34,8 +34,8 @@ shared with it.
 **The administrator's settings for sharing come first**, with the first
 account and once (`nc_instance.settings_taken`, step 117): otherwise people
 could share under looser rules until the last step. Only those Enoiko acts on
-([app config](nc-app-config.md)) are taken. Nextcloud 35.0.4 stores some
-switches as `1` and others as `yes` (measured); Enoiko gets `yes` for both.
+([app config](nc-app-config.md)) are taken. They are copied as
+they are, `1` for some switches and `yes` for others.
 Where a list names a group that is called differently in Enoiko, the list
 follows when the group is made, and `admin` becomes a group when a list names
 it. Until the groups are there, a rule that allows sharing only to or within
@@ -80,9 +80,10 @@ from another server come with that share (`nc_remote_favorites`).
 
 **Never more than before.** Left out, and counted in the report:
 
-* shares that forbid downloading, which Enoiko cannot enforce;
+* links that forbid downloading: Enoiko's page for links would offer it.
+  Between people such a share comes over and stays for looking only;
 * expired and declined shares, and links whose password hash is too old;
-* public calendar links, team and chat shares, shares with groups on other
+* team and chat shares, shares with groups on other
   servers: no counterpart.
 
 The same item shared twice with one recipient on different terms is one

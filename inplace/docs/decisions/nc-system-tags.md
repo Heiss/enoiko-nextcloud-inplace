@@ -71,7 +71,18 @@ the response is written by the same code.
 Deviations: the filter searches the caller's own tree. Nextcloud also
 finds tagged nodes inside incoming shares.
 
-# Not yet
+# Tags for some groups
 
-* Restricted tags limited to groups (`oc:groups`). This is answered empty
-  for now.
+A tag that is visible but not assignable can name groups whose members may
+assign it all the same (`groups` when it is made, `oc:groups` afterwards,
+`|` between the names; layer schema step 219). Measured on the reference:
+
+* The names need not be groups that exist, and they are kept while the tag is
+  assignable or hidden, but only shown and used when it is restricted.
+* Only an administrator may ask for `oc:groups`. Anybody else gets 403 for the
+  whole request.
+
+`inplace.nc_may_assign_tag` is the one place that says who may assign a tag:
+tagging, `oc:can-assign`, and the rules people make for themselves ask it. The
+importer brings the groups with the shares, when the groups are there, once
+per tag.

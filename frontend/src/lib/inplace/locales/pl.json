@@ -143,5 +143,7 @@
 	"theming.background": "Obraz tła",
 	"theming.default": "Użyj domyślnego",
 	"theming.save": "Zapisz nazwę i kolory",
-	"theming.saved": "Zapisano. Aplikacje pokażą to przy następnym połączeniu."
+	"theming.saved": "Zapisano. Aplikacje pokażą to przy następnym połączeniu.",
+	"share.link_access_request": "Poproś o pliki, folder dla każdej nazwy",
+	"share.drop_name_needed": "Twoje imię"
 }

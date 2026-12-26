@@ -8,6 +8,7 @@ upload-only link, or a link that allows more than whoever made it may.
 
 from __future__ import annotations
 
+import json
 import re
 import uuid
 
@@ -485,3 +486,52 @@ def test_parts_belong_to_one_link(target, alice, folder):
     # A link that takes nothing does not keep anything either.
     _, look = _visitor(alice, folder)
     assert Parts(base, look).do("MKCOL").status_code == 403
+
+
+# ───────────────────────── file requests ─────────────────────────
+
+REQUEST = '[{"scope":"fileRequest","key":"enabled","value":true}]'
+
+
+def _attributes(share):
+    return {(a["scope"], a["key"]): a["value"] for a in json.loads(share["attributes"] or "[]")}
+
+
+def test_a_file_request_asks_everybody_for_a_name(alice, folder):
+    # It was made as a link that takes uploads from anybody, all in one heap.
+    v, link = _visitor(alice, folder, permissions=4, attributes=REQUEST)
+    assert _attributes(link) == {("fileRequest", "enabled"): True}
+    assert v.do("PUT", "/a.txt", body=b"a").status_code == 400
+    assert v.do("PUT", "/a.txt", body=b"a", X_NC_Nickname="%20").status_code == 400
+    assert v.do("MKCOL", "/d").status_code == 400
+    for path in ("/a.txt", "/a.txt", "/d/e.txt"):
+        assert v.do("PUT", path, body=b"a", X_NC_Nickname="Ann").status_code == 201
+    assert _names(alice, folder) == ["/Ann/", "/f.txt", "/sub/"]
+    assert _names(alice, f"{folder}/Ann") == ["/a (2).txt", "/a.txt", "/d/"]
+    assert v.do("GET", "/Ann/a.txt", X_NC_Nickname="Ann").status_code == 405
+    # Files have the names of the folder: it was refused with 409.
+    assert v.do("PUT", "/a.txt/e.txt", body=b"a", X_NC_Nickname="Ann").status_code == 201
+    assert _names(alice, f"{folder}/Ann/a (3).txt") == ["/e.txt"]
+
+    # With more rights it is a link like others, and still a request after.
+    assert _attributes(_ok(alice.change(link["id"], permissions=15)))
+    assert v.do("PUT", "/b.txt", body=b"b").status_code == 201
+    assert _attributes(_ok(alice.change(link["id"], permissions=4)))
+    assert v.do("PUT", "/c.txt", body=b"c").status_code == 400
+    off = REQUEST.replace("true", "false")
+    assert _attributes(_ok(alice.change(link["id"], attributes=off))) in (
+        {}, {("fileRequest", "enabled"): False})
+    assert v.do("PUT", "/c.txt", body=b"c").status_code == 201
+    assert alice.change(link["id"], attributes="nonsense")[0] == 400
+
+
+def test_a_file_request_is_sent_to_several(alice, folder):
+    """Nextcloud's dialog makes it without a recipient and adds them all."""
+    status, share = alice.share(folder, kind=4, permissions=4, shareWith="", attributes=REQUEST)
+    assert (status, share["share_type"], share["share_with"]) == (200, 4, "")
+    both = ["a@elsewhere.example", "b@elsewhere.example"]
+    emails = json.dumps([{"scope": "shareWith", "key": "emails", "value": both},
+                         *json.loads(REQUEST)])
+    changed = _ok(alice.change(share["id"], attributes=emails))
+    assert _attributes(changed) == {("shareWith", "emails"): both, ("fileRequest", "enabled"): True}
+    assert _attributes(alice.list(path=folder)[str(share["id"])]) == _attributes(changed)

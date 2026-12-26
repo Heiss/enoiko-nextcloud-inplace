@@ -143,5 +143,7 @@
 	"theming.background": "تصویر پس‌زمینه",
 	"theming.default": "استفاده از پیش‌فرض",
 	"theming.save": "ذخیرهٔ نام و رنگ‌ها",
-	"theming.saved": "ذخیره شد. برنامه‌ها در اتصال بعدی آن را نشان می‌دهند."
+	"theming.saved": "ذخیره شد. برنامه‌ها در اتصال بعدی آن را نشان می‌دهند.",
+	"share.link_access_request": "درخواست پرونده، یک پوشه برای هر نام",
+	"share.drop_name_needed": "نام شما"
 }

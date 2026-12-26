@@ -143,5 +143,7 @@
 	"theming.background": "Background picture",
 	"theming.default": "Use default",
 	"theming.save": "Save name and colours",
-	"theming.saved": "Saved. The apps show it the next time they connect."
+	"theming.saved": "Saved. The apps show it the next time they connect.",
+	"share.link_access_request": "Request files, a folder for each name",
+	"share.drop_name_needed": "Your name"
 }

@@ -219,6 +219,7 @@ pub async fn import(
     two_factor::import(src, dst, &acc.uid, id, &mut rep).await?;
     files::import(src, dst, &acc.uid, id, &drive.drive, &mut rep).await?;
     pim::import(src, dst, &acc.uid, id, &mut rep).await?;
+    pim::invitations(src, dst, &acc.uid, id, acc.email.as_deref()).await?;
     if src.has_table("recent_contact").await? {
         pim::recent(src, dst, &acc.uid, id, &mut rep).await?;
     }

@@ -4022,7 +4022,7 @@ export type JobSummary = {
 /**
  * What the owner of a link chooses for it in Enoiko's own pages.
  */
-export type LinkAccess = 'read' | 'edit' | 'drop' | 'custom';
+export type LinkAccess = 'read' | 'edit' | 'drop' | 'request' | 'custom';
 
 export type LinkAccessDto = {
     /**
@@ -5392,6 +5392,10 @@ export type ProgressHeader = {
  * What the visitors of a link may do with what is behind it.
  */
 export type PublicLinkRightsDto = {
+    /**
+     * Uploads need the visitor's name (`X-NC-Nickname`).
+     */
+    asks_name: boolean;
     create: boolean;
     delete: boolean;
     /**
